@@ -7,6 +7,8 @@ struct RawLine: Decodable {
     /// parses to the same id every time (the SSE feed de-dups and resumes on them).
     let uuid: String?
     let timestamp: String?
+    /// Where claude was when it wrote the line (it follows the Bash tool's `cd`).
+    let cwd: String?
     let message: RawMessage?
     // Title line variants (camelCase keys in the JSON).
     let aiTitle: String?

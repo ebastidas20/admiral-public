@@ -14,21 +14,33 @@ final class AcpHookAdapterTests: XCTestCase {
     override func tearDown() { try? FileManager.default.removeItem(at: base) }
 
     /// Answers git like a repo at `/workspace/repo` on `main`; records every argv it was given.
+    /// `onlyInRepo`: a `-C` directory outside `/workspace/repo` is not a repo.
     private final class FakeRunner: CommandRunner, @unchecked Sendable {
         private let lock = NSLock()
         private var _calls: [[String]] = []
         var calls: [[String]] { lock.withLock { _calls } }
+        private let onlyInRepo: Bool
+        init(onlyInRepo: Bool = false) { self.onlyInRepo = onlyInRepo }
 
         func run(_ argv: [String], cwd: String?, timeout: TimeInterval) -> (code: Int32, stdout: String)? {
             lock.withLock { _calls.append(argv) }
+            if onlyInRepo, let i = argv.firstIndex(of: "-C"), i + 1 < argv.count,
+               !argv[i + 1].hasPrefix("/workspace/repo") { return (128, "") }
             if argv.contains("rev-parse") { return (0, "/workspace/repo\n") }
             if argv.contains("symbolic-ref") { return (0, "main\n") }
             return (1, "")
         }
     }
 
-    private func adapter(runner: CommandRunner? = nil) -> AcpHookAdapter {
-        AcpHookAdapter(base: base, token: token, sessionID: sid, cwd: "/workspace/repo", runner: runner)
+    private func adapter(runner: CommandRunner? = nil, cwd: String = "/workspace/repo") -> AcpHookAdapter {
+        AcpHookAdapter(base: base, token: token, sessionID: sid, cwd: cwd, runner: runner)
+    }
+
+    private func execute(_ a: AcpHookAdapter, id: String, _ command: String) async throws {
+        let input = try JSONDecoder().decode(
+            JSONValue.self, from: JSONSerialization.data(withJSONObject: ["command": command]))
+        await a.onToolCall(.toolCall(id: id, title: command, kind: "execute", status: "completed",
+                                     rawInput: input, locations: []))
     }
 
     private func openGoal() {
@@ -126,6 +138,29 @@ final class AcpHookAdapterTests: XCTestCase {
         let e = try JSONDecoder().decode(TouchedRepoEvent.self, from: Data(lines[0].utf8))
         XCTAssertEqual(e.tool, "Bash")
         XCTAssertEqual(e.repoRoot, "/workspace/repo")
+    }
+
+    /// The agent's shell keeps its `cd` between calls: a bare `git commit` after `cd <repo>`
+    /// runs in that repo, not in the tab folder.
+    func testExecuteCarriesTheShellDirectoryAcrossCalls() async throws {
+        let runner = FakeRunner(onlyInRepo: true)
+        let a = adapter(runner: runner, cwd: "/workspace")
+        try await execute(a, id: "c1", "cd /workspace/repo")
+        XCTAssertTrue(TouchedReposReader.read(base: base, token: token).isEmpty, "a cd alone touches nothing")
+        try await execute(a, id: "c2", "git commit -m x")
+        XCTAssertEqual(TouchedReposReader.read(base: base, token: token).map(\.root), ["/workspace/repo"])
+        XCTAssertTrue(runner.calls.contains(["git", "-C", "/workspace/repo", "rev-parse", "--show-toplevel"]),
+                      "\(runner.calls)")
+    }
+
+    /// A `cd` the adapter cannot resolve leaves the shell somewhere unknown: the next call falls
+    /// back to the tab folder rather than to the last known directory.
+    func testExecuteFallsBackToTheTabFolderAfterAnUnknownCd() async throws {
+        let a = adapter(runner: FakeRunner(onlyInRepo: true), cwd: "/workspace")
+        try await execute(a, id: "c1", "cd /workspace/repo")
+        try await execute(a, id: "c2", "cd ~/elsewhere")
+        try await execute(a, id: "c3", "git commit -m x")
+        XCTAssertTrue(TouchedReposReader.read(base: base, token: token).isEmpty)
     }
 
     func testToolCallEditRecordsTouchedRepoViaRunner() async {

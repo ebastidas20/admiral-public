@@ -13,9 +13,13 @@ public enum ShellTouch {
         "checkout", "switch", "stash", "tag",
     ]
 
-    public static func dirs(command: String, cwd: String) -> [String] {
+    /// The touched directories, and the directory the shell ends in — what the NEXT command in
+    /// the same shell starts from (an agent's shell keeps its `cd` between tool calls). `endDir`
+    /// is nil when it went somewhere this rule cannot resolve (`cd ~`, `cd $X`, a bare `cd`,
+    /// `popd`); the caller then falls back to its own folder. An empty `cwd` is unknown, not `""`.
+    public static func scan(command: String, cwd: String) -> (dirs: [String], endDir: String?) {
         var out: [String] = []
-        var dir: String? = cwd
+        var dir: String? = cwd.isEmpty ? nil : cwd
         for words in simpleCommands(command) {
             var w = words.drop { $0.contains("=") && !$0.hasPrefix("-") && !$0.hasPrefix("=") }
             guard let head = w.first else { continue }
@@ -23,15 +27,17 @@ public enum ShellTouch {
             switch head {
             case "cd", "pushd":
                 dir = w.first { !$0.hasPrefix("-") }.flatMap { resolve($0, from: dir) }
+            case "popd":
+                dir = nil
             case "git":
                 var at = dir
                 while let flag = w.first, flag.hasPrefix("-") {
                     w = w.dropFirst()
                     if flag == "-C", let path = w.first { at = resolve(path, from: at); w = w.dropFirst() }
+                    else if gitValueOptions.contains(flag) { w = w.dropFirst() }
                 }
                 guard let verb = w.first else { continue }
-                let writes = gitWrites.contains(verb) || (verb == "worktree" && w.dropFirst().first == "add")
-                if writes, let at, !out.contains(at) { out.append(at) }
+                if writes(verb: verb, args: w.dropFirst()), let at, !out.contains(at) { out.append(at) }
             case "gh":
                 guard w.first == "pr", let verb = w.dropFirst().first, ["create", "merge"].contains(verb),
                       let at = dir, !out.contains(at) else { continue }
@@ -40,7 +46,22 @@ public enum ShellTouch {
                 continue
             }
         }
-        return out
+        return (out, dir)
+    }
+
+    public static func dirs(command: String, cwd: String) -> [String] { scan(command: command, cwd: cwd).dirs }
+
+    /// git's global options whose value is the next word (`-C` is handled apart: it moves the dir).
+    static let gitValueOptions: Set<String> = ["-c", "--git-dir", "--work-tree", "--namespace"]
+
+    /// A write verb, minus its read-only forms: `stash list|show`, and `tag` alone or `-l`/`--list`.
+    private static func writes(verb: String, args: ArraySlice<String>) -> Bool {
+        switch verb {
+        case "worktree": return args.first == "add"
+        case "stash": return !["list", "show"].contains(args.first ?? "")
+        case "tag": return args.first.map { !["-l", "--list"].contains($0) } ?? false
+        default: return gitWrites.contains(verb)
+        }
     }
 
     /// `&&`, `||`, `;`, `|` and newlines split simple commands; quotes group words (no escapes,

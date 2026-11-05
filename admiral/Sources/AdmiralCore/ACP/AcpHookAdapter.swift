@@ -24,7 +24,7 @@ public struct AcpHookAdapter: AcpTurnHooks {
     private let cwd: String
     private let runner: CommandRunner?
     private let transcriptPath: String?
-    private let edits = EditTracker()
+    private let edits: EditTracker
 
     public init(base: URL, token: String, sessionID: String, cwd: String, runner: CommandRunner?,
                 transcriptPath: String? = nil) {
@@ -34,6 +34,7 @@ public struct AcpHookAdapter: AcpTurnHooks {
         self.cwd = cwd
         self.runner = runner
         self.transcriptPath = transcriptPath
+        self.edits = EditTracker(tabCwd: cwd)
     }
 
     /// UserPromptSubmit: returns the prompt text to send (additionalContext prepended, separated by "\n\n").
@@ -57,9 +58,11 @@ public struct AcpHookAdapter: AcpTurnHooks {
     /// `execute` one → PostToolUse `Bash` with its command (`ShellTouch` decides if it counts).
     /// The kind, the locations and the status can each arrive on the call or a later update,
     /// in either order (the controller hands each to its own Task), so they are merged by id.
+    /// The agent's shell keeps its `cd` between calls, so an `execute` starts where the last
+    /// completed one left it — that is the payload's `cwd`.
     public func onToolCall(_ update: AcpUpdate) async {
         guard let runner else { return }
-        let records: [(tool: String, input: [String: Any])]
+        let records: [EditTracker.Record]
         switch update {
         case let .toolCall(id, _, kind, status, rawInput, locations):
             records = edits.merge(id: id, kind: kind, status: status, locations: locations, rawInput: rawInput)
@@ -69,7 +72,9 @@ public struct AcpHookAdapter: AcpTurnHooks {
             return
         }
         guard !records.isEmpty else { return }
-        let payloads = records.map { payload("PostToolUse", ["tool_name": $0.tool, "tool_input": $0.input]) }
+        let payloads = records.map {
+            payload("PostToolUse", ["tool_name": $0.tool, "tool_input": $0.input, "cwd": $0.cwd ?? cwd])
+        }
         let (base, token) = (base, token)
         // git may be a `docker exec` away: run it off the cooperative pool.
         await withCheckedContinuation { (done: CheckedContinuation<Void, Never>) in
@@ -105,8 +110,12 @@ public struct AcpHookAdapter: AcpTurnHooks {
     }
 }
 
-/// Per-tool-call state for `onToolCall`: what is known so far, and whether it was recorded.
+/// Per-tool-call state for `onToolCall`: what is known so far, and whether it was recorded;
+/// plus the one shell's running directory, which each completed `execute` moves in the order
+/// the completions land.
 private final class EditTracker: @unchecked Sendable {
+    /// `cwd`: where the call started, when it is not the tab folder.
+    typealias Record = (tool: String, input: [String: Any], cwd: String?)
     private struct Call {
         var kind: String?
         var completed = false
@@ -116,11 +125,19 @@ private final class EditTracker: @unchecked Sendable {
     }
     private let lock = NSLock()
     private var calls: [String: Call] = [:]
+    private let tabCwd: String
+    /// Where the agent's shell is now; an unknown `cd` falls back to the tab folder.
+    private var shellDir: String
+
+    init(tabCwd: String) {
+        self.tabCwd = tabCwd
+        self.shellDir = tabCwd
+    }
 
     /// Folds an event in; returns what to record now (empty unless this event made the call a
     /// completed edit with locations, or a completed execute with a command, for the first time).
     func merge(id: String, kind: String?, status: String?, locations: [String],
-               rawInput: JSONValue?) -> [(tool: String, input: [String: Any])] {
+               rawInput: JSONValue?) -> [Record] {
         lock.withLock {
             var call = calls[id] ?? Call()
             if let kind { call.kind = kind }
@@ -131,11 +148,13 @@ private final class EditTracker: @unchecked Sendable {
             guard !call.recorded, call.completed else { return [] }
             if call.kind == "edit", !call.locations.isEmpty {
                 call.recorded = true
-                return call.locations.map { ("Edit", ["file_path": $0]) }
+                return call.locations.map { ("Edit", ["file_path": $0], nil) }
             }
             if call.kind == "execute", let command = call.command {
                 call.recorded = true
-                return [("Bash", ["command": command])]
+                let start = shellDir
+                shellDir = ShellTouch.scan(command: command, cwd: start).endDir ?? tabCwd
+                return [("Bash", ["command": command], start)]
             }
             return []
         }

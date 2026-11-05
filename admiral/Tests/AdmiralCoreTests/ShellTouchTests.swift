@@ -46,4 +46,53 @@ final class ShellTouchTests: XCTestCase {
         XCTAssertEqual(ShellTouch.dirs(command: "git -C /w/r push 2> err.log", cwd: "/"), ["/w/r"])
         XCTAssertEqual(ShellTouch.dirs(command: "git commit > out.log -m x", cwd: "/w/r"), ["/w/r"])
     }
+
+    // MARK: - scan: where the shell ends up
+
+    func testScanEndDirFollowsCdAndPushd() {
+        XCTAssertEqual(ShellTouch.scan(command: "cd /w/a", cwd: "/w").endDir, "/w/a")
+        XCTAssertEqual(ShellTouch.scan(command: "cd sub && ls", cwd: "/w").endDir, "/w/sub")
+        XCTAssertEqual(ShellTouch.scan(command: "pushd ../b >/dev/null", cwd: "/w/a").endDir, "/w/b")
+        XCTAssertEqual(ShellTouch.scan(command: "cd ~ && cd /w/c", cwd: "/w").endDir, "/w/c")
+    }
+
+    func testScanEndDirWithoutCdIsTheCwd() {
+        let r = ShellTouch.scan(command: "git commit -m x", cwd: "/w/r")
+        XCTAssertEqual(r.dirs, ["/w/r"])
+        XCTAssertEqual(r.endDir, "/w/r")
+    }
+
+    func testScanEndDirUnknownAfterHomePopdOrBareCd() {
+        for c in ["cd ~", "cd ~/r", "cd $R", "cd", "pushd /w/a && popd"] {
+            XCTAssertNil(ShellTouch.scan(command: c, cwd: "/w").endDir, c)
+        }
+    }
+
+    func testEmptyCwdIsUnknownNeverEmptyPath() {
+        XCTAssertEqual(ShellTouch.dirs(command: "git commit -m x", cwd: ""), [])
+        XCTAssertNil(ShellTouch.scan(command: "ls", cwd: "").endDir)
+        XCTAssertEqual(ShellTouch.dirs(command: "cd sub && git push", cwd: ""), [])
+        let r = ShellTouch.scan(command: "cd /w/a && git push", cwd: "")
+        XCTAssertEqual(r.dirs, ["/w/a"])
+        XCTAssertEqual(r.endDir, "/w/a")
+    }
+
+    // MARK: - reads and value-taking git options
+
+    func testStashAndTagReadsDoNotCount() {
+        for c in ["git stash list", "git stash show -p", "git tag", "git tag -l", "git tag --list 'v*'"] {
+            XCTAssertEqual(ShellTouch.dirs(command: c, cwd: "/w"), [], c)
+        }
+        for c in ["git stash", "git stash pop", "git tag v1", "git tag -d v1"] {
+            XCTAssertEqual(ShellTouch.dirs(command: c, cwd: "/w"), ["/w"], c)
+        }
+    }
+
+    func testGitOptionsConsumeTheirValue() {
+        XCTAssertEqual(ShellTouch.dirs(command: "git -c commit.gpgsign=false commit -m x", cwd: "/w"), ["/w"])
+        XCTAssertEqual(ShellTouch.dirs(command: "git --git-dir /w/.git --work-tree /w push", cwd: "/w"), ["/w"])
+        XCTAssertEqual(ShellTouch.dirs(command: "git --namespace ns push", cwd: "/w"), ["/w"])
+        XCTAssertEqual(ShellTouch.dirs(command: "git -c core.pager=cat log", cwd: "/w"), [])
+        XCTAssertEqual(ShellTouch.dirs(command: "git --git-dir=/w/.git commit -m x", cwd: "/w"), ["/w"])
+    }
 }
