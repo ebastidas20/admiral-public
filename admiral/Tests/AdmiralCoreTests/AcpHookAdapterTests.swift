@@ -111,6 +111,23 @@ final class AcpHookAdapterTests: XCTestCase {
 
     // MARK: - PostToolUse
 
+    func testCompletedExecuteGitWriteRecordsOnceAsBash() async throws {
+        let a = adapter(runner: FakeRunner())
+        let input = try JSONDecoder().decode(
+            JSONValue.self, from: Data(#"{"command":"cd /workspace/repo && git commit -m x"}"#.utf8))
+        await a.onToolCall(.toolCall(id: "x1", title: "git commit", kind: "execute", status: "pending",
+                                     rawInput: input, locations: []))
+        XCTAssertTrue(TouchedReposReader.read(base: base, token: token).isEmpty, "not until completed")
+        await a.onToolCall(.toolCallUpdate(id: "x1", status: "completed", content: nil, locations: []))
+        await a.onToolCall(.toolCallUpdate(id: "x1", status: "completed", content: nil, locations: []))
+        let log = AdmiralPaths.touchedLog(base: base, token: token)
+        let lines = try String(contentsOf: log, encoding: .utf8).split(separator: "\n")
+        XCTAssertEqual(lines.count, 1)
+        let e = try JSONDecoder().decode(TouchedRepoEvent.self, from: Data(lines[0].utf8))
+        XCTAssertEqual(e.tool, "Bash")
+        XCTAssertEqual(e.repoRoot, "/workspace/repo")
+    }
+
     func testToolCallEditRecordsTouchedRepoViaRunner() async {
         let runner = FakeRunner()
         let a = adapter(runner: runner)

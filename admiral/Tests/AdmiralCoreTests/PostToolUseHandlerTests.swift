@@ -132,4 +132,39 @@ final class PostToolUseHandlerTests: XCTestCase {
         XCTAssertEqual(e.filePath, repo.appendingPathComponent("sub/x.txt").path)
         XCTAssertTrue(e.insideSessionRoot)
     }
+
+    func testBashGitWriteRecordsItsRepo() throws {
+        let fm = FileManager.default
+        let repo = tmp("repo"); try fm.createDirectory(at: repo, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: repo) }
+        git(["init", "-q"], cwd: repo.path)
+        git(["checkout", "-q", "-b", "feature/Y"], cwd: repo.path)
+        let support = tmp("support"); defer { try? fm.removeItem(at: support) }
+        let payload = Data("""
+        {"tool_name":"Bash","tool_input":{"command":"cd \(repo.path) && git commit -m x"},"cwd":"/"}
+        """.utf8)
+        PostToolUseHandler.handle(payload: payload, base: support, token: "t", now: { "TS" })
+        let log = AdmiralPaths.touchedLog(base: support, token: "t")
+        let lines = try String(contentsOf: log, encoding: .utf8).split(separator: "\n")
+        XCTAssertEqual(lines.count, 1)
+        let e = try JSONDecoder().decode(TouchedRepoEvent.self, from: Data(lines[0].utf8))
+        XCTAssertEqual(e.tool, "Bash")
+        XCTAssertEqual(e.branch, "feature/Y")
+        XCTAssertEqual(URL(fileURLWithPath: e.repoRoot ?? "").resolvingSymlinksInPath().path,
+                       repo.resolvingSymlinksInPath().path)
+    }
+
+    func testBashReadOnlyOrOutsideARepoRecordsNothing() throws {
+        let fm = FileManager.default
+        let plain = tmp("plain"); try fm.createDirectory(at: plain, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: plain) }
+        let support = tmp("support"); defer { try? fm.removeItem(at: support) }
+        for command in ["git status", "cd \(plain.path) && git commit -m x"] {
+            let payload = try JSONSerialization.data(withJSONObject: [
+                "tool_name": "Bash", "tool_input": ["command": command], "cwd": plain.path,
+            ])
+            PostToolUseHandler.handle(payload: payload, base: support, token: "t", now: { "TS" })
+        }
+        XCTAssertFalse(fm.fileExists(atPath: AdmiralPaths.touchedLog(base: support, token: "t").path))
+    }
 }

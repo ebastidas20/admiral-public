@@ -49,6 +49,26 @@ final class TranscriptFootprintTests: XCTestCase {
         XCTAssertEqual(repos[0].filesWritten, 3, "Edit + Write + NotebookEdit; Bash ignored")
     }
 
+    func testSeedsRepoFromBashGitWrite() throws {
+        let fm = FileManager.default
+        let repo = tmp("repo")
+        try fm.createDirectory(at: repo, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: repo) }
+        git(["init", "-q"], cwd: repo.path)
+        let tx = tmp("tx").appendingPathExtension("jsonl")
+        try fm.createDirectory(at: tx.deletingLastPathComponent(), withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: tx.deletingLastPathComponent()) }
+        let lines = [
+            #"{"type":"assistant","message":{"role":"assistant","content":[{"type":"tool_use","id":"1","name":"Bash","input":{"command":"cd \#(repo.path) && git commit -m x"}}]}}"#,
+            #"{"type":"assistant","message":{"role":"assistant","content":[{"type":"tool_use","id":"2","name":"Bash","input":{"command":"git status"}}]}}"#,
+        ]
+        try lines.joined(separator: "\n").write(to: tx, atomically: true, encoding: .utf8)
+        let repos = TranscriptFootprint.repos(transcriptPath: tx.path, cwd: "/")
+        XCTAssertEqual(repos.count, 1)
+        XCTAssertEqual(URL(fileURLWithPath: repos[0].root).resolvingSymlinksInPath().path,
+                       repo.resolvingSymlinksInPath().path)
+    }
+
     func testMissingTranscriptReturnsEmpty() {
         XCTAssertEqual(
             TranscriptFootprint.repos(transcriptPath: "/nope/\(UUID().uuidString).jsonl", cwd: "/tmp"), [])

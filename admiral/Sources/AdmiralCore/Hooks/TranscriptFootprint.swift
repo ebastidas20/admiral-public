@@ -18,27 +18,33 @@ public enum TranscriptFootprint {
             guard let raw = try? decoder.decode(RawLine.self, from: Data(sub.utf8)),
                   raw.type == "assistant", let msg = raw.message?.content else { continue }
             for block in msg.blocks where block["type"]?.stringValue == "tool_use" {
-                guard let name = block["name"]?.stringValue,
-                      PostToolUseHandler.writeTools.contains(name) else { continue }
+                guard let name = block["name"]?.stringValue else { continue }
                 let input = block["input"]
-                guard let rawPath = input?["file_path"]?.stringValue ?? input?["notebook_path"]?.stringValue,
-                      !rawPath.isEmpty else { continue }
-                let absPath = rawPath.hasPrefix("/") ? rawPath : (cwd as NSString).appendingPathComponent(rawPath)
-                let dir = (absPath as NSString).deletingLastPathComponent
-                let repoRoot: String?
-                if let cached = rootCache[dir] { repoRoot = cached }
-                else { let r = Git.repoRoot(at: dir); rootCache[dir] = r; repoRoot = r }
-                guard let root = repoRoot else { continue }
-                if var repo = byRoot[root] {
-                    repo.filesWritten += 1
-                    byRoot[root] = repo
-                } else {
-                    let branch: String?
-                    if let cached = branchCache[root] { branch = cached }
-                    else { let b = Git.branch(at: root); branchCache[root] = b; branch = b }
-                    byRoot[root] = TouchedRepo(root: root, branches: [branch].compactMap { $0 },
-                                              filesWritten: 1, insideSessionRoot: root == sessionRoot)
-                    order.append(root)
+                let dirs: [String]
+                if PostToolUseHandler.writeTools.contains(name) {
+                    guard let rawPath = input?["file_path"]?.stringValue ?? input?["notebook_path"]?.stringValue,
+                          !rawPath.isEmpty else { continue }
+                    let absPath = rawPath.hasPrefix("/") ? rawPath : (cwd as NSString).appendingPathComponent(rawPath)
+                    dirs = [(absPath as NSString).deletingLastPathComponent]
+                } else if name == PostToolUseHandler.shellTool, let command = input?["command"]?.stringValue {
+                    dirs = ShellTouch.dirs(command: command, cwd: cwd)
+                } else { continue }
+                for dir in dirs {
+                    let repoRoot: String?
+                    if let cached = rootCache[dir] { repoRoot = cached }
+                    else { let r = Git.repoRoot(at: dir); rootCache[dir] = r; repoRoot = r }
+                    guard let root = repoRoot else { continue }
+                    if var repo = byRoot[root] {
+                        repo.filesWritten += 1
+                        byRoot[root] = repo
+                    } else {
+                        let branch: String?
+                        if let cached = branchCache[root] { branch = cached }
+                        else { let b = Git.branch(at: root); branchCache[root] = b; branch = b }
+                        byRoot[root] = TouchedRepo(root: root, branches: [branch].compactMap { $0 },
+                                                  filesWritten: 1, insideSessionRoot: root == sessionRoot)
+                        order.append(root)
+                    }
                 }
             }
         }
