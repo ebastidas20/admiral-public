@@ -230,4 +230,27 @@ final class SidebarOrderTests: XCTestCase {
         let bare = AgentSession(callsign: "x", agentType: .claudeCode, cwd: "/tmp")
         XCTAssertEqual(bare.stableKey, bare.id)
     }
+
+    // MARK: - ⌘ numbers
+
+    private func ids(_ n: Int) -> [SidebarItem] { (0..<n).map { _ in .session(UUID()) } }
+
+    /// ⌘1–⌘9 select the first nine items, so those and only those carry a number.
+    func testTheFirstNineItemsAreNumberedOneToNine() {
+        let items = ids(11)
+        XCTAssertEqual(items.map { SidebarOrder.shortcutNumber(of: $0, in: items) },
+                       [1, 2, 3, 4, 5, 6, 7, 8, 9, nil, nil])
+    }
+
+    /// The search field narrows what is drawn, not what ⌘n selects: a row keeps its full-list number.
+    func testAFilteredRowKeepsItsFullListNumber() {
+        let items = ids(5)
+        let shown = [items[1], items[4]]
+        XCTAssertEqual(shown.map { SidebarOrder.shortcutNumber(of: $0, in: items) }, [2, 5])
+    }
+
+    /// A scratch tab is not in the list, so it has no number.
+    func testAnItemOutsideTheListHasNoNumber() {
+        XCTAssertNil(SidebarOrder.shortcutNumber(of: .session(UUID()), in: ids(3)))
+    }
 }
