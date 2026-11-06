@@ -233,6 +233,10 @@ final class AppModel: ObservableObject {
     @Published var sidebarCollapsed: Bool = UserDefaults.standard.bool(forKey: "admiral.sidebarCollapsed") {
         didSet { UserDefaults.standard.set(sidebarCollapsed, forKey: "admiral.sidebarCollapsed") }
     }
+    /// Hold ⌘ alone ~0.5 s: the sidebar's first nine rows show the ⌘ number that selects them
+    /// (`CommandHoldMonitor`, `SidebarOrder.shortcutNumber`). Never persisted.
+    @Published var showsItemNumbers = false
+    lazy var commandHold = CommandHoldMonitor { [weak self] showing in self?.showsItemNumbers = showing }
     /// Appearance: follow system / light / dark. Persisted.
     @Published var themeMode: ThemeMode =
         ThemeMode(rawValue: UserDefaults.standard.string(forKey: "admiral.themeMode") ?? "") ?? .auto {
@@ -999,6 +1003,7 @@ final class AppModel: ObservableObject {
         // live PTY. Ignore it process-wide; writers see EPIPE instead.
         signal(SIGPIPE, SIG_IGN)
         AppState.shared.model = self
+        commandHold.start()
 
         // claude → macOS notifications: post on OSC 9/777, and a click selects the session.
         notifications.onActivate = { [weak self] id in
