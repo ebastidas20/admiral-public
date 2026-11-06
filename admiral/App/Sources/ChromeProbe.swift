@@ -28,13 +28,19 @@ extension AppModel {
                 exit(failed ? 1 : 0)
             }
             try? FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true)
-            guard ProcessInfo.processInfo.environment["ADMIRAL_SUPPORT_DIR"].map({ !$0.isEmpty }) == true else {
-                check("isolated", false, "ADMIRAL_SUPPORT_DIR is not set; refusing to touch the real config")
+            let env = ProcessInfo.processInfo.environment
+            let isolated = ["ADMIRAL_SUPPORT_DIR", "ADMIRAL_PROFILE"].allSatisfy { env[$0].map { !$0.isEmpty } == true }
+            guard isolated else {
+                check("isolated", false, "ADMIRAL_SUPPORT_DIR / ADMIRAL_PROFILE unset; refusing to touch real config")
                 finish()
             }
 
-            // Fixture: 11 permanent tabs and a scratch tab, none with a process.
-            for existing in self.sessions.sessions { self.sessions.delete(existing.id) }
+            // Fixture: 11 permanent tabs and a scratch tab, none with a process. An isolated
+            // profile starts empty; anything else here means the fixture would mix with real tabs.
+            guard self.sessions.sessions.isEmpty else {
+                check("isolated", false, "the session list is not empty; refusing to mix with real tabs")
+                finish()
+            }
             let names = ["orders-api", "web-shop", "payments", "docs-site", "search", "mobile-app",
                          "billing", "infra", "analytics", "auth", "notifications"]
             let colors = ["#6C5CE7", "#2F6BFF", "#12B5C9", "#2BA84A", "#F4C20D",
@@ -48,8 +54,12 @@ extension AppModel {
             scratch.scratch = true
             self.sessions.register(scratch, handle: nil)
 
-            @MainActor func pause(_ seconds: Double) async { try? await Task.sleep(for: .milliseconds(Int(seconds * 1000))) }
-            @MainActor func draw<V: View>(_ name: String, _ view: V, _ size: NSSize, dark: Bool) async -> NSBitmapImageRep? {
+            @MainActor func pause(_ seconds: Double) async {
+                try? await Task.sleep(for: .milliseconds(Int(seconds * 1000)))
+            }
+            @MainActor func draw<V: View>(
+                _ name: String, _ view: V, _ size: NSSize, dark: Bool
+            ) async -> NSBitmapImageRep? {
                 let file = name + (dark ? "" : "-light") + ".png"
                 var rep: NSBitmapImageRep?
                 let ok = await self.renderOffscreen(view, size: size, dark: dark, to: dir + "/" + file) { host in
@@ -150,6 +160,23 @@ extension AppModel {
             check("violet and green differ", !v.isEmpty && zip(v, g).contains { abs($0 - $1) > 20 },
                   "violet=\(v) green=\(g)")
 
+            // Prominent buttons: the label reads on the accent fill (3:1 or better) in every drawn pair.
+            for choice in [AccentChoice.green, .teal, .violet] {
+                for dark in [true, false] {
+                    let rep = await draw("prominent-\(choice.rawValue)", ProminentSampler(choice: choice),
+                                         NSSize(width: 160, height: 60), dark: dark)
+                    let ratio = rep.flatMap { labelContrast($0) } ?? 0
+                    // The palette promises 3:1 (`GlyphContrast`); drawn text is antialiased, so its
+                    // brightest pixel reads a little under the nominal ratio. White on a dark
+                    // Green or Teal fill would read ~2:1, far under either bar.
+                    let tokens = AccentStyle.tokens(choice, in: NSAppearance(named: dark ? .darkAqua : .aqua)!)
+                    let nominal = tokens.onAccent.contrast(with: tokens.accent)
+                    check("\(choice.rawValue) prominent label reads on its fill (\(dark ? "dark" : "light"))",
+                          nominal >= 3 && ratio >= nominal * 0.8,
+                          "drawn \(String(format: "%.2f", ratio)):1, nominal \(String(format: "%.2f", nominal)):1")
+                }
+            }
+
             // Accents, live: a hosted view that stays alive while the choice changes under it.
             let live = NSHostingView(rootView: AccentLiveSampler().environmentObject(self))
             live.frame = NSRect(x: 0, y: 0, width: 120, height: 60)
@@ -166,7 +193,8 @@ extension AppModel {
             }
             let before = await liveSample(.violet), after = await liveSample(.green)
             check("a change of accent redraws a view that observes nothing",
-                  near(after.send, after.reference) && !near(after.send, before.send),
+                  near(before.send, before.reference) && near(after.send, after.reference)
+                    && !near(after.send, before.send),
                   "violet=\(before.send ?? []) green=\(after.send ?? []) reference=\(after.reference ?? [])")
             liveWindow.contentView = nil
             self.accentChoice = saved.1
@@ -228,4 +256,54 @@ private struct AccentLiveSampler: View {
         .background(Theme.surface)
         .admiralAccent(model.accentStyle)
     }
+}
+
+/// A prominent button on its own, for pixels: the fill and the label it draws over it.
+private struct ProminentSampler: View {
+    let choice: AccentChoice
+
+    var body: some View {
+        Button("Create") {}
+            .buttonStyle(.accentProminent)
+            .padding(20)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .background(Theme.surface)
+            .admiralAccent(AccentStyle(choice: choice))
+    }
+}
+
+/// The contrast between a prominent button's fill and its label, read off pixels: the fill is the
+/// commonest colour that is not the corner's (the background), the label the colour furthest from the
+/// fill inside the fill's bounds, pulled in so the rounded edge's blend is not mistaken for text.
+private func labelContrast(_ rep: NSBitmapImageRep) -> Double? {
+    func pixel(_ x: Int, _ y: Int) -> SRGB? {
+        guard let c = rep.colorAt(x: x, y: y)?.usingColorSpace(.sRGB) else { return nil }
+        return SRGB(red: Double(c.redComponent), green: Double(c.greenComponent), blue: Double(c.blueComponent))
+    }
+    guard let background = pixel(1, 1) else { return nil }
+    var counts: [SRGB: Int] = [:]
+    for y in 0..<rep.pixelsHigh {
+        for x in 0..<rep.pixelsWide {
+            if let p = pixel(x, y), p != background { counts[p, default: 0] += 1 }
+        }
+    }
+    guard let fill = counts.max(by: { $0.value < $1.value })?.key else { return nil }
+    var box: (x0: Int, y0: Int, x1: Int, y1: Int)?
+    for y in 0..<rep.pixelsHigh {
+        for x in 0..<rep.pixelsWide where pixel(x, y) == fill {
+            let b = box ?? (x, y, x, y)
+            box = (min(b.x0, x), min(b.y0, y), max(b.x1, x), max(b.y1, y))
+        }
+    }
+    guard let box else { return nil }
+    let inset = 8
+    var worst: Double?
+    for y in (box.y0 + inset)..<max(box.y0 + inset, box.y1 - inset) {
+        for x in (box.x0 + inset)..<max(box.x0 + inset, box.x1 - inset) {
+            guard let p = pixel(x, y) else { continue }
+            let ratio = p.contrast(with: fill)
+            worst = max(worst ?? 0, ratio)
+        }
+    }
+    return worst
 }

@@ -44,7 +44,11 @@ struct AdmiralApp: App {
         .commands { AdmiralCommands(model: model) }
 
         WindowGroup("Message", id: ExpandedMessage.windowID, for: ExpandedMessage.self) { $message in
-            if let message { ExpandedMessageView(message: message).environmentObject(model).admiralAccent(model.accentStyle) }
+            if let message {
+                ExpandedMessageView(message: message)
+                    .environmentObject(model)
+                    .admiralAccent(model.accentStyle)
+            }
         }
         .defaultSize(width: 820, height: 640)
         .restorationBehavior(.disabled)

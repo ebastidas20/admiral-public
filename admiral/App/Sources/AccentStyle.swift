@@ -11,13 +11,30 @@ import AdmiralCore
 struct AccentStyle: Equatable {
     let choice: AccentChoice
     /// Bumped when macOS's accent changes (`AppModel.systemAccentRevision`).
-    var systemRevision = 0
+    let systemRevision: Int
 
-    var color: Color { color(.accent) }
-    var onColor: Color { color(.onAccent) }
-    var chipBackground: Color { color(.chipBackground) }
-    var chipText: Color { color(.chipText) }
-    var promptBackground: Color { color(.promptBackground) }
+    // Built once here, not per access: every `Color(nsColor:)` over a fresh provider is a new
+    // value, so a computed colour would differ on each body pass (attributed strings included).
+    let color: Color
+    let onColor: Color
+    let chipBackground: Color
+    let chipText: Color
+    let promptBackground: Color
+
+    init(choice: AccentChoice, systemRevision: Int = 0) {
+        self.choice = choice
+        self.systemRevision = systemRevision
+        color = Self.color(.accent, choice)
+        onColor = Self.color(.onAccent, choice)
+        chipBackground = Self.color(.chipBackground, choice)
+        chipText = Self.color(.chipText, choice)
+        promptBackground = Self.color(.promptBackground, choice)
+    }
+
+    /// Equal on what the colours derive from, so a change of either redraws and nothing else does.
+    static func == (a: AccentStyle, b: AccentStyle) -> Bool {
+        a.choice == b.choice && a.systemRevision == b.systemRevision
+    }
 
     /// The tokens for one theme: the palette's colour, or macOS's accent read in that appearance.
     static func tokens(_ choice: AccentChoice, in appearance: NSAppearance) -> AccentTokens {
@@ -31,10 +48,9 @@ struct AccentStyle: Equatable {
         return SRGB(red: Double(c.redComponent), green: Double(c.greenComponent), blue: Double(c.blueComponent))
     }
 
-    private func color(_ token: AccentToken) -> Color {
-        let choice = choice
-        return Color(nsColor: NSColor(name: nil) { appearance in
-            NSColor(srgb: Self.tokens(choice, in: appearance)[token])
+    private static func color(_ token: AccentToken, _ choice: AccentChoice) -> Color {
+        Color(nsColor: NSColor(name: nil) { appearance in
+            NSColor(srgb: tokens(choice, in: appearance)[token])
         })
     }
 }

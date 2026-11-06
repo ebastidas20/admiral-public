@@ -248,7 +248,14 @@ final class AppModel: ObservableObject {
     }
     /// Bumped when macOS's accent changes, so `.system` redraws.
     @Published private(set) var systemAccentRevision = 0
-    var accentStyle: AccentStyle { AccentStyle(choice: accentChoice, systemRevision: systemAccentRevision) }
+    /// Reused while the choice and revision are unchanged, so views get the same colours each pass.
+    private var cachedAccentStyle = AccentStyle(choice: .violet)
+    var accentStyle: AccentStyle {
+        if cachedAccentStyle.choice != accentChoice || cachedAccentStyle.systemRevision != systemAccentRevision {
+            cachedAccentStyle = AccentStyle(choice: accentChoice, systemRevision: systemAccentRevision)
+        }
+        return cachedAccentStyle
+    }
     var windowLayout: WindowLayout { WindowLayout(sidebarPosition) }
     private let appearanceDefaults: UserDefaults
     lazy var commandHold = CommandHoldMonitor { [weak self] showing in self?.showsItemNumbers = showing }

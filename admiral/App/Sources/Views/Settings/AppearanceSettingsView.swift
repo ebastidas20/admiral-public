@@ -55,12 +55,13 @@ struct AppearanceSettingsView: View {
 /// One accent in the picker: its colour in the current theme (macOS's for System, marked with a
 /// window glyph), ringed when chosen.
 private struct AccentSwatch: View {
+    @EnvironmentObject private var model: AppModel
     let choice: AccentChoice
     let selected: Bool
     let pick: () -> Void
 
     var body: some View {
-        let style = AccentStyle(choice: choice)
+        let style = AccentStyle(choice: choice, systemRevision: model.systemAccentRevision)
         Button(action: pick) {
             Circle().fill(style.color)
                 .frame(width: 22, height: 22)

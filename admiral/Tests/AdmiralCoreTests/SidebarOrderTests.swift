@@ -253,4 +253,10 @@ final class SidebarOrderTests: XCTestCase {
     func testAnItemOutsideTheListHasNoNumber() {
         XCTAssertNil(SidebarOrder.shortcutNumber(of: .session(UUID()), in: ids(3)))
     }
+
+    /// The ⌘n menu items are built with `KeyEquivalent(Character("\(n)"))` (AdmiralApp), which is only a
+    /// digit key for a single digit: a count of 10 or more would make a two-character string and trap.
+    func testShortcutCountIsASingleDigit() {
+        XCTAssertTrue((1...9).contains(SidebarOrder.shortcutCount))
+    }
 }
