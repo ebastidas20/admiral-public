@@ -4,8 +4,8 @@ import UniformTypeIdentifiers
 import AdmiralCore
 
 /// The Chat rendering of a claude session: what you asked, what the agent said when it
-/// stopped, and the moments it needs you. Thinking never appears, nor do a PTY tab's tool
-/// calls (an ACP tab shows each as a `ToolCard`); while the agent works there is one
+/// stopped, and the moments it needs you. Thinking never appears; tool calls and hook notices
+/// show inline, or fold into one row per run when Settings → Chat says so (`ChatRows`); while the agent works there is one
 /// "Working…" row, whose tooltip names its current action.
 ///
 /// It only renders the ledger (`SessionManager.chats`) and types into the same PTY the
@@ -17,6 +17,8 @@ struct ChatView: View {
 
     @State private var position = ScrollPosition(edge: .bottom)
     @State private var isAtBottom = true
+    @State private var expandedRuns: Set<Int> = []
+    @Environment(\.chatActivityRunsStartExpanded) private var runsStartExpanded
 
     /// Older items paged in above the live window as the reader scrolls up (`ChatHistory`).
     /// They stay while the tab is open; switching tabs frees them (the view is `.id`'d per
@@ -33,6 +35,14 @@ struct ChatView: View {
     @State private var pendingPrepend: (top: CGFloat, height: CGFloat)?
 
     private var chat: ChatTranscript { model.sessions.chats[session.id] ?? .empty }
+    /// One item, drawn tight against the tool call above it when it continues a run.
+    private func itemView(_ item: ChatItem, followers: Set<Int>) -> some View {
+        ChatItemView(item: item, session: session).equatable()
+            // A run of tool calls reads as one group: each after the first
+            // takes back most of the stack's spacing.
+            .padding(.top, followers.contains(item.id) ? Self.toolRunGap - 18 : 0)
+    }
+
     private var isWorking: Bool { session.status == .busy && !chat.isWaiting }
 
     /// The gap between consecutive tool cards (the list's own spacing is 18).
@@ -66,12 +76,24 @@ struct ChatView: View {
                     if items.isEmpty && historyExhausted { emptyState }
                     let dayBreaks = ChatHistory.dayBreaks(items)
                     let toolFollowers = ChatHistory.toolRunFollowers(items, dayBreaks: dayBreaks)
-                    ForEach(items) { item in
-                        if dayBreaks.contains(item.id) { DayDivider(ts: item.ts) }
-                        ChatItemView(item: item, session: session).equatable()
-                            // A run of tool calls reads as one group: each after the first
-                            // takes back most of the stack's spacing.
-                            .padding(.top, toolFollowers.contains(item.id) ? Self.toolRunGap - 18 : 0)
+                    ForEach(
+                        ChatRows.build(items, showActivity: model.showToolCallsInChat, dayBreaks: dayBreaks)
+                    ) { row in
+                        if dayBreaks.contains(row.id) { DayDivider(ts: row.ts) }
+                        switch row {
+                        case let .item(item):
+                            itemView(item, followers: toolFollowers)
+                        case let .activity(id, run):
+                            let open = runsStartExpanded || expandedRuns.contains(id)
+                            ActivityRunRow(summary: ChatRows.summary(run), open: open) {
+                                if expandedRuns.contains(id) {
+                                    expandedRuns.remove(id)
+                                } else {
+                                    expandedRuns.insert(id)
+                                }
+                            }
+                            if open { ForEach(run) { itemView($0, followers: toolFollowers) } }
+                        }
                     }
                     if isWorking {
                         WorkingRow(session: session, since: chat.lastPromptTS, liveOutput: liveOutput)
@@ -499,6 +521,36 @@ struct CappedWidth: Layout {
 
 /// A harness notice (a background task ended): plain muted text, not a bubble — nobody in
 /// the conversation said it.
+/// "3 tool calls · 1 failed" — a folded run of activity (Show tool calls off). Click opens it
+/// inline; the Activity panel has them all.
+private struct ActivityRunRow: View {
+    let summary: String
+    let open: Bool
+    let toggle: () -> Void
+
+    var body: some View {
+        Button(action: toggle) {
+            HStack(spacing: 6) {
+                Image(systemName: "chevron.right")
+                    .font(.system(size: 9, weight: .semibold))
+                    .rotationEffect(.degrees(open ? 90 : 0))
+                Image(systemName: "wrench.and.screwdriver").font(.system(size: 11))
+                Text(summary).font(.system(size: 12))
+                Spacer(minLength: 0)
+            }
+            .foregroundStyle(Theme.secondaryText)
+            .padding(.horizontal, 10).padding(.vertical, 5)
+            .background(Capsule().fill(Theme.chipBackground))
+            .fixedSize()
+            .contentShape(Capsule())
+        }
+        .buttonStyle(.plain)
+        .padding(.leading, 34)
+        .help(open ? "Hide these calls" : "Show these calls")
+        .accessibilityIdentifier("chat-activity-run")
+    }
+}
+
 private struct NoticeLine: View {
     let text: String
     let ts: String

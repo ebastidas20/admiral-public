@@ -175,6 +175,12 @@ final class AppModel: ObservableObject {
             || ProcessInfo.processInfo.arguments.contains("-uiTestPanelOpen") {
         didSet { UserDefaults.standard.set(showTouchedReposPanel, forKey: "admiral.showFootprintPanel") }
     }
+    /// Settings → Chat: tool calls and hook notices in the conversation (on), or folded into one
+    /// row per run with the full list in Activity (off). Profile-aware, unlike `@AppStorage`.
+    @Published var showToolCallsInChat = true {
+        didSet { chatDefaults.set(showToolCallsInChat, forKey: ChatRows.showToolCallsKey) }
+    }
+    private let chatDefaults: UserDefaults
     private var touchedPRFetch: [String: Date] = [:]   // repoRoot → last fetch
     private var touchedPRBranch: [String: String] = [:]  // repoRoot → branch-set signature last fetched for
     private var touchedPRInFlight: Set<String> = []
@@ -698,6 +704,7 @@ final class AppModel: ObservableObject {
             timeout: OperatorTokenStore.steadyTimeout)
         let storeDefaults: UserDefaults = self.profile
             .flatMap { UserDefaults(suiteName: "com.pedro.admiral.\($0)") } ?? .standard
+        self.chatDefaults = storeDefaults
         let launchStore = LaunchOptionsStore(defaults: storeDefaults)
         self.launchOptionsStore = launchStore
         let bashRestoreStore = BashRestoreSettingsStore(defaults: storeDefaults)
@@ -866,6 +873,7 @@ final class AppModel: ObservableObject {
             .sink { [weak self] _ in self?.selectedGroupID = nil }
             .store(in: &bag)
         wireGroups()
+        showToolCallsInChat = ChatRows.showToolCalls(in: chatDefaults)
     }
 
     // MARK: - Selection

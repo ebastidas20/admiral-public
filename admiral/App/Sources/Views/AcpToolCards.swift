@@ -95,6 +95,8 @@ struct ToolCard: View {
 extension EnvironmentValues {
     /// Probe only: every tool card opens already expanded (`-probeAgentsUI` draws the details).
     @Entry var toolCardsStartExpanded = false
+    /// Probe only: every folded run of activity in Chat opens already expanded.
+    @Entry var chatActivityRunsStartExpanded = false
 }
 
 /// Running, done or failed: a spinner, a green check, a red cross.
