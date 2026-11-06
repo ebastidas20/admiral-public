@@ -239,9 +239,9 @@ extension AppModel {
     static func accessibilityIdentifiers(_ root: NSView) -> Set<String> {
         var out: Set<String> = []
         var stack: [Any] = [root]
-        var visited = 0
-        while let element = stack.popLast(), visited < 20_000 {
-            visited += 1
+        var seen: Set<ObjectIdentifier> = []
+        while let element = stack.popLast() {
+            if let object = element as? AnyObject, !seen.insert(ObjectIdentifier(object)).inserted { continue }
             guard let node = element as? NSAccessibilityProtocol else { continue }
             if let id = node.accessibilityIdentifier(), !id.isEmpty { out.insert(id) }
             stack.append(contentsOf: node.accessibilityChildren() ?? [])
@@ -268,27 +268,44 @@ extension AppModel {
         return rep
     }
 
-    /// How many separate marks differ between two draws of one view: columns that differ,
-    /// grouped when they sit within 3 px of each other.
-    static func changedMarks(_ a: NSBitmapImageRep?, _ b: NSBitmapImageRep?) -> Int {
+    /// The separate marks that differ between two draws of one view, per horizontal band of
+    /// change no taller than `maxBandHeight` pt (a row of controls; bigger or stray changes
+    /// elsewhere are ignored, not counted). Sizes are in points, so the backing scale
+    /// does not matter. Returns one mark count per such band, nil if the draws can't be compared.
+    static func changedMarks(
+        _ a: NSBitmapImageRep?, _ b: NSBitmapImageRep?, maxBandHeight: CGFloat = 20, markGap: CGFloat = 2
+    ) -> [Int]? {
         guard let a, let b, a.pixelsWide == b.pixelsWide, a.pixelsHigh == b.pixelsHigh,
-              let pa = a.bitmapData, let pb = b.bitmapData, a.bytesPerRow == b.bytesPerRow else { return -1 }
-        var columns = [Bool](repeating: false, count: a.pixelsWide)
+              let pa = a.bitmapData, let pb = b.bitmapData, a.bytesPerRow == b.bytesPerRow else { return nil }
+        let scale = CGFloat(a.pixelsWide) / max(a.size.width, 1)
         let bpp = a.bitsPerPixel / 8
+        var changed = [[Int]](repeating: [], count: a.pixelsHigh)
         for y in 0..<a.pixelsHigh {
             for x in 0..<a.pixelsWide {
                 let o = y * a.bytesPerRow + x * bpp
-                if pa[o] != pb[o] || pa[o + 1] != pb[o + 1] || pa[o + 2] != pb[o + 2] { columns[x] = true }
+                if pa[o] != pb[o] || pa[o + 1] != pb[o + 1] || pa[o + 2] != pb[o + 2] { changed[y].append(x) }
             }
         }
-        var marks = 0, gap = 100
-        for changed in columns {
-            if changed {
-                if gap > 6 { marks += 1 }
-                gap = 0
-            } else { gap += 1 }
+        // Bands of rows that changed, joined across gaps under 4 pt.
+        var bands: [(rows: ClosedRange<Int>, xs: [Int])] = []
+        var lastRow = -1000
+        for y in 0..<a.pixelsHigh where !changed[y].isEmpty {
+            if CGFloat(y - lastRow) / scale <= 4, let last = bands.last {
+                bands[bands.count - 1] = (last.rows.lowerBound...y, last.xs + changed[y])
+            } else {
+                bands.append((y...y, changed[y]))
+            }
+            lastRow = y
         }
-        return marks
+        return bands.filter { CGFloat($0.rows.count) / scale <= maxBandHeight }.map { band in
+            var marks = 0
+            var previous = -1000
+            for x in Set(band.xs).sorted() {
+                if CGFloat(x - previous) / scale > markGap { marks += 1 }
+                previous = x
+            }
+            return marks
+        }
     }
 
     /// Draws one PNG (name, view, size, dark), handing the laid-out view to the last closure.
@@ -517,42 +534,44 @@ extension AppModel {
 
         let savedShow = showToolCallsInChat
         defer { showToolCallsInChat = savedShow }
-        var foldedText = "", wideText = "", step2Text = "", settingsText = ""
-        var wide: Set<String> = [], panel: Set<String> = []
-        var plainBitmap: NSBitmapImageRep?, hoverBitmap: NSBitmapImageRep?
+        // Everything drawn is kept per mode, so a dark-only or light-only regression fails.
+        var foldedText: [Bool: String] = [:], wideText: [Bool: String] = [:]
+        var step2Text: [Bool: String] = [:], settingsText: [Bool: String] = [:]
+        var wide: [Bool: Set<String>] = [:], panel: [Bool: Set<String>] = [:]
+        var plainBitmap: [Bool: NSBitmapImageRep] = [:], hoverBitmap: [Bool: NSBitmapImageRep] = [:]
         var advanced = AskDraft(questions: questions)
         advanced.toggle(0, 0)
         advanced.next()
         for dark in [true, false] {
             showToolCallsInChat = false
             await draw("chat-tools-folded", AnyView(DetailView()), NSSize(width: 900, height: 900), dark) {
-                foldedText = Self.drawnText($0)
+                foldedText[dark] = Self.drawnText($0)
             }
             await draw("chat-tools-run-open",
                        AnyView(DetailView().environment(\.chatActivityRunsStartExpanded, true)),
                        NSSize(width: 900, height: 900), dark) { _ in }
             showToolCallsInChat = true
             await draw("chat-wide-table", AnyView(DetailView()), NSSize(width: 900, height: 900), dark) {
-                wide = Self.accessibilityIdentifiers($0)
-                wideText = Self.drawnText($0)
-                plainBitmap = Self.bitmap($0)
+                wide[dark] = Self.accessibilityIdentifiers($0)
+                wideText[dark] = Self.drawnText($0)
+                plainBitmap[dark] = Self.bitmap($0)
             }
             await draw("chat-reply-controls",
                        AnyView(DetailView().environment(\.chatControlsRevealed, true)),
-                       NSSize(width: 900, height: 900), dark) { hoverBitmap = Self.bitmap($0) }
+                       NSSize(width: 900, height: 900), dark) { hoverBitmap[dark] = Self.bitmap($0) }
             await draw("activity-panel", AnyView(ActivityPanel()), NSSize(width: 320, height: 700), dark) {
-                panel = Self.accessibilityIdentifiers($0)
+                panel[dark] = Self.accessibilityIdentifiers($0)
             }
             let overlay = AskOverlay(questions: questions, startDraft: advanced, onSubmit: { _ in }, onCancel: {})
                 .frame(width: 820, height: 460).background(Theme.surface)
             await draw("ask-overlay-step2", AnyView(overlay), NSSize(width: 820, height: 460), dark) {
-                step2Text = Self.drawnText($0)
+                step2Text[dark] = Self.drawnText($0)
             }
             let expanded = ExpandedMessageView(
                 message: ExpandedMessage(text: message, cwd: "/path/to/project", title: "tidy-orders"))
             await draw("message-expanded", AnyView(expanded), NSSize(width: 820, height: 640), dark) { _ in }
             await draw("settings-chat", AnyView(SettingsWindow(section: .chat)),
-                       NSSize(width: 860, height: 600), dark) { settingsText = Self.drawnText($0) }
+                       NSSize(width: 860, height: 600), dark) { settingsText[dark] = Self.drawnText($0) }
         }
 
         let items = sessions.chats[tab.id]?.items ?? []
@@ -567,32 +586,53 @@ extension AppModel {
         check("tool calls fold into one row",
               runs.count == 1 && runs.first.map(ChatRows.summary) == "2 tool calls · 1 hook notice",
               runs.map(ChatRows.summary).joined(separator: " / "))
+        /// One check per mode, the mode in the name.
+        func eachMode(_ name: String, _ test: (Bool) -> (Bool, String)) {
+            for dark in [true, false] {
+                let (ok, detail) = test(dark)
+                check(dark ? name : name + " (light)", ok, detail)
+            }
+        }
+        func flat(_ text: String?) -> String { (text ?? "").replacingOccurrences(of: "\n", with: " | ") }
         // The folded row is a SwiftUI button (not in the offscreen accessibility tree): read its label.
-        check("the folded row is drawn", foldedText.contains("2 tool calls"),
-              foldedText.replacingOccurrences(of: "\n", with: " | "))
+        eachMode("the folded row is drawn") {
+            ((foldedText[$0] ?? "").contains("2 tool calls"), flat(foldedText[$0]))
+        }
         let ids = (sessions.activity[tab.id] ?? []).map(\.id)
         check("activity lists calls and the notice, newest first",
-              ids.count == 3 && ids[0] == "t2" && ids[2] == "t1" && ids[1].hasPrefix("hook-")
-                && panel.isSuperset(of: ["activity-panel", "activity-hook"]),
-              ids.joined(separator: ", ") + " | " + panel.sorted().joined(separator: " "))
-        let asked = wideText.components(separatedBy: "Which environment?").count - 1
-        check("the overlay is up for three questions",
-              AskDraft.usesOverlay(questions) && wide.contains("ask-overlay")
-                && wideText.contains("3 questions") && wideText.contains("Question 1 of 3") && asked == 1,
-              "question drawn \(asked)x | " + wide.sorted().joined(separator: " "))
-        check("step 2 shows Back and Next",
-              ["Question 2 of 3", "Back", "Next", "Cancel"].allSatisfy(step2Text.contains)
-                && !step2Text.contains("Submit"), step2Text.replacingOccurrences(of: "\n", with: " | "))
+              ids.count == 3 && ids[0] == "t2" && ids[2] == "t1" && ids[1].hasPrefix("hook-"),
+              ids.joined(separator: ", "))
+        eachMode("the activity panel is drawn with the notice") {
+            let found = panel[$0] ?? []
+            return (found.isSuperset(of: ["activity-panel", "activity-hook"]), found.sorted().joined(separator: " "))
+        }
+        eachMode("the overlay is up for three questions") {
+            let text = wideText[$0] ?? ""
+            let asked = text.components(separatedBy: "Which environment?").count - 1
+            return (AskDraft.usesOverlay(questions) && (wide[$0] ?? []).contains("ask-overlay")
+                        && text.contains("3 questions") && text.contains("Question 1 of 3") && asked == 1,
+                    "question drawn \(asked)x | " + (wide[$0] ?? []).sorted().joined(separator: " "))
+        }
+        eachMode("step 2 shows Back and Next") {
+            let text = step2Text[$0] ?? ""
+            return (["Question 2 of 3", "Back", "Next", "Cancel"].allSatisfy(text.contains)
+                        && !text.contains("Submit"), flat(text))
+        }
         let linked = ChatText.attributed("`http://localhost:3000/orders/1042`", cwd: "/path/to/project")
             .runs.compactMap(\.link)
         check("a code-span URL is a link", linked == [URL(string: "http://localhost:3000/orders/1042")!],
               linked.map(\.absoluteString).joined(separator: ", "))
-        check("the table scrolls", wide.contains("chat-table-scroll"), wide.sorted().joined(separator: " "))
-        // Copy and Expand show on hover only; revealing them changes the pixels of two separate icons.
-        let marks = Self.changedMarks(plainBitmap, hoverBitmap)
-        check("replies offer Expand", marks >= 2, "\(marks) controls revealed (Copy + Expand = 2)")
-        check("Settings → Chat has its switch", settingsText.contains("Show tool calls in the conversation"),
-              settingsText.replacingOccurrences(of: "\n", with: " | "))
+        eachMode("the table scrolls") { ((wide[$0] ?? []).contains("chat-table-scroll"), "chat-table-scroll") }
+        // Copy and Expand show on hover only. Revealing them changes the pixels of two separate
+        // marks in one row of controls (one mark would be Copy alone).
+        eachMode("replies offer Expand") {
+            let bands = Self.changedMarks(plainBitmap[$0], hoverBitmap[$0])
+            let shown = bands.map(String.init(describing:)) ?? "n/a"
+            return (bands?.contains(2) == true, "marks per changed control row: \(shown)")
+        }
+        eachMode("Settings → Chat has its switch") {
+            ((settingsText[$0] ?? "").contains("Show tool calls in the conversation"), flat(settingsText[$0]))
+        }
     }
 
     /// A record as a tab would hold it once `initialize` and the probes answered.
