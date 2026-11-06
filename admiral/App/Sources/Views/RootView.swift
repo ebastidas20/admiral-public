@@ -6,6 +6,7 @@ import AdmiralCore
 enum ViewMode: String, CaseIterable { case transcript, terminal }
 
 struct RootView: View {
+    @Environment(\.accentStyle) private var accentStyle
     @EnvironmentObject var model: AppModel
 
     private var activeTitle: String {
@@ -138,6 +139,7 @@ struct RootView: View {
 /// buttons. Active: the cup fills and its lines become a slowly-flowing rainbow with a soft
 /// glow — an unmistakable "I'm holding the Mac awake" cue.
 private struct CoffeeToolbarButton: View {
+    @Environment(\.accentStyle) private var accentStyle
     @EnvironmentObject var model: AppModel
     private let rainbow = AngularGradient(
         colors: [.red, .orange, .yellow, .green, .blue, .purple, .red], center: .center)
@@ -159,7 +161,7 @@ private struct CoffeeToolbarButton: View {
                     .hueRotation(.degrees(
                         context.date.timeIntervalSinceReferenceDate
                             .truncatingRemainder(dividingBy: 4) / 4 * 360))
-                    .shadow(color: .accentColor.opacity(0.55), radius: 4)
+                    .shadow(color: accentStyle.color.opacity(0.55), radius: 4)
             }
         } else {
             Image(systemName: "cup.and.saucer")
@@ -193,12 +195,13 @@ struct FadingTopDivider: View {
 }
 
 struct EmptyDetail: View {
+    @Environment(\.accentStyle) private var accentStyle
     @EnvironmentObject var model: AppModel
     var body: some View {
         VStack(spacing: 14) {
             Image(systemName: "sailboat.fill")
                 .font(.system(size: 42))
-                .foregroundStyle(Theme.accent)
+                .foregroundStyle(accentStyle.color)
             Text("No session selected")
                 .font(.system(size: 16, weight: .semibold))
             Text("Commission a session to begin.")

@@ -44,6 +44,7 @@ enum PaletteItem {
 /// The ⌘/ command palette: type a prompt for the active terminal, or filter and run an
 /// app action. With an empty query the action list doubles as the shortcuts cheat sheet.
 struct CommandPalette: View {
+    @Environment(\.accentStyle) private var accentStyle
     @EnvironmentObject var model: AppModel
     @Environment(\.dismiss) private var dismiss
     @State private var query = ""
@@ -65,7 +66,7 @@ struct CommandPalette: View {
 
     private var field: some View {
         HStack(spacing: 10) {
-            Image(systemName: "sparkles").foregroundStyle(Theme.accent)
+            Image(systemName: "sparkles").foregroundStyle(accentStyle.color)
             TextField("Ask the active terminal, or type a command…", text: $query)
                 .textFieldStyle(.plain)
                 .font(.system(size: 15))
@@ -219,6 +220,7 @@ struct CommandPalette: View {
 }
 
 private struct PaletteRow: View {
+    @Environment(\.accentStyle) private var accentStyle
     let item: PaletteItem
     let selected: Bool
 
@@ -227,7 +229,7 @@ private struct PaletteRow: View {
             Image(systemName: item.icon)
                 .font(.system(size: 13))
                 .frame(width: 20)
-                .foregroundStyle(selected ? Theme.accent : Theme.secondaryText)
+                .foregroundStyle(selected ? accentStyle.color : Theme.secondaryText)
             Text(item.title).font(.system(size: 13)).foregroundStyle(Theme.primaryText).lineLimit(1)
             Spacer(minLength: 8)
             Text(item.trailing)

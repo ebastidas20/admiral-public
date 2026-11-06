@@ -305,6 +305,7 @@ private struct TicketsSection: View {
 /// One repo row: folder name + a root/outside tag + full path + a PR chip-group for every PR
 /// the repo's branches have (one repo can span several branches → several PRs).
 private struct RepoRow: View {
+    @Environment(\.accentStyle) private var accentStyle
     let repo: TouchedRepo
     /// The group members that touched it; empty for a tab, which draws no avatars.
     var members: [AvatarLook] = []
@@ -316,7 +317,7 @@ private struct RepoRow: View {
                 Image(systemName: "folder").font(.system(size: 11)).foregroundStyle(Theme.secondaryText)
                 Text((repo.root as NSString).lastPathComponent)
                     .font(.system(size: 12, weight: .medium)).foregroundStyle(Theme.primaryText)
-                if repo.insideSessionRoot { tag("root", Theme.accent) }
+                if repo.insideSessionRoot { tag("root", accentStyle.color) }
                 else { tag("outside root", Theme.busyAmber) }
                 if !members.isEmpty {
                     Spacer(minLength: 4)
@@ -342,7 +343,7 @@ private struct RepoRow: View {
                     .font(.system(size: 10))
                     .lineLimit(1).truncationMode(.middle)
             }
-            .foregroundStyle(copied ? Theme.accent : Theme.secondaryText)
+            .foregroundStyle(copied ? accentStyle.color : Theme.secondaryText)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)

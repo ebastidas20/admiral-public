@@ -5,6 +5,7 @@ import AdmiralCore
 /// and the touched-repos panel. The caller supplies a `confirmingMerge` binding (the model's
 /// on the status bar, so ⇧⌘M can drive it; a local @State in panel rows) and the merge action.
 struct PRChipsView: View {
+    @Environment(\.accentStyle) private var accentStyle
     let pr: PRStatus
     @Binding var confirmingMerge: Bool
     var onMerge: () -> Void = {}
@@ -17,13 +18,13 @@ struct PRChipsView: View {
     var body: some View {
         FlowLayout(spacing: 8, lineSpacing: 8) {
             Button { if let url = URL(string: pr.url) { openURL(url) } } label: {
-                coloredChip("link", "PR #\(pr.number)", Theme.accent)
+                coloredChip("link", "PR #\(pr.number)", accentStyle.color)
             }
             .buttonStyle(.plain)
             .help("Open PR #\(pr.number) in browser")
 
             if pr.isMerged {
-                coloredChip("checkmark.seal.fill", "Merged", Theme.accent)
+                coloredChip("checkmark.seal.fill", "Merged", accentStyle.color)
             } else {
                 if pr.canMerge {
                     Button { confirmingMerge = true } label: {

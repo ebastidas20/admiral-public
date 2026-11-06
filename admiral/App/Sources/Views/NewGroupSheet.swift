@@ -4,6 +4,7 @@ import AdmiralCore
 /// A name and a checklist of the open (non-scratch) tabs. Create needs 2; a taken name is said
 /// inline. On success the model selects the new group and clears `newGroupSheet`.
 struct NewGroupSheet: View {
+    @Environment(\.accentStyle) private var accentStyle
     @EnvironmentObject var model: AppModel
     @Environment(\.dismiss) private var dismiss
     let request: NewGroupRequest
@@ -80,10 +81,10 @@ struct NewGroupSheet: View {
                 Spacer(minLength: 0)
                 Image(systemName: on ? "checkmark.square.fill" : "square")
                     .font(.system(size: 14))
-                    .foregroundStyle(on ? Theme.accent : Theme.secondaryText)
+                    .foregroundStyle(on ? accentStyle.color : Theme.secondaryText)
             }
             .padding(.horizontal, 8).padding(.vertical, 5)
-            .background(RoundedRectangle(cornerRadius: 6).fill(on ? Theme.accent.opacity(0.08) : Color.clear))
+            .background(RoundedRectangle(cornerRadius: 6).fill(on ? accentStyle.color.opacity(0.08) : Color.clear))
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)

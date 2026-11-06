@@ -181,6 +181,7 @@ private struct ToolOutputView: View {
 /// An edit's diff: the path (with a badge for a new file), then each hunk's lines with both
 /// texts' line numbers in the gutter. Long diffs stop at 40 lines until "Show all".
 private struct ToolDiffView: View {
+    @Environment(\.accentStyle) private var accentStyle
     let path: String
     let created: Bool
     private let rows: [LineDiff.NumberedLine]
@@ -237,7 +238,7 @@ private struct ToolDiffView: View {
                     Button("Show all \(rows.count) lines") { showAll = true }
                         .buttonStyle(.plain)
                         .font(.system(size: 11.5, weight: .medium))
-                        .foregroundStyle(Theme.accent)
+                        .foregroundStyle(accentStyle.color)
                         .padding(.horizontal, 10).padding(.vertical, 6)
                 }
             }

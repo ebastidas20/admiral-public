@@ -618,7 +618,8 @@ extension AppModel {
             return (["Question 2 of 3", "Back", "Next", "Cancel"].allSatisfy(text.contains)
                         && !text.contains("Submit"), flat(text))
         }
-        let linked = ChatText.attributed("`http://localhost:3000/orders/1042`", cwd: "/path/to/project")
+        let linked = ChatText.attributed("`http://localhost:3000/orders/1042`", cwd: "/path/to/project",
+                                         accent: AccentStyle(choice: .system))
             .runs.compactMap(\.link)
         check("a code-span URL is a link", linked == [URL(string: "http://localhost:3000/orders/1042")!],
               linked.map(\.absoluteString).joined(separator: ", "))

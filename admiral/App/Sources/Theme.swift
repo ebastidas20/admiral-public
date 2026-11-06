@@ -5,7 +5,6 @@ import AdmiralCore
 /// Semantic color tokens that resolve per system appearance (auto light/dark).
 /// Centralizing them keeps the Warp look in one place.
 enum Theme {
-    static let accent = adaptive(light: 0x6C5CE7, dark: 0x8B7CF6)
     /// A tab with no colour of its own. Its identity, not chrome, so it does not follow the
     /// accent (the violet Admiral always used).
     static let avatarDefault = adaptive(light: 0x6C5CE7, dark: 0x8B7CF6)
@@ -28,15 +27,11 @@ enum Theme {
     static let bubbleBackground = lifted(light: 0xFFFFFF, dark: 0x1F1F1F)
     static let bubbleBorder = lifted(light: 0xE6E6EC, dark: 0x2C2C2C)
 
-    /// A faint accent-tinted card for the human's prompt (Warp-style), no fake avatar.
-    static let userPromptBackground = lifted(light: 0xF4F2FD, dark: 0x232331)
 
     /// Selected sidebar row: a neutral fill we draw ourselves (same in every focus state).
     static let rowSelection = lifted(light: 0xE7E7EE, dark: 0x2A2A2A)
     static let rowHover = lifted(light: 0xF0F0F4, dark: 0x222222)
 
-    static let codeChipBackground = adaptive(light: 0xEDEBFB, dark: 0x2C2942)
-    static let codeChipText = adaptive(light: 0x4B3FB0, dark: 0xB7ADF5)
 
     static let planCardBackground = lifted(light: 0xF5F5F7, dark: 0x1E1E1E)
     static let planCardHeader = lifted(light: 0xEDEDF0, dark: 0x262626)

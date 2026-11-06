@@ -60,6 +60,7 @@ struct ReorderDropDelegate: DropDelegate {
 /// New Session / New Bash actions pinned at the bottom. Collapsed shows icons only;
 /// expanded shows search + icons + names. Never hidden.
 struct SidebarView: View {
+    @Environment(\.accentStyle) private var accentStyle
     @EnvironmentObject var model: AppModel
     @State private var search = ""
     @State private var pendingSearchFocus = false
@@ -220,9 +221,9 @@ struct SidebarView: View {
                             .overlay {
                                 if groupDropTarget == item.id {
                                     Rectangle()
-                                        .fill(Theme.accent.opacity(0.18))
+                                        .fill(accentStyle.color.opacity(0.18))
                                         .overlay(Rectangle()
-                                            .strokeBorder(Theme.accent, style: StrokeStyle(lineWidth: 1, dash: [3, 2])))
+                                            .strokeBorder(accentStyle.color, style: StrokeStyle(lineWidth: 1, dash: [3, 2])))
                                         .allowsHitTesting(false)
                                 }
                             }
@@ -658,6 +659,7 @@ private struct ActionButton: View {
 /// view (not ActionButton flags) because the on-state label/tint/trailing dot are
 /// state displays, not a fire-and-forget action.
 private struct ServerToggleRow: View {
+    @Environment(\.accentStyle) private var accentStyle
     @EnvironmentObject var model: AppModel
     let collapsed: Bool
 
@@ -670,7 +672,7 @@ private struct ServerToggleRow: View {
                 Image(systemName: "antenna.radiowaves.left.and.right")
                     .font(.system(size: 15, weight: .medium))
                     .frame(width: SidebarMetrics.icon, height: SidebarMetrics.icon)
-                    .foregroundStyle(running ? Theme.accent : Theme.secondaryText)
+                    .foregroundStyle(running ? accentStyle.color : Theme.secondaryText)
                 if !collapsed {
                     Text(running ? "API Server :\(String(model.apiServerPort ?? 0))" : "API Server")
                         .font(.system(size: 13))
@@ -706,6 +708,7 @@ private struct ServerToggleRow: View {
 /// enabled and the soonest countdown), and a red dot while any schedule's latest fire went
 /// wrong (`Overview.needsAttention`). Collapsed, it is the clock and the dot.
 private struct SchedulesRow: View {
+    @Environment(\.accentStyle) private var accentStyle
     @EnvironmentObject var model: AppModel
     let collapsed: Bool
     @State private var overviews: [SchedulerService.Overview] = []
@@ -759,7 +762,7 @@ private struct SchedulesRow: View {
     /// color so it reads against the icon, like `UnseenWorkDot`'s badge.
     private func dot(badge: Bool) -> some View {
         Circle()
-            .fill(ScheduleStyle.color(.failed))
+            .fill(ScheduleStyle.color(.failed, accent: accentStyle.color))
             .frame(width: badge ? 9 : 8, height: badge ? 9 : 8)
             .overlay { if badge { Circle().stroke(Theme.sidebarBackground, lineWidth: 1.5) } }
             .accessibilityLabel("A schedule needs attention")
@@ -776,7 +779,7 @@ struct Avatar: View {
         self.tint = tint; self.symbol = symbol; self.size = size
     }
     init(colorHex: String?, symbol: String, size: CGFloat = 30) {
-        self.init(tint: colorHex.flatMap(Color.init(hexString:)) ?? Theme.accent, symbol: symbol, size: size)
+        self.init(tint: colorHex.flatMap(Color.init(hexString:)) ?? Theme.avatarDefault, symbol: symbol, size: size)
     }
     init(session: AgentSession, size: CGFloat = 30) {
         self.init(colorHex: session.avatarColorHex, symbol: session.avatarSymbolName, size: size)

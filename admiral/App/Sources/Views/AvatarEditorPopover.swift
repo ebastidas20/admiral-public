@@ -15,7 +15,7 @@ struct AvatarEditorPopover: View {
     var onCommitTeam: ((String) -> Void)? = nil
 
     @State private var name = ""
-    @State private var color = Theme.accent
+    @State private var color = Theme.avatarDefault
     @State private var symbol = "sparkles"
     @State private var team = ""
 
@@ -101,7 +101,7 @@ struct AvatarEditorPopover: View {
     }
 
     private func swatch(_ hex: String) -> some View {
-        let c = Color(hexString: hex) ?? Theme.accent
+        let c = Color(hexString: hex) ?? Theme.avatarDefault
         return Circle()
             .fill(c)
             .frame(width: 26, height: 26)
@@ -128,7 +128,7 @@ struct AvatarEditorPopover: View {
 
     private func load() {
         name = initialName
-        color = initialColorHex.flatMap(Color.init(hexString:)) ?? Theme.accent
+        color = initialColorHex.flatMap(Color.init(hexString:)) ?? Theme.avatarDefault
         symbol = initialSymbol
         team = initialTeam ?? ""
     }

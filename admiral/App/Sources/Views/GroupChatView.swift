@@ -7,6 +7,7 @@ import AdmiralCore
 /// Members' messages carry the look they had when posted, so a renamed or closed tab's history
 /// still reads right.
 struct GroupChatView: View {
+    @Environment(\.accentStyle) private var accentStyle
     @EnvironmentObject var model: AppModel
     let group: ChatGroup
     /// Probe only: the composer starts with this text (e.g. "… @" to show the picker).
@@ -31,7 +32,7 @@ struct GroupChatView: View {
                 VStack(alignment: .leading, spacing: 18) {
                     if timeline.isEmpty { emptyState }
                     let dayBreaks = GroupAsks.dayBreaks(timeline)
-                    let mentions = model.mentionColors(group)
+                    let mentions = model.mentionColors(group, accent: accentStyle.color)
                     // A message's avatar follows the tab's CURRENT look; the look stored with the
                     // message only stands in once that tab is closed.
                     let tabs = Dictionary(model.memberSessions(group).map { (model.memberKey(for: $0), $0) },
@@ -294,6 +295,7 @@ struct GroupWorkingRow: View {
 /// The budget ran out: agents' messages still log but wake nobody until Continue (or a new
 /// message from the human).
 struct PausedPill: View {
+    @Environment(\.accentStyle) private var accentStyle
     let onContinue: () -> Void
 
     var body: some View {
@@ -301,9 +303,9 @@ struct PausedPill: View {
             Text("Agents paused after a long exchange")
                 .font(.system(size: 12)).foregroundStyle(Theme.secondaryText)
             Button(action: onContinue) {
-                Text("Continue").font(.system(size: 12, weight: .medium)).foregroundStyle(.white)
+                Text("Continue").font(.system(size: 12, weight: .medium)).foregroundStyle(accentStyle.onColor)
                     .padding(.horizontal, 12).padding(.vertical, 4)
-                    .background(Rectangle().fill(Theme.accent))
+                    .background(Rectangle().fill(accentStyle.color))
             }
             .buttonStyle(.plain)
             .accessibilityIdentifier("group-continue")
@@ -320,6 +322,7 @@ struct PausedPill: View {
 /// The tab composer's box and keys (Enter sends, ⇧/⌥-Enter newline, Stop while members work),
 /// without attachments, plus the `@` picker.
 struct GroupComposer: View {
+    @Environment(\.accentStyle) private var accentStyle
     @EnvironmentObject var model: AppModel
     let group: ChatGroup
     let busy: Bool
@@ -390,7 +393,7 @@ struct GroupComposer: View {
                                        onStop: { model.interruptGroup(group) }, onSend: send)
                 }
             }
-            .composerBox(focused: focused || pickerOpen)
+            .composerBox(focused: focused || pickerOpen, accent: accentStyle.color)
             // Anchored above the box: a zero-height strip on its top edge, the list hanging up from it.
             .overlay(alignment: .top) {
                 if pickerOpen {
@@ -450,6 +453,7 @@ struct GroupComposer: View {
 
 /// The `@` picker: the group's members (avatar, callsign, status) and `all`.
 private struct MentionPickerList: View {
+    @Environment(\.accentStyle) private var accentStyle
     let candidates: [GroupMentionPicker.Candidate]
     let members: [AgentSession]
     let selection: Int
@@ -477,8 +481,8 @@ private struct MentionPickerList: View {
                 Avatar(session: session, size: 20)
             } else {
                 ZStack {
-                    RoundedRectangle(cornerRadius: 20 * 0.28, style: .continuous).fill(Theme.accent)
-                    Text("@").font(.system(size: 11, weight: .bold)).foregroundStyle(.white)
+                    RoundedRectangle(cornerRadius: 20 * 0.28, style: .continuous).fill(accentStyle.color)
+                    Text("@").font(.system(size: 11, weight: .bold)).foregroundStyle(accentStyle.onColor)
                 }
                 .frame(width: 20, height: 20)
             }

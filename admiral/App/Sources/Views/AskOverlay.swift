@@ -57,13 +57,13 @@ struct AskOverlay: View {
                 Spacer()
                 if draft.isLast {
                     Button("Submit answers") { onSubmit(draft.answers) }
-                        .buttonStyle(.borderedProminent).tint(Theme.accent)
+                        .buttonStyle(.borderedProminent)
                         .disabled(!draft.isComplete)
                         .keyboardShortcut(.return, modifiers: .command)
                         .accessibilityIdentifier("ask-overlay-submit")
                 } else {
                     Button("Next") { draft.next() }
-                        .buttonStyle(.borderedProminent).tint(Theme.accent)
+                        .buttonStyle(.borderedProminent)
                         .disabled(!draft.canAdvance)
                         .keyboardShortcut(.return, modifiers: .command)
                         .accessibilityIdentifier("ask-overlay-next")
