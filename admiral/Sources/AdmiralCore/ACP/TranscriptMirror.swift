@@ -27,6 +27,9 @@ import Foundation
 /// clear marker (`ChatHistory.clearedField`): Chat shows nothing older than it. A compaction
 /// that completed writes claude's compact-summary line; one that failed, its error.
 ///
+/// An informational notice (a hook's `systemMessage`) is an `attachment` line marked
+/// `ChatHistory.noticeField`. Chat shows it as a hook notice, and every other reader skips it.
+///
 /// Contract: call `endTurn()` on EVERY turn exit (any stop reason, error, cancel, transport close).
 /// It is idempotent (a second call writes nothing). `deinit` flushes pending text as a last resort.
 /// Write errors are swallowed: a mirror that cannot write must never take the session down.
@@ -141,6 +144,16 @@ public final class TranscriptMirror {
             default:
                 break
             }
+        case let .informational(text, level):
+            flush()
+            write(type: "attachment", message: nil, extra: [
+                ChatHistory.noticeField: .bool(true),
+                "attachment": .object([
+                    "type": .string("hook_system_message"),
+                    "content": .string(text),
+                    "level": .string(level ?? "notice"),
+                ]),
+            ])
         case .queryFinished: flush()
         case .terminalExit, .availableCommands, .currentMode, .configOptions, .unknown:
             break
@@ -249,7 +262,7 @@ public final class TranscriptMirror {
         return f
     }()
 
-    private func write(type: String, message: JSONValue, toolUseResult: JSONValue? = nil,
+    private func write(type: String, message: JSONValue?, toolUseResult: JSONValue? = nil,
                        extra: [String: JSONValue] = [:]) {
         let uuid = UUID().uuidString
         var fields: [String: JSONValue] = [
@@ -259,8 +272,8 @@ public final class TranscriptMirror {
             "sessionId": .string(sessionID),
             "cwd": .string(cwd),
             "timestamp": .string(Self.clock.string(from: Date())),
-            "message": message,
         ]
+        if let message { fields["message"] = message }
         if let toolUseResult { fields["toolUseResult"] = toolUseResult }
         fields.merge(extra) { old, _ in old }
         lastUUID = uuid

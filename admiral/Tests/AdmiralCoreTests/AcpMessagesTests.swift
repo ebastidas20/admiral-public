@@ -182,6 +182,13 @@ final class AcpMessagesTests: XCTestCase {
             decode(#"{"sessionUpdate":"usage_update","used":1,"size":2,"cost":{"amount":0.1,"currency":"USD"}}"#),
             .queryFinished)
         XCTAssertEqual(decode(#"{"sessionUpdate":"usage_update","used":1,"size":2}"#), .unknown("usage_update"))
+        // claude-agent-acp sends a hook's systemMessage as a message chunk marked informational.
+        XCTAssertEqual(
+            decode(#"{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"**Notice:** PreToolUse:Bash says: Hook: bounded jest."},"_meta":{"claudeCode":{"kind":"informational","level":"notice"}}}"#),
+            .informational(text: "PreToolUse:Bash says: Hook: bounded jest.", level: "notice"))
+        XCTAssertEqual(
+            decode(#"{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"**Notice:** a label"}}"#),
+            .agentMessage("**Notice:** a label"), "only the meta marks a notice")
         XCTAssertEqual(decode(#"{"sessionUpdate":"weird"}"#), .unknown("weird"))
         XCTAssertEqual(AcpUpdate.decode(json(#"{"sessionId":"S","update":{"sessionUpdate":"plan"}}"#))?.sessionID, "S")
         XCTAssertNil(AcpUpdate.decode(json("{}")))

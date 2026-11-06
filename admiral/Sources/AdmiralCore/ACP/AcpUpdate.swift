@@ -50,6 +50,10 @@ public enum AcpUpdate: Sendable, Equatable {
     /// marker of a turn the agent started itself (a background task finished), which has no
     /// prompt in flight and so no `stopReason`.
     case queryFinished
+    /// An `agent_message_chunk` marked `_meta.claudeCode.kind: "informational"`: the harness
+    /// speaking, not the agent. claude-agent-acp sends a hook's `systemMessage` this way
+    /// ("**Notice:** PreToolUse:Bash says: …", level `notice`). `text` has the bold label dropped.
+    case informational(text: String, level: String?)
     case unknown(String)
 
     /// The notification's updates: the primary one first, then what rode on its `_meta`
@@ -98,7 +102,12 @@ public enum AcpUpdate: Sendable, Equatable {
         let text = u["content"]?.asText ?? ""
         let locations = (u["locations"]?.arrayValue ?? []).compactMap { $0["path"]?.stringValue }
         switch kind {
-        case "agent_message_chunk": return .agentMessage(text)
+        case "agent_message_chunk":
+            let meta = u["_meta"]?["claudeCode"]
+            guard meta?["kind"]?.stringValue == "informational" else { return .agentMessage(text) }
+            let unlabelled = text.replacingOccurrences(
+                of: #"^\*\*[A-Za-z ]+:\*\*\s*"#, with: "", options: .regularExpression)
+            return .informational(text: unlabelled, level: meta?["level"]?.stringValue)
         case "agent_thought_chunk": return .agentThought(text)
         case "user_message_chunk": return .userMessage(text)
         case "tool_call":
