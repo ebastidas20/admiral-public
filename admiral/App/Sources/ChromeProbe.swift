@@ -1,0 +1,231 @@
+import AppKit
+import SwiftUI
+import AdmiralCore
+
+/// `-probeChromeUI <dir>`: the ⌘ numbers, the accents and Settings → Appearance drawn into PNGs
+/// from an invented fixture (11 tabs and a scratch tab, no process), dark and light, plus the REAL
+/// hold-⌘ monitor fed synthetic flagsChanged/keyDown events through the app's event queue.
+/// Badges are counted from pixels (offscreen SwiftUI nodes don't reach the accessibility tree) and
+/// accents are compared drawn pixel to drawn pixel. Writes `<dir>/proof.txt`, exits 1 on any FAIL.
+///
+/// It changes the sidebar, accent and position settings, so it refuses to run without an isolated
+/// `ADMIRAL_SUPPORT_DIR` (and use a unique `ADMIRAL_PROFILE`, as for every probe).
+extension AppModel {
+    func runChromeUIProbe(dir: String) {
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            var lines: [String] = []
+            func check(_ name: String, _ ok: Bool, _ detail: String) {
+                lines.append("\(ok ? "PASS" : "FAIL")  \(name) — \(detail)")
+            }
+            let saved = (self.sidebarCollapsed, self.accentChoice, self.sidebarPosition)
+            @MainActor func finish() -> Never {
+                (self.sidebarCollapsed, self.accentChoice, self.sidebarPosition) = saved
+                let failed = lines.contains { $0.hasPrefix("FAIL") }
+                lines.insert("chrome-ui: \(failed ? "FAIL" : "PASS")", at: 0)
+                try? (lines.joined(separator: "\n") + "\n")
+                    .write(toFile: dir + "/proof.txt", atomically: true, encoding: .utf8)
+                exit(failed ? 1 : 0)
+            }
+            try? FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true)
+            guard ProcessInfo.processInfo.environment["ADMIRAL_SUPPORT_DIR"].map({ !$0.isEmpty }) == true else {
+                check("isolated", false, "ADMIRAL_SUPPORT_DIR is not set; refusing to touch the real config")
+                finish()
+            }
+
+            // Fixture: 11 permanent tabs and a scratch tab, none with a process.
+            for existing in self.sessions.sessions { self.sessions.delete(existing.id) }
+            let names = ["orders-api", "web-shop", "payments", "docs-site", "search", "mobile-app",
+                         "billing", "infra", "analytics", "auth", "notifications"]
+            let colors = ["#6C5CE7", "#2F6BFF", "#12B5C9", "#2BA84A", "#F4C20D",
+                          "#E8912D", "#E5484D", "#EC4899", "#8E8E93"]
+            for (index, name) in names.enumerated() {
+                self.sessions.register(AgentSession(
+                    callsign: name, cwd: "/path/to/project", status: .idle,
+                    avatarColorHex: colors[index % colors.count]), handle: nil)
+            }
+            var scratch = AgentSession(callsign: "scratch-notes", cwd: "/path/to/project", status: .idle)
+            scratch.scratch = true
+            self.sessions.register(scratch, handle: nil)
+
+            @MainActor func pause(_ seconds: Double) async { try? await Task.sleep(for: .milliseconds(Int(seconds * 1000))) }
+            @MainActor func draw<V: View>(_ name: String, _ view: V, _ size: NSSize, dark: Bool) async -> NSBitmapImageRep? {
+                let file = name + (dark ? "" : "-light") + ".png"
+                var rep: NSBitmapImageRep?
+                let ok = await self.renderOffscreen(view, size: size, dark: dark, to: dir + "/" + file) { host in
+                    rep = MainActor.assumeIsolated { Self.bitmap(host) }
+                }
+                check("\(name) drawn\(dark ? "" : " (light)")", ok, file)
+                return rep
+            }
+
+            // Numbers, drawn: one changed band per badge (rows 1-9; not 10, 11 or the scratch row).
+            for (width, label, state) in [(272.0, "expanded", false), (64.0, "rail", true)] {
+                let prefix = state ? "rail" : "sidebar"
+                for dark in [true, false] {
+                    self.sidebarCollapsed = state
+                    self.showsItemNumbers = false
+                    let plain = await draw(prefix + "-plain", SidebarView(),
+                                           NSSize(width: width, height: 800), dark: dark)
+                    self.showsItemNumbers = true
+                    let numbered = await draw(prefix + "-numbers", SidebarView(),
+                                              NSSize(width: width, height: 800), dark: dark)
+                    self.showsItemNumbers = false
+                    let bands = Self.changedMarks(plain, numbered)
+                    check("nine rows get a number (\(label))" + (dark ? "" : " (light)"),
+                          bands?.count == 9, "bands: \(bands.map { "\($0.count) \($0)" } ?? "nil")")
+                }
+            }
+            self.sidebarCollapsed = saved.0
+
+            // Numbers, live: the real monitor, fed through the event queue the way keys arrive.
+            NSApp.activate()
+            for _ in 0..<30 where !NSApp.isActive { await pause(0.1) }
+            lines.append("NOTE  app active: \(NSApp.isActive) (the local monitor sees queued events either way)")
+            @MainActor func post(_ type: CGEventType, flags: CGEventFlags, key: CGKeyCode = 0x37) {
+                guard let cg = CGEvent(keyboardEventSource: nil, virtualKey: key, keyDown: true) else { return }
+                cg.type = type
+                cg.flags = flags
+                if let event = NSEvent(cgEvent: cg) { NSApp.postEvent(event, atStart: false) }
+            }
+            @MainActor func reset() async {
+                post(.flagsChanged, flags: [])
+                await pause(0.2)
+            }
+            await reset()
+            post(.flagsChanged, flags: .maskCommand)
+            await pause(0.8)
+            check("holding ⌘ shows the numbers", self.showsItemNumbers, "showsItemNumbers=\(self.showsItemNumbers)")
+            post(.flagsChanged, flags: [])
+            await pause(0.2)
+            check("releasing ⌘ hides them", !self.showsItemNumbers, "showsItemNumbers=\(self.showsItemNumbers)")
+
+            await reset()
+            post(.flagsChanged, flags: .maskCommand)
+            await pause(0.2)
+            post(.flagsChanged, flags: [])
+            await pause(0.6)
+            check("a quick tap shows nothing", !self.showsItemNumbers, "showsItemNumbers=\(self.showsItemNumbers)")
+
+            await reset()
+            post(.flagsChanged, flags: .maskCommand)
+            await pause(0.8)
+            let shown = self.showsItemNumbers
+            post(.keyDown, flags: .maskCommand, key: 0x50)
+            await pause(0.2)
+            check("another key hides them", shown && !self.showsItemNumbers,
+                  "shown=\(shown) afterKey=\(self.showsItemNumbers)")
+
+            await reset()
+            post(.flagsChanged, flags: [.maskCommand, .maskShift])
+            await pause(0.8)
+            check("⌘⇧ is not ⌘ alone", !self.showsItemNumbers, "showsItemNumbers=\(self.showsItemNumbers)")
+            await reset()
+
+            // Accents, drawn.
+            @MainActor func sample(_ rep: NSBitmapImageRep?, _ x: CGFloat, _ y: CGFloat) -> [Int]? {
+                guard let rep else { return nil }
+                let scale = CGFloat(rep.pixelsWide) / max(rep.size.width, 1)
+                guard let c = rep.colorAt(x: Int(x * scale), y: Int(y * scale))?
+                    .usingColorSpace(.deviceRGB) else { return nil }
+                return [Int(c.redComponent * 255 + 0.5), Int(c.greenComponent * 255 + 0.5),
+                        Int(c.blueComponent * 255 + 0.5)]
+            }
+            func near(_ a: [Int]?, _ b: [Int]?) -> Bool {
+                guard let a, let b else { return false }
+                return zip(a, b).allSatisfy { abs($0 - $1) <= 2 }
+            }
+            var darkSend: [AccentChoice: [Int]] = [:]
+            for dark in [true, false] {
+                for choice in [AccentChoice.violet, .green] {
+                    let rep = await draw("accent-\(choice.rawValue)", AccentSampler(dark: dark, choice: choice),
+                                         NSSize(width: 360, height: 220), dark: dark)
+                    let send = sample(rep, 16, 24), reference = sample(rep, 64, 24)
+                    check("\(choice.rawValue) send button is the accent (\(dark ? "dark" : "light"))",
+                          near(send, reference), "send=\(send ?? []) reference=\(reference ?? [])")
+                    if dark { darkSend[choice] = send }
+                }
+            }
+            let v = darkSend[.violet] ?? [], g = darkSend[.green] ?? []
+            check("violet and green differ", !v.isEmpty && zip(v, g).contains { abs($0 - $1) > 20 },
+                  "violet=\(v) green=\(g)")
+
+            // Accents, live: a hosted view that stays alive while the choice changes under it.
+            let live = NSHostingView(rootView: AccentLiveSampler().environmentObject(self))
+            live.frame = NSRect(x: 0, y: 0, width: 120, height: 60)
+            let liveWindow = NSWindow(contentRect: live.frame, styleMask: [.borderless], backing: .buffered,
+                                      defer: false)
+            liveWindow.appearance = NSAppearance(named: .darkAqua)
+            liveWindow.contentView = live
+            @MainActor func liveSample(_ choice: AccentChoice) async -> (send: [Int]?, reference: [Int]?) {
+                self.accentChoice = choice
+                await pause(0.3)
+                live.layoutSubtreeIfNeeded()
+                let rep = Self.bitmap(live)
+                return (sample(rep, 16, 24), sample(rep, 64, 24))
+            }
+            let before = await liveSample(.violet), after = await liveSample(.green)
+            check("a change of accent redraws a view that observes nothing",
+                  near(after.send, after.reference) && !near(after.send, before.send),
+                  "violet=\(before.send ?? []) green=\(after.send ?? []) reference=\(after.reference ?? [])")
+            liveWindow.contentView = nil
+            self.accentChoice = saved.1
+
+            // Settings → Appearance.
+            for dark in [true, false] {
+                let view = AppearanceSettingsView().frame(width: 640).background(Theme.surface)
+                var text = ""
+                _ = await self.renderOffscreen(
+                    view, size: NSSize(width: 640, height: 560), dark: dark,
+                    to: dir + "/appearance-settings" + (dark ? "" : "-light") + ".png") { host in
+                    text = MainActor.assumeIsolated { Self.drawnText(host) }
+                }
+                check("Appearance has its new cards" + (dark ? "" : " (light)"),
+                      text.contains("Sidebar position") && text.contains("Accent color"),
+                      text.replacingOccurrences(of: "\n", with: " | ").prefix(120).description)
+            }
+            finish()
+        }
+    }
+}
+
+/// The accent in one theme, for the eye and for pixels: the real send button beside a swatch
+/// filled with what the palette says the accent is, over a prompt and an answer.
+private struct AccentSampler: View {
+    let dark: Bool
+    let choice: AccentChoice
+
+    var body: some View {
+        let base = choice.swatch.map { dark ? $0.dark : $0.light } ?? SRGB(hex: 0x000000)
+        let reference = AccentTokens.make(base, for: dark ? .dark : .light).accent
+        VStack(alignment: .leading, spacing: 16) {
+            HStack(spacing: 12) {
+                ComposerSendButton(stop: false, hasContent: true, isWorking: false, onStop: {}, onSend: {})
+                Rectangle().fill(Color(nsColor: NSColor(srgb: reference))).frame(width: 28, height: 28)
+            }
+            UserPrompt(text: "Ship the orders page")
+            AssistantText(markdown: "Run `swift test` before merging.")
+            Spacer(minLength: 0)
+        }
+        .padding(10)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .background(Theme.surface)
+        .admiralAccent(AccentStyle(choice: choice))
+    }
+}
+
+/// The send button beside the model's accent colour; the button reads only the environment.
+private struct AccentLiveSampler: View {
+    @EnvironmentObject private var model: AppModel
+
+    var body: some View {
+        HStack(spacing: 12) {
+            ComposerSendButton(stop: false, hasContent: true, isWorking: false, onStop: {}, onSend: {})
+            Rectangle().fill(model.accentStyle.color).frame(width: 28, height: 28)
+        }
+        .padding(10)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .background(Theme.surface)
+        .admiralAccent(model.accentStyle)
+    }
+}
