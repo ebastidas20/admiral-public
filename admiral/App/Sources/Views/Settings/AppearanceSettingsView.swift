@@ -31,8 +31,52 @@ struct AppearanceSettingsView: View {
                     .frame(maxWidth: 200)
                     .accessibilityIdentifier("settings-sidebar-position")
                 }
+                SettingsCard("Accent color",
+                             "Links, the send button, selected options and highlights. A colour is made "
+                                + "darker or lighter where needed so text in it stays readable.") {
+                    VStack(alignment: .leading, spacing: 8) {
+                        HStack(spacing: 8) {
+                            ForEach(AccentChoice.allCases) { choice in
+                                AccentSwatch(choice: choice, selected: model.accentChoice == choice) {
+                                    model.accentChoice = choice
+                                }
+                            }
+                        }
+                        Text(model.accentChoice.title)
+                            .font(.system(size: 12)).foregroundStyle(Theme.secondaryText)
+                    }
+                }
             }
             .padding(20)
         }
+    }
+}
+
+/// One accent in the picker: its colour in the current theme (macOS's for System, marked with a
+/// window glyph), ringed when chosen.
+private struct AccentSwatch: View {
+    let choice: AccentChoice
+    let selected: Bool
+    let pick: () -> Void
+
+    var body: some View {
+        let style = AccentStyle(choice: choice)
+        Button(action: pick) {
+            Circle().fill(style.color)
+                .frame(width: 22, height: 22)
+                .overlay {
+                    if choice == .system {
+                        Image(systemName: "macwindow").font(.system(size: 10, weight: .semibold))
+                            .foregroundStyle(style.onColor)
+                    }
+                }
+                .padding(3)
+                .overlay(Circle().stroke(selected ? Theme.primaryText : Color.clear, lineWidth: 2))
+        }
+        .buttonStyle(.plain)
+        .help(choice.title)
+        .accessibilityLabel(choice.title)
+        .accessibilityAddTraits(selected ? .isSelected : [])
+        .accessibilityIdentifier("settings-accent-\(choice.rawValue)")
     }
 }

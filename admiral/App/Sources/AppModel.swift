@@ -241,6 +241,14 @@ final class AppModel: ObservableObject {
     @Published var sidebarPosition: SidebarPosition = .left {
         didSet { appearanceDefaults.set(sidebarPosition.rawValue, forKey: SidebarPosition.key) }
     }
+    /// Settings → Appearance: macOS's accent or one of the fixed palette (`AccentChoice`, default
+    /// violet). Profile-aware, like `sidebarPosition`.
+    @Published var accentChoice: AccentChoice = .violet {
+        didSet { appearanceDefaults.set(accentChoice.rawValue, forKey: AccentChoice.key) }
+    }
+    /// Bumped when macOS's accent changes, so `.system` redraws.
+    @Published private(set) var systemAccentRevision = 0
+    var accentStyle: AccentStyle { AccentStyle(choice: accentChoice, systemRevision: systemAccentRevision) }
     var windowLayout: WindowLayout { WindowLayout(sidebarPosition) }
     private let appearanceDefaults: UserDefaults
     lazy var commandHold = CommandHoldMonitor { [weak self] showing in self?.showsItemNumbers = showing }
@@ -734,6 +742,7 @@ final class AppModel: ObservableObject {
         _showToolCallsInChat = Published(initialValue: ChatRows.showToolCalls(in: storeDefaults))
         self.appearanceDefaults = storeDefaults
         _sidebarPosition = Published(initialValue: SidebarPosition.stored(in: storeDefaults))
+        _accentChoice = Published(initialValue: AccentChoice.stored(in: storeDefaults))
         let launchStore = LaunchOptionsStore(defaults: storeDefaults)
         self.launchOptionsStore = launchStore
         let bashRestoreStore = BashRestoreSettingsStore(defaults: storeDefaults)
@@ -1013,6 +1022,11 @@ final class AppModel: ObservableObject {
         signal(SIGPIPE, SIG_IGN)
         AppState.shared.model = self
         commandHold.start()
+        NotificationCenter.default.addObserver(
+            forName: NSColor.systemColorsDidChangeNotification, object: nil, queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated { self?.systemAccentRevision += 1 }
+        }
 
         // claude → macOS notifications: post on OSC 9/777, and a click selects the session.
         notifications.onActivate = { [weak self] id in

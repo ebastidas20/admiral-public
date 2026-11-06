@@ -101,8 +101,10 @@ public enum AccentAppearance: CaseIterable, Sendable {
 
     /// `Theme.surface`.
     public var surface: SRGB { self == .light ? .white : SRGB(hex: 0x121212) }
-    /// What accent text is drawn on: the surface and `Theme.bubbleBackground` (cards, the composer).
-    public var backgrounds: [SRGB] { self == .light ? [surface] : [surface, SRGB(hex: 0x1F1F1F)] }
+    /// `Theme.bubbleBackground` (cards, the composer).
+    public var bubble: SRGB { self == .light ? .white : SRGB(hex: 0x1F1F1F) }
+    /// What accent text is drawn on: the surface and the bubble.
+    public var backgrounds: [SRGB] { self == .light ? [surface] : [surface, bubble] }
     /// Which way a colour is pushed for more contrast: darker on light, lighter on dark.
     var pushToward: SRGB { self == .light ? .black : .white }
     /// How much accent tints a code chip and the user's prompt, over the surface. Chosen so the

@@ -130,6 +130,7 @@ struct RootView: View {
         .sheet(item: $model.acpLogSession) { session in
             if let url = model.acpLogURL(for: session) { AcpLogView(title: session.displayTitle, url: url) }
         }
+        .admiralAccent(model.accentStyle)
     }
 }
 

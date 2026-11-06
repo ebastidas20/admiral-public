@@ -6,6 +6,9 @@ import AdmiralCore
 /// Centralizing them keeps the Warp look in one place.
 enum Theme {
     static let accent = adaptive(light: 0x6C5CE7, dark: 0x8B7CF6)
+    /// A tab with no colour of its own. Its identity, not chrome, so it does not follow the
+    /// accent (the violet Admiral always used).
+    static let avatarDefault = adaptive(light: 0x6C5CE7, dark: 0x8B7CF6)
 
     // ONE surface color for every main area — header, sidebar, content, and the claude
     // terminal — so the blacks all match. Dark = #121212 (Warp-style); light = #FFFFFF;
@@ -151,7 +154,15 @@ extension Color {
     }
 }
 
+extension NSAppearance {
+    var isDarkAqua: Bool { bestMatch(from: [.aqua, .darkAqua]) == .darkAqua }
+}
+
 extension NSColor {
+    convenience init(srgb c: SRGB) {
+        self.init(srgbRed: CGFloat(c.red), green: CGFloat(c.green), blue: CGFloat(c.blue), alpha: 1)
+    }
+
     convenience init(hex: UInt) {
         self.init(
             srgbRed: CGFloat((hex >> 16) & 0xFF) / 255.0,

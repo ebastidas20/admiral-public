@@ -155,7 +155,8 @@ extension AppModel {
         _ view: V, size: NSSize, dark: Bool = true, to path: String, inspect: (NSView) -> Void = { _ in }
     ) async -> Bool {
         let hosting = NSHostingView(rootView: view.environmentObject(self)
-            .environment(\.colorScheme, dark ? .dark : .light))
+            .environment(\.colorScheme, dark ? .dark : .light)
+            .admiralAccent(self.accentStyle))
         hosting.frame = NSRect(origin: .zero, size: size)
         let window = NSWindow(contentRect: hosting.frame, styleMask: [.borderless], backing: .buffered, defer: false)
         window.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
