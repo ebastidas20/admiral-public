@@ -44,7 +44,6 @@ struct AskOverlay: View {
             HStack {
                 Button("Back") { draft.back() }
                     .disabled(draft.isFirst)
-                    .keyboardShortcut("[", modifiers: .command)
                     .accessibilityIdentifier("ask-overlay-back")
                 Spacer()
                 if draft.isLast {

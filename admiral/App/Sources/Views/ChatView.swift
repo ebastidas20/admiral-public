@@ -35,6 +35,10 @@ struct ChatView: View {
     @State private var pendingPrepend: (top: CGFloat, height: CGFloat)?
 
     private var chat: ChatTranscript { model.sessions.chats[session.id] ?? .empty }
+    /// The open question the overlay is asking, if any: the one place that decides the overlay is up.
+    private var overlayAsk: (id: Int, questions: [AskQuestion])? {
+        chat.openAsk.flatMap { AskDraft.usesOverlay($0.questions) ? $0 : nil }
+    }
 
     private var isWorking: Bool { session.status == .busy && !chat.isWaiting }
 
@@ -141,16 +145,16 @@ struct ChatView: View {
             .environment(\.openURL, model.chatOpenURL)
             .accessibilityIdentifier("chat-content")
 
-            if let ask = chat.openAsk, AskDraft.usesOverlay(ask.questions) {
+            if let ask = overlayAsk {
                 AskOverlay(
                     questions: ask.questions,
                     onSubmit: { model.answerAsk(ask.questions, answers: $0, for: session) },
                     onCancel: { model.cancelAsk(session) })
                     .id(ask.id)   // a new question starts a fresh draft
-                    .transition(.move(edge: .bottom).combined(with: .opacity))
             }
             if session.backend.isACP { AcpTabStrip(session: session) }
-            ChatComposer(session: session, isWorking: session.status == .busy, onSend: jumpToBottom)
+            ChatComposer(session: session, isWorking: session.status == .busy,
+                         overlayAskOpen: overlayAsk != nil, onSend: jumpToBottom)
         }
         .paneBackground(Theme.contentBackground)
     }
@@ -979,6 +983,8 @@ struct ChatComposer: View {
     @EnvironmentObject var model: AppModel
     let session: AgentSession
     let isWorking: Bool
+    /// A question overlay is up: Return must not send under it (⌘Return belongs to the overlay).
+    var overlayAskOpen = false
     /// Called after a send — the chat scrolls to the bottom to show it.
     var onSend: () -> Void = {}
     /// Probe only: the composer starts with this text (e.g. "/" to open the command menu).
@@ -1075,6 +1081,7 @@ struct ChatComposer: View {
                     .onKeyPress(.return, phases: .down) { press in
                         if menuRowCount > 0 { acceptMenu(); return .handled }
                         if fileMenuLoading { return .handled }
+                        if overlayAskOpen, press.modifiers.contains(.command) { return .handled }
                         if press.modifiers.contains(.shift) || press.modifiers.contains(.option) { return .ignored }
                         send()
                         return .handled
