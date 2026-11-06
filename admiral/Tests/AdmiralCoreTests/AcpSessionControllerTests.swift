@@ -675,7 +675,8 @@ final class AcpSessionControllerTests: XCTestCase {
             "force": .bool(false),
             "notes": .string("be careful"),
         ]))
-        XCTAssertFalse(c.answer(questions: asked, answers: []), "nothing left to answer")
+        // With no elicitation left, an answer is the bridge mirror's: it goes out as a prompt.
+        XCTAssertTrue(c.answer(questions: asked, answers: []))
     }
 
     /// claude-agent-acp's "Other" is a `<key>_custom` text field beside the choice: it is the

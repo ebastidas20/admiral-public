@@ -421,9 +421,13 @@ public final class AcpSessionController: SessionDriver {
         Task { try? await connection.notify("session/cancel", params: AcpClient.sessionParams(sessionID: sid)) }
     }
 
-    /// The chat card's answers become the oldest open elicitation's `accept` content.
+    /// The chat card's answers become the oldest open elicitation's `accept` content; with none open
+    /// (the bridge's question mirror) they are sent as the next prompt.
     public func answer(questions: [AskQuestion], answers: [String]) -> Bool {
-        guard !heldElicitations.isEmpty else { return false }
+        // The bridge's AskUserQuestion mirror holds no elicitation: its answers are the next prompt.
+        guard !heldElicitations.isEmpty else {
+            return accept(AskAnswer.text(questions: questions, answers: answers))
+        }
         let held = heldElicitations.removeFirst()
         held.reply.resume(returning: .object([
             "action": .string("accept"), "content": held.form.content(answers: answers),

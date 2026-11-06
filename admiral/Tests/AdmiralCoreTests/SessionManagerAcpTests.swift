@@ -344,7 +344,6 @@ final class SessionManagerAcpTests: XCTestCase {
     func testSendAndAnswerReportTheDriversResult() async {
         let s = await readyTab()
         XCTAssertTrue(manager.send(s.id, text: "typed"))
-        XCTAssertFalse(manager.answerAsk(s.id, questions: [], answers: []), "no open question")
         XCTAssertFalse(manager.allowPermission(s.id), "no open permission")
         XCTAssertFalse(manager.send(UUID(), text: "nowhere"))
     }
@@ -946,6 +945,19 @@ final class SessionManagerAcpTests: XCTestCase {
         XCTAssertEqual(agent.reply(to: "e1")?["result"]?["content"]?["db"]?.stringValue, "pg")
         XCTAssertEqual(agent.prompts().count, 1, "the answer is not a typed prompt")
         await until("card closed") { ChatHistory.live(base: base, session: sid, transcriptPath: nil).openAsk == nil }
+    }
+
+    /// The bridge's AskUserQuestion mirror writes a card but holds no elicitation: the answers
+    /// must go to the agent as the next prompt, exactly as a PTY tab types them.
+    func testBridgeAskAnswerWithNoElicitationIsSentAsAPrompt() async throws {
+        let agent = ScriptedAgent()
+        let s = await readyTab(agent)
+        let questions = [AskQuestion(question: "Which database?", header: "DB", options: [])]
+        XCTAssertTrue(manager.answerAsk(s.id, questions: questions, answers: ["pg"]))
+        await until("prompt") { agent.prompts().count == 1 }
+        XCTAssertEqual(agent.prompts().count, 1)
+        XCTAssertTrue(
+            agent.prompts()[0].hasSuffix(AskAnswer.text(questions: questions, answers: ["pg"])), agent.prompts()[0])
     }
 
     private func noteForm(_ title: String) -> JSONValue {
