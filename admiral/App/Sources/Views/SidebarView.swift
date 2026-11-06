@@ -321,7 +321,7 @@ private struct GroupRow: View {
             trailing: { EmptyView() }
         )
         .help(group.name)
-        .popover(isPresented: $showMembers, arrowEdge: .trailing) {
+        .popover(isPresented: $showMembers, arrowEdge: model.windowLayout.sidebarPopoverEdge) {
             GroupMembersPopover(groupID: group.id)
         }
         .contextMenu {
@@ -499,7 +499,7 @@ struct SessionRow: View {
             }
         )
         .help(session.displayTitle)
-        .popover(isPresented: $editing, arrowEdge: .trailing) {
+        .popover(isPresented: $editing, arrowEdge: model.windowLayout.sidebarPopoverEdge) {
             AvatarEditorPopover(
                 initialName: session.customName ?? session.displayTitle,
                 initialColorHex: session.avatarColorHex,

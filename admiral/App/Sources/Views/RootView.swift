@@ -20,23 +20,47 @@ struct RootView: View {
         }
     }
 
+    /// One pane of the window. Its place comes from `WindowLayout`; a pane keeps its identity
+    /// when the sidebar changes side, so nothing in it is rebuilt.
+    @ViewBuilder private func paneView(_ pane: WindowLayout.Pane) -> some View {
+        switch pane {
+        case .sidebar: SidebarView().frame(width: model.sidebarCollapsed ? 56 : 232)
+        case .detail: DetailView().frame(maxWidth: .infinity, maxHeight: .infinity)
+        case .activity: ActivityPanel()
+        case .footprint: TouchedReposPanel()
+        }
+    }
+
+    /// The toolbar button for the side pane at one end of the window (`WindowLayout.leadingToggle`
+    /// / `trailingToggle`): the sidebar or Footprint.
+    @ViewBuilder private func paneToggle(_ pane: WindowLayout.Pane) -> some View {
+        let icon = model.windowLayout.toggleIcon(pane)
+        switch pane {
+        case .sidebar:
+            Button { model.sidebarCollapsed.toggle() } label: { Image(systemName: icon) }
+                .help("\(model.sidebarCollapsed ? "Expand" : "Collapse") Sidebar (\(Shortcuts.toggleSidebar))")
+                .accessibilityIdentifier("toggle-sidebar")
+        case .footprint:
+            Button { model.showTouchedReposPanel.toggle() } label: { Image(systemName: icon) }
+                .help("\(model.showTouchedReposPanel ? "Hide" : "Show") Footprint (\(Shortcuts.toggleRepos))")
+                .accessibilityIdentifier("toggle-repos")
+        case .detail, .activity:
+            EmptyView()   // never an end toggle
+        }
+    }
+
     var body: some View {
         NavigationStack {
-            // Header is the real window titlebar (full width, on top); the left bar +
-            // detail sit below it (HHHH / LRRR).
+            // Header is the real window titlebar (full width, on top); the panes sit below it
+            // (HHHH / LRRR, or RRRL with the sidebar on the right).
             HStack(spacing: 0) {
-                SidebarView()
-                    .frame(width: model.sidebarCollapsed ? 56 : 232)
-                FadingTopDivider()
-                DetailView()
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                if model.showActivityPanel, model.selectedGroup == nil, model.sessions.selectedSession != nil {
-                    FadingTopDivider()
-                    ActivityPanel()
-                }
-                if model.showTouchedReposPanel {
-                    FadingTopDivider()
-                    TouchedReposPanel()
+                let panes = model.windowLayout.panes(
+                    activity: model.showActivityPanel && model.selectedGroup == nil
+                        && model.sessions.selectedSession != nil,
+                    footprint: model.showTouchedReposPanel)
+                ForEach(Array(panes.enumerated()), id: \.element) { index, pane in
+                    if index > 0 { FadingTopDivider() }
+                    paneView(pane)
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -51,11 +75,7 @@ struct RootView: View {
             .background { Theme.surface.ignoresSafeArea().allowsHitTesting(false) }
             .toolbar {
                 ToolbarItem(placement: .navigation) {
-                    Button { model.sidebarCollapsed.toggle() } label: {
-                        Image(systemName: "sidebar.left")
-                    }
-                    .help("\(model.sidebarCollapsed ? "Expand" : "Collapse") Sidebar (\(Shortcuts.toggleSidebar))")
-                    .accessibilityIdentifier("toggle-sidebar")
+                    paneToggle(model.windowLayout.leadingToggle)
                 }
                 ToolbarItem(placement: .primaryAction) {
                     if model.config.features.chatView, model.selectedGroup == nil,
@@ -92,11 +112,7 @@ struct RootView: View {
                     .accessibilityIdentifier("toggle-activity")
                 }
                 ToolbarItem(placement: .primaryAction) {
-                    Button { model.showTouchedReposPanel.toggle() } label: {
-                        Image(systemName: "sidebar.right")
-                    }
-                    .help("\(model.showTouchedReposPanel ? "Hide" : "Show") Footprint (\(Shortcuts.toggleRepos))")
-                    .accessibilityIdentifier("toggle-repos")
+                    paneToggle(model.windowLayout.trailingToggle)
                 }
             }
             .navigationTitle(activeTitle)
@@ -207,4 +223,11 @@ extension View {
     func paneBackground(_ color: Color) -> some View {
         background(color, ignoresSafeAreaEdges: [])
     }
+}
+
+extension WindowLayout {
+    /// A side pane's toggle icon (toolbar and ⌘/ palette): the panel drawn on the side it sits.
+    func toggleIcon(_ pane: Pane) -> String { side(of: pane) == .left ? "sidebar.left" : "sidebar.right" }
+    /// Where the sidebar's popovers open: toward the detail.
+    var sidebarPopoverEdge: Edge { sidebarSide == .left ? .trailing : .leading }
 }

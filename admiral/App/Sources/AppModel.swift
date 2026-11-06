@@ -236,6 +236,13 @@ final class AppModel: ObservableObject {
     /// Hold ⌘ alone ~0.5 s: the sidebar's first nine rows show the ⌘ number that selects them
     /// (`CommandHoldMonitor`, `SidebarOrder.shortcutNumber`). Never persisted.
     @Published var showsItemNumbers = false
+    /// Settings → Appearance: the sidebar on the left (default) or the right, with Footprint and
+    /// Activity on the other side (`WindowLayout`). Profile-aware, so a probe can flip it.
+    @Published var sidebarPosition: SidebarPosition = .left {
+        didSet { appearanceDefaults.set(sidebarPosition.rawValue, forKey: SidebarPosition.key) }
+    }
+    var windowLayout: WindowLayout { WindowLayout(sidebarPosition) }
+    private let appearanceDefaults: UserDefaults
     lazy var commandHold = CommandHoldMonitor { [weak self] showing in self?.showsItemNumbers = showing }
     /// Appearance: follow system / light / dark. Persisted.
     @Published var themeMode: ThemeMode =
@@ -725,6 +732,8 @@ final class AppModel: ObservableObject {
         self.chatDefaults = storeDefaults
         // Initial value, not an assignment: the didSet would store the default for a user who never chose.
         _showToolCallsInChat = Published(initialValue: ChatRows.showToolCalls(in: storeDefaults))
+        self.appearanceDefaults = storeDefaults
+        _sidebarPosition = Published(initialValue: SidebarPosition.stored(in: storeDefaults))
         let launchStore = LaunchOptionsStore(defaults: storeDefaults)
         self.launchOptionsStore = launchStore
         let bashRestoreStore = BashRestoreSettingsStore(defaults: storeDefaults)

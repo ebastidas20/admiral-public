@@ -139,7 +139,7 @@ struct CommandPalette: View {
         c += [
             .init(title: "Search", shortcut: Shortcuts.search, icon: "magnifyingglass") { model.requestSearchFocus() },
             .init(title: model.sidebarCollapsed ? "Expand Sidebar" : "Collapse Sidebar",
-                  shortcut: Shortcuts.toggleSidebar, icon: "sidebar.left") { model.sidebarCollapsed.toggle() },
+                  shortcut: Shortcuts.toggleSidebar, icon: model.windowLayout.toggleIcon(.sidebar)) { model.sidebarCollapsed.toggle() },
         ]
         if model.config.features.chatView {
             c.append(.init(title: model.selectedViewMode == .chat ? "Show Terminal" : "Show Chat",
@@ -148,7 +148,7 @@ struct CommandPalette: View {
         }
         c += [
             .init(title: model.showTouchedReposPanel ? "Hide Footprint" : "Show Footprint",
-                  shortcut: Shortcuts.toggleRepos, icon: "sidebar.right") { model.showTouchedReposPanel.toggle() },
+                  shortcut: Shortcuts.toggleRepos, icon: model.windowLayout.toggleIcon(.footprint)) { model.showTouchedReposPanel.toggle() },
             .init(title: model.showActivityPanel ? "Hide Activity" : "Show Activity",
                   shortcut: Shortcuts.toggleActivity,
                   icon: "list.bullet.rectangle") { model.showActivityPanel.toggle() },
