@@ -771,20 +771,26 @@ struct AskCard: View {
     /// name row, which already has the avatar column.
     var leading: CGFloat = 34
 
-    @State private var picks: [Set<Int>] = []
-    @State private var other: [String] = []
+    @State private var draft: AskDraft
+
+    init(questions: [AskQuestion], onSubmit: @escaping ([String]) -> Void, leading: CGFloat = 34) {
+        self.questions = questions
+        self.onSubmit = onSubmit
+        self.leading = leading
+        _draft = State(initialValue: AskDraft(questions: questions))
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             CardHeader(title: questions.count > 1 ? "\(questions.count) questions" : "Question")
             VStack(alignment: .leading, spacing: 16) {
-                ForEach(questions.indices, id: \.self) { q in question(q) }
+                ForEach(questions.indices, id: \.self) { AskQuestionView(draft: $draft, index: $0) }
                 HStack {
                     Spacer()
-                    Button("Submit answers") { submit() }
+                    Button("Submit answers") { onSubmit(draft.answers) }
                         .buttonStyle(.borderedProminent)
                         .tint(Theme.accent)
-                        .disabled(!complete)
+                        .disabled(!draft.isComplete)
                         .keyboardShortcut(.return, modifiers: .command)
                         .accessibilityIdentifier("ask-submit")
                 }
@@ -795,17 +801,19 @@ struct AskCard: View {
         .overlay(RoundedRectangle(cornerRadius: 10).stroke(Theme.bubbleBorder))
         .clipShape(RoundedRectangle(cornerRadius: 10))
         .padding(.leading, leading)
-        .onAppear {
-            if picks.count != questions.count {
-                picks = Array(repeating: [], count: questions.count)
-                other = Array(repeating: "", count: questions.count)
-            }
-        }
         .accessibilityIdentifier("ask-card")
     }
+}
 
-    @ViewBuilder private func question(_ q: Int) -> some View {
-        let question = questions[q]
+/// One question of an `AskCard`: header chip, text, its options and the Other field, all
+/// reading and writing the shared `AskDraft` so the card and the overlay stay in step.
+struct AskQuestionView: View {
+    @Binding var draft: AskDraft
+    let index: Int
+
+    var body: some View {
+        let q = index
+        let question = draft.questions[q]
         VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 8) {
                 if !question.header.isEmpty {
@@ -823,15 +831,16 @@ struct AskCard: View {
             ForEach(question.options.indices, id: \.self) { o in
                 option(q, o, question.options[o], multi: question.multiSelect)
             }
-            TextField("Other — type your own answer", text: binding(q))
+            TextField("Other — type your own answer",
+                      text: Binding(get: { draft.otherText(q) }, set: { draft.setOther(q, $0) }))
                 .textFieldStyle(.roundedBorder)
                 .font(.system(size: 13))
         }
     }
 
     private func option(_ q: Int, _ o: Int, _ option: AskOption, multi: Bool) -> some View {
-        let selected = q < picks.count && picks[q].contains(o)
-        return Button { toggle(q, o, multi: multi) } label: {
+        let selected = draft.isPicked(q, o)
+        return Button { draft.toggle(q, o) } label: {
             HStack(alignment: .top, spacing: 9) {
                 Image(systemName: multi ? (selected ? "checkmark.square.fill" : "square")
                                         : (selected ? "largecircle.fill.circle" : "circle"))
@@ -859,39 +868,6 @@ struct AskCard: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-    }
-
-    private func binding(_ q: Int) -> Binding<String> {
-        Binding(get: { q < other.count ? other[q] : "" },
-                set: { value in
-                    guard q < other.count else { return }
-                    other[q] = value
-                    if !value.isEmpty, !questions[q].multiSelect { picks[q].removeAll() }
-                })
-    }
-
-    private func toggle(_ q: Int, _ o: Int, multi: Bool) {
-        guard q < picks.count else { return }
-        if multi {
-            if picks[q].contains(o) { picks[q].remove(o) } else { picks[q].insert(o) }
-        } else {
-            picks[q] = [o]
-            other[q] = ""
-        }
-    }
-
-    private func answer(_ q: Int) -> String {
-        guard q < picks.count else { return "" }
-        var labels = picks[q].sorted().map { questions[q].options[$0].label }
-        let typed = other[q].trimmingCharacters(in: .whitespacesAndNewlines)
-        if !typed.isEmpty { labels.append(typed) }
-        return labels.joined(separator: ", ")
-    }
-
-    private var complete: Bool { questions.indices.allSatisfy { !answer($0).isEmpty } }
-
-    private func submit() {
-        onSubmit(questions.indices.map(answer))
     }
 }
 
