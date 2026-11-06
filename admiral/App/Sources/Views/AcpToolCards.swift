@@ -6,6 +6,8 @@ import AdmiralCore
 /// Collapsed by default; a call with nothing to show doesn't open.
 struct ToolCard: View {
     let tool: ChatTool
+    /// A label before the status mark — the Activity panel's duration. Chat leaves it off.
+    var trailing: String? = nil
 
     @State private var expanded = false
     @Environment(\.toolCardsStartExpanded) private var startExpanded
@@ -54,6 +56,9 @@ struct ToolCard: View {
                     .truncationMode(.middle)
                     .help(tool.title)
                 Spacer(minLength: 6)
+                if let trailing {
+                    Text(trailing).font(.system(size: 11).monospacedDigit()).foregroundStyle(Theme.secondaryText)
+                }
                 if hasDetail {
                     Image(systemName: "chevron.right")
                         .font(.system(size: 9, weight: .semibold))

@@ -175,6 +175,14 @@ final class AppModel: ObservableObject {
             || ProcessInfo.processInfo.arguments.contains("-uiTestPanelOpen") {
         didSet { UserDefaults.standard.set(showTouchedReposPanel, forKey: "admiral.showFootprintPanel") }
     }
+    /// The right-side Activity panel: the selected tab's tool calls and hook notices
+    /// (`ChatActivity`). Persisted like Footprint; toggled from the toolbar / ⇧⌘A.
+    @Published var showActivityPanel: Bool = UserDefaults.standard.bool(forKey: "admiral.showActivityPanel") {
+        didSet {
+            UserDefaults.standard.set(showActivityPanel, forKey: "admiral.showActivityPanel")
+            if showActivityPanel, let id = sessions.selectedID { sessions.refreshActivity(id) }
+        }
+    }
     /// Settings → Chat: tool calls and hook notices in the conversation (on), or folded into one
     /// row per run with the full list in Activity (off). Profile-aware, unlike `@AppStorage`.
     @Published var showToolCallsInChat = true {
@@ -1746,6 +1754,7 @@ final class AppModel: ObservableObject {
         if let id = sessions.selectedID { sessions.refreshConversation(id) }
         if let id = sessions.selectedID {
             sessions.refreshChat(id)
+            if showActivityPanel, selectedGroup == nil { sessions.refreshActivity(id) }
             sessions.refreshGitBranch(for: id)       // branch can change mid-session (e.g. a new PR branch)
             sessions.backfillTouchedRepos(for: id)   // one-time seed from the existing transcript
             sessions.refreshTouchedRepos(for: id)

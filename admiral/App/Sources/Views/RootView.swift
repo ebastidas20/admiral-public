@@ -30,6 +30,10 @@ struct RootView: View {
                 FadingTopDivider()
                 DetailView()
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
+                if model.showActivityPanel, model.selectedGroup == nil, model.sessions.selectedSession != nil {
+                    FadingTopDivider()
+                    ActivityPanel()
+                }
                 if model.showTouchedReposPanel {
                     FadingTopDivider()
                     TouchedReposPanel()
@@ -78,6 +82,13 @@ struct RootView: View {
                     }
                     .help("Appearance: \(model.themeMode.rawValue) (\(Shortcuts.cycleAppearance))")
                     .accessibilityIdentifier("toggle-theme")
+                }
+                ToolbarItem(placement: .primaryAction) {
+                    Button { model.showActivityPanel.toggle() } label: {
+                        Image(systemName: "list.bullet.rectangle")
+                    }
+                    .help("\(model.showActivityPanel ? "Hide" : "Show") Activity (\(Shortcuts.toggleActivity))")
+                    .accessibilityIdentifier("toggle-activity")
                 }
                 ToolbarItem(placement: .primaryAction) {
                     Button { model.showTouchedReposPanel.toggle() } label: {

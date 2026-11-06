@@ -114,6 +114,10 @@ struct AdmiralCommands: Commands {
                 model.showTouchedReposPanel.toggle()
             }
             .keyboardShortcut("r", modifiers: [.command, .shift])
+            Button(model.showActivityPanel ? "Hide Activity" : "Show Activity") {
+                model.showActivityPanel.toggle()
+            }
+            .keyboardShortcut("a", modifiers: [.command, .shift])
             Divider()
             Button("Delete Selected…") { model.requestDeleteSelected() }
                 .keyboardShortcut(.delete, modifiers: .command)

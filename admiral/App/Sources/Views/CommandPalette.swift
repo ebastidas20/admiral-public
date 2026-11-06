@@ -149,6 +149,9 @@ struct CommandPalette: View {
         c += [
             .init(title: model.showTouchedReposPanel ? "Hide Footprint" : "Show Footprint",
                   shortcut: Shortcuts.toggleRepos, icon: "sidebar.right") { model.showTouchedReposPanel.toggle() },
+            .init(title: model.showActivityPanel ? "Hide Activity" : "Show Activity",
+                  shortcut: Shortcuts.toggleActivity,
+                  icon: "list.bullet.rectangle") { model.showActivityPanel.toggle() },
             .init(title: "Cycle Appearance", shortcut: Shortcuts.cycleAppearance,
                   icon: "circle.lefthalf.filled") { model.cycleTheme() },
             .init(title: "Settings", shortcut: Shortcuts.settings, icon: "gearshape") { model.openSettings() },
