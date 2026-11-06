@@ -16,6 +16,7 @@ struct ActivityPanel: View {
                 Spacer()
                 Button { model.showActivityPanel = false } label: { Image(systemName: "xmark") }
                     .buttonStyle(.plain).help("Hide (\(Shortcuts.toggleActivity))")
+                    .accessibilityLabel("Close Activity")
             }
             .padding(.horizontal, 12).padding(.vertical, 10)
             Divider().opacity(0.5)
