@@ -1694,6 +1694,9 @@ final class AppModel: ObservableObject {
         sessions.answerAsk(session.id, questions: questions, answers: answers)
     }
 
+    /// The question overlay's Cancel: dismiss the open question without answering.
+    func cancelAsk(_ session: AgentSession) { sessions.cancelAsk(session.id) }
+
     func interrupt(_ session: AgentSession) { sessions.interrupt(session.id) }
 
     /// What a click on a chat link does, for the tab's Chat and an expanded message alike: a

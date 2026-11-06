@@ -141,6 +141,14 @@ struct ChatView: View {
             .environment(\.openURL, model.chatOpenURL)
             .accessibilityIdentifier("chat-content")
 
+            if let ask = chat.openAsk, AskDraft.usesOverlay(ask.questions) {
+                AskOverlay(
+                    questions: ask.questions,
+                    onSubmit: { model.answerAsk(ask.questions, answers: $0, for: session) },
+                    onCancel: { model.cancelAsk(session) })
+                    .id(ask.id)   // a new question starts a fresh draft
+                    .transition(.move(edge: .bottom).combined(with: .opacity))
+            }
             if session.backend.isACP { AcpTabStrip(session: session) }
             ChatComposer(session: session, isWorking: session.status == .busy, onSend: jumpToBottom)
         }
@@ -257,11 +265,13 @@ private struct ChatItemView: View, Equatable {
         case let .reply(_, text, ts):
             ReplyView(text: text, ts: ts, session: session)
                 .contextMenu { CopyButton(text: text) }
-        case let .ask(_, questions, _, open, _):
-            if open {
+        case let .ask(_, questions, _, open, answers):
+            if open, AskDraft.usesOverlay(questions) {
+                AskPendingRow(count: questions.count)
+            } else if open {
                 AskCard(questions: questions) { model.answerAsk(questions, answers: $0, for: session) }
             } else {
-                AskSummary(questions: questions)
+                AskSummary(questions: questions, answers: answers)
             }
         case let .needs(_, text, _, open):
             if open { NeedsCard(text: text, session: session) } else { EmptyView() }
@@ -871,15 +881,44 @@ struct AskQuestionView: View {
     }
 }
 
-struct AskSummary: View {
-    let questions: [AskQuestion]
-    var leading: CGFloat = 34
+/// The inline place of a question the overlay is asking: one line, not a second form.
+private struct AskPendingRow: View {
+    let count: Int
 
     var body: some View {
         HStack(spacing: 6) {
-            Image(systemName: "checkmark.circle.fill").foregroundStyle(Theme.checkGreen)
-            Text("Asked: " + questions.map { $0.header.isEmpty ? $0.question : $0.header }.joined(separator: " · "))
+            Circle().fill(Theme.attention).frame(width: 6, height: 6)
+            Text("\(count) questions — answering above the composer")
                 .foregroundStyle(Theme.secondaryText)
+        }
+        .font(.system(size: 11.5))
+        .padding(.leading, 34)
+        .accessibilityIdentifier("ask-pending")
+    }
+}
+
+struct AskSummary: View {
+    let questions: [AskQuestion]
+    var answers: [String]? = nil
+    var leading: CGFloat = 34
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            HStack(spacing: 6) {
+                Image(systemName: "checkmark.circle.fill").foregroundStyle(Theme.checkGreen)
+                Text("Asked: " + questions.map { $0.header.isEmpty ? $0.question : $0.header }
+                    .joined(separator: " · "))
+                    .foregroundStyle(Theme.secondaryText)
+            }
+            if let answers, answers.count == questions.count {
+                ForEach(questions.indices, id: \.self) { i in
+                    let q = questions[i]
+                    let answer = answers[i].isEmpty ? "(no answer)" : answers[i]
+                    Text("\(q.header.isEmpty ? q.question : q.header) → \(answer)")
+                        .foregroundStyle(Theme.secondaryText)
+                        .textSelection(.enabled)
+                }
+            }
         }
         .font(.system(size: 11.5))
         .padding(.leading, leading)
