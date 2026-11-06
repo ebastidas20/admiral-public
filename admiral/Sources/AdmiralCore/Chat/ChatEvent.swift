@@ -71,6 +71,8 @@ public struct ChatTool: Hashable, Sendable {
     public var title: String
     public var status: Status
     public var detail: Detail
+    /// When its result was written (the `tool_result` line's time); nil while it runs.
+    public var endedTS: String?
 
     public enum Status: String, Sendable {
         case running, completed, failed
@@ -84,12 +86,14 @@ public struct ChatTool: Hashable, Sendable {
         case diff(path: String, hunks: [LineDiff.Hunk], created: Bool)
     }
 
-    public init(id: String, name: String, title: String, status: Status = .running, detail: Detail = .none) {
+    public init(id: String, name: String, title: String, status: Status = .running, detail: Detail = .none,
+                endedTS: String? = nil) {
         self.id = id
         self.name = name
         self.title = title
         self.status = status
         self.detail = detail
+        self.endedTS = endedTS
     }
 
     /// The last `count` lines of streaming output (a final newline ends a line, it doesn't

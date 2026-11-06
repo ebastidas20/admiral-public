@@ -126,6 +126,8 @@ public enum ChatHistory {
                     // The tool_use LINE's id: unique only because the ACP mirror writes one
                     // tool_use per line and no text with it. A claude transcript can do both, so
                     // a caller passing `tools: true` for one would need ids of its own.
+                    // Activity keys calls by `ChatTool.id`
+                    // instead, so it reads a claude transcript with `tools: true` safely.
                     guard let tool = openedTool(block) else { continue }
                     openTools[tool.id] = events.count
                     events.append(ChatEvent(ts: ts, kind: .tool, id: id, tool: tool))
@@ -134,6 +136,7 @@ public enum ChatHistory {
                           let index = openTools.removeValue(forKey: callID) else { continue }
                     events[index].tool?.status = block["is_error"] as? Bool == true ? .failed : .completed
                     events[index].tool?.detail = toolDetail(result: block, toolUseResult: obj["toolUseResult"])
+                    events[index].tool?.endedTS = ts
                 default:
                     continue
                 }
