@@ -87,6 +87,7 @@ struct RootView: View {
                     Button { model.showActivityPanel.toggle() } label: {
                         Image(systemName: "list.bullet.rectangle")
                     }
+                    .disabled(model.selectedGroup != nil) // the panel renders for a tab only
                     .help("\(model.showActivityPanel ? "Hide" : "Show") Activity (\(Shortcuts.toggleActivity))")
                     .accessibilityIdentifier("toggle-activity")
                 }

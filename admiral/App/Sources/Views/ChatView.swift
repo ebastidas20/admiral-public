@@ -279,10 +279,7 @@ private struct ChatItemView: View, Equatable {
             }
         case let .needs(_, text, _, open):
             if open { NeedsCard(text: text, session: session) } else { EmptyView() }
-        case let .notice(_, text, ts):
-            NoticeLine(text: text, ts: ts)
-                .contextMenu { CopyButton(text: text) }
-        case let .hook(_, text, ts):
+        case let .notice(_, text, ts), let .hook(_, text, ts):
             NoticeLine(text: text, ts: ts)
                 .contextMenu { CopyButton(text: text) }
         case let .tool(_, tool, _):

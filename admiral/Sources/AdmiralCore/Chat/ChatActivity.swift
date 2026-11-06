@@ -26,8 +26,10 @@ public struct ActivityEntry: Identifiable, Equatable, Sendable {
 public enum ChatActivity {
     /// How much of the transcript one read parses.
     public static let tailLines = 4000
+    /// The most entries one read returns.
     public static let limit = 300
 
+    /// The activity list for a timeline: tool calls and hook notices, newest first.
     public static func entries(_ events: [ChatEvent]) -> [ActivityEntry] {
         let start = events.lastIndex { $0.kind == .notice && $0.cleared } ?? events.startIndex
         var out: [ActivityEntry] = []

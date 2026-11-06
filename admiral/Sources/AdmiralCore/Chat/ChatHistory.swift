@@ -123,11 +123,10 @@ public enum ChatHistory {
             for block in blocks {
                 switch block["type"] as? String {
                 case "tool_use":
-                    // The tool_use LINE's id: unique only because the ACP mirror writes one
-                    // tool_use per line and no text with it. A claude transcript can do both, so
-                    // a caller passing `tools: true` for one would need ids of its own.
-                    // Activity keys calls by `ChatTool.id`
-                    // instead, so it reads a claude transcript with `tools: true` safely.
+                    // The tool_use LINE's id: unique only because the ACP mirror writes one tool_use per
+                    // line and no text with it. A claude transcript can do both, so a caller passing
+                    // `tools: true` for one would need ids of its own. Activity keys calls by
+                    // `ChatTool.id` instead, so it reads a claude transcript with `tools: true` safely.
                     guard let tool = openedTool(block) else { continue }
                     openTools[tool.id] = events.count
                     events.append(ChatEvent(ts: ts, kind: .tool, id: id, tool: tool))
@@ -260,7 +259,6 @@ public enum ChatHistory {
         return args.isEmpty ? name : "\(name) \(args)"
     }
 
-    /// The text inside a harness tag like `<local-command-stdout>`, nil when empty.
     /// An ACP agent's informational notice as the mirror writes it (`noticeField`): level
     /// `notice` is a hook speaking (`.hook`), any other level the harness (`.notice`). Nil for
     /// every other line.
@@ -272,6 +270,7 @@ public enum ChatHistory {
         return ChatEvent(ts: ts, kind: isHook ? .hook : .notice, text: text, id: id)
     }
 
+    /// The text inside a harness tag like `<local-command-stdout>`, nil when empty.
     static func stripTags(_ text: String) -> String? {
         let stripped = text.replacingOccurrences(of: #"</?[a-z-]+>"#, with: "", options: .regularExpression)
             .trimmingCharacters(in: .whitespacesAndNewlines)

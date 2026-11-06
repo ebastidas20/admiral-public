@@ -713,6 +713,8 @@ final class AppModel: ObservableObject {
         let storeDefaults: UserDefaults = self.profile
             .flatMap { UserDefaults(suiteName: "com.pedro.admiral.\($0)") } ?? .standard
         self.chatDefaults = storeDefaults
+        // Initial value, not an assignment: the didSet would store the default for a user who never chose.
+        _showToolCallsInChat = Published(initialValue: ChatRows.showToolCalls(in: storeDefaults))
         let launchStore = LaunchOptionsStore(defaults: storeDefaults)
         self.launchOptionsStore = launchStore
         let bashRestoreStore = BashRestoreSettingsStore(defaults: storeDefaults)
@@ -881,7 +883,6 @@ final class AppModel: ObservableObject {
             .sink { [weak self] _ in self?.selectedGroupID = nil }
             .store(in: &bag)
         wireGroups()
-        showToolCallsInChat = ChatRows.showToolCalls(in: chatDefaults)
     }
 
     // MARK: - Selection
