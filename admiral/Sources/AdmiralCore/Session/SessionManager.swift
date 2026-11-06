@@ -18,11 +18,17 @@ public final class SessionManager: ObservableObject {
     @Published public private(set) var conversations: [UUID: Conversation] = [:]
     /// Each session's chat (its ledger, folded) — what the Chat view draws.
     @Published public private(set) var chats: [UUID: ChatTranscript] = [:]
+    /// The selected tab's Activity panel (`ChatActivity`), newest first. Read only while the
+    /// panel is open (`refreshActivity`).
+    @Published public private(set) var activity: [UUID: [ActivityEntry]] = [:]
 
     /// Each live tab's driver — the one place its input goes. Which kind it is (PTY today)
     /// is decided when the tab is launched, so no input funnel asks again.
     var drivers: [UUID: SessionDriver] = [:]
     private var chatRefreshingIDs: Set<UUID> = []
+    private var activityRefreshingIDs: Set<UUID> = []
+    /// The transcript's size and mtime at the last activity read: unchanged means nothing to parse.
+    private var activityStamps: [UUID: [String]] = [:]
     /// ACP command output not yet published into `AgentSession.acpLiveOutput`: tab → call → data.
     var acpLivePending: [UUID: [String: String]] = [:]
     /// Tabs with a live-output flush scheduled (`acpLiveFlushScheduler`).
@@ -1035,6 +1041,30 @@ public final class SessionManager: ObservableObject {
                 guard let self else { return }
                 self.chatRefreshingIDs.remove(id)
                 if self.chats[id] != chat { self.chats[id] = chat }
+            }
+        }
+    }
+
+    /// Re-read a tab's activity from its transcript, off the main thread, only when the file
+    /// changed since the last read. A tab with no transcript yet has none.
+    public func refreshActivity(_ id: UUID) {
+        guard let session = sessions.first(where: { $0.id == id }),
+              !activityRefreshingIDs.contains(id) else { return }
+        guard let path = session.transcriptPath,
+              let attributes = try? FileManager.default.attributesOfItem(atPath: path) else {
+            if activity[id] != [] { activity[id] = [] }
+            return
+        }
+        let stamp = [path, "\(attributes[.size] ?? 0)", "\(attributes[.modificationDate] ?? "")"]
+        guard stamp != activityStamps[id] else { return }
+        activityRefreshingIDs.insert(id)
+        Task.detached(priority: .utility) { [weak self] in
+            let entries = ChatActivity.read(transcriptPath: path)
+            await MainActor.run {
+                guard let self else { return }
+                self.activityRefreshingIDs.remove(id)
+                self.activityStamps[id] = stamp
+                if self.activity[id] != entries { self.activity[id] = entries }
             }
         }
     }
