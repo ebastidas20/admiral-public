@@ -11,7 +11,7 @@ public struct ChatTranscript: Equatable, Sendable {
     /// The question card still waiting on the user, if any.
     public var openAsk: (id: Int, questions: [AskQuestion])? {
         for item in items.reversed() {
-            if case let .ask(id, questions, _, true) = item { return (id, questions) }
+            if case let .ask(id, questions, _, true, _) = item { return (id, questions) }
         }
         return nil
     }
@@ -21,7 +21,7 @@ public struct ChatTranscript: Equatable, Sendable {
     /// or one whose input came late) leaves the agent no less blocked.
     public var isWaiting: Bool {
         switch items.last(where: { !$0.isActivity }) {
-        case .ask(_, _, _, true)?, .needs(_, _, _, true)?: return true
+        case .ask(_, _, _, true, _)?, .needs(_, _, _, true)?: return true
         default: return false
         }
     }
@@ -38,7 +38,7 @@ public enum ChatItem: Identifiable, Equatable, Sendable {
     /// What the agent said at a Stop. Once shown, a reply never changes — a later Stop in
     /// the same turn (a hook blocked the first) is simply another reply.
     case reply(id: Int, text: String, ts: String)
-    case ask(id: Int, questions: [AskQuestion], ts: String, open: Bool)
+    case ask(id: Int, questions: [AskQuestion], ts: String, open: Bool, answers: [String]? = nil)
     case needs(id: Int, text: String, ts: String, open: Bool)
     /// Something claude's harness told the session (a `<task-notification>`), shown as a
     /// plain line — it arrives as a prompt, but the user didn't write it.
@@ -52,7 +52,7 @@ public enum ChatItem: Identifiable, Equatable, Sendable {
     public var id: Int {
         switch self {
         case let .prompt(id, _, _, _), let .reply(id, _, _),
-             let .ask(id, _, _, _), let .needs(id, _, _, _), let .notice(id, _, _), let .hook(id, _, _),
+             let .ask(id, _, _, _, _), let .needs(id, _, _, _), let .notice(id, _, _), let .hook(id, _, _),
              let .tool(id, _, _): return id
         }
     }
@@ -60,7 +60,7 @@ public enum ChatItem: Identifiable, Equatable, Sendable {
     public var ts: String {
         switch self {
         case let .prompt(_, _, _, ts), let .reply(_, _, ts),
-             let .ask(_, _, ts, _), let .needs(_, _, ts, _), let .notice(_, _, ts), let .hook(_, _, ts),
+             let .ask(_, _, ts, _, _), let .needs(_, _, ts, _), let .notice(_, _, ts), let .hook(_, _, ts),
              let .tool(_, _, ts): return ts
         }
     }
@@ -130,6 +130,11 @@ public enum ChatFolder {
                 items.append(.hook(id: index, text: text, ts: event.ts))
             case .resolved:
                 closeOpen(&items, asks: true)
+            case .answered:
+                // Closes the newest open card and keeps the answers on it, as the record.
+                guard let i = items.lastIndex(where: { if case .ask(_, _, _, true, _) = $0 { true } else { false } }),
+                      case let .ask(id, questions, ts, _, _) = items[i] else { continue }
+                items[i] = .ask(id: id, questions: questions, ts: ts, open: false, answers: event.answers)
             case .tool:
                 // Closes nothing: a call can run while its own permission card is still open.
                 guard let tool = event.tool else { continue }
@@ -147,8 +152,8 @@ public enum ChatFolder {
             switch items[i] {
             case let .needs(id, text, ts, true):
                 items[i] = .needs(id: id, text: text, ts: ts, open: false)
-            case let .ask(id, questions, ts, true) where asks:
-                items[i] = .ask(id: id, questions: questions, ts: ts, open: false)
+            case let .ask(id, questions, ts, true, answers) where asks:
+                items[i] = .ask(id: id, questions: questions, ts: ts, open: false, answers: answers)
             default:
                 break
             }

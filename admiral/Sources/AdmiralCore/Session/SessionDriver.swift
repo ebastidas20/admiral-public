@@ -31,6 +31,10 @@ public protocol SessionDriver: AnyObject {
     func interrupt()
     /// The chat card's answers to an `AskUserQuestion`.
     func answer(questions: [AskQuestion], answers: [String]) -> Bool
+    /// The question overlay's Cancel. True when the agent was told and closed the card itself
+    /// (ACP: the elicitation answered `cancel`); false when there was nothing to tell it (PTY:
+    /// the mirror already returned, or no question is open), and the card is closed for it.
+    func cancelQuestion() -> Bool
     /// A permission prompt answered "Yes" from the chat.
     func allowPermission() -> Bool
     /// The visible screen, or nil where there is none (ACP).
@@ -109,6 +113,9 @@ final class PTYSessionDriver: SessionDriver {
     func answer(questions: [AskQuestion], answers: [String]) -> Bool {
         submitTyped(SessionManager.typedText(AskAnswer.text(questions: questions, answers: answers)))
     }
+
+    /// Nothing to type: the AskUserQuestion mirror returned when it asked.
+    func cancelQuestion() -> Bool { false }
 
     /// Enter takes claude's pre-selected "Yes".
     func allowPermission() -> Bool {

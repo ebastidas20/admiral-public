@@ -948,6 +948,50 @@ final class SessionManagerAcpTests: XCTestCase {
         await until("card closed") { ChatHistory.live(base: base, session: sid, transcriptPath: nil).openAsk == nil }
     }
 
+    private func noteForm(_ title: String) -> JSONValue {
+        .object(["sessionId": .string("s1"), "mode": .string("form"), "message": .string(title),
+                 "requestedSchema": .object(["type": .string("object"), "properties": .object([
+                     "note": .object(["type": .string("string"), "title": .string(title)]),
+                 ])])])
+    }
+
+    /// Answering surfaces the agent's next question at once; the answers must land on the card
+    /// they answer, never close the next one.
+    func testAnsweringOneElicitationLeavesTheNextOpen() async throws {
+        let agent = ScriptedAgent()
+        let s = await readyTab(agent)
+        XCTAssertTrue(manager.send(s.id, text: "go"))
+        await until("prompt sent") { agent.heldPrompts == 1 }
+        agent.ask(id: "e1", method: "elicitation/create", params: noteForm("First"))
+        agent.ask(id: "e2", method: "elicitation/create", params: noteForm("Second"))
+        let sid = try XCTUnwrap(s.claudeSessionID)
+        func live() -> ChatTranscript { ChatHistory.live(base: base, session: sid, transcriptPath: nil) }
+        await until("first card") { live().openAsk?.questions.first?.header == "First" }
+        let first = try XCTUnwrap(live().openAsk?.questions)
+        XCTAssertTrue(manager.answerAsk(s.id, questions: first, answers: ["a note"]))
+        await until("second card") { live().openAsk?.questions.first?.header == "Second" }
+        let asks = live().items.compactMap { item -> String? in
+            guard case let .ask(_, q, _, open, answers) = item else { return nil }
+            return "\(q.first?.header ?? ""):\(open):\(answers ?? [])"
+        }
+        XCTAssertEqual(asks, ["First:false:[\"a note\"]", "Second:true:[]"])
+    }
+
+    func testCancelAskRepliesCancelAndClosesTheCard() async throws {
+        let agent = ScriptedAgent()
+        let s = await readyTab(agent)
+        XCTAssertTrue(manager.send(s.id, text: "go"))
+        await until("prompt sent") { agent.heldPrompts == 1 }
+        agent.ask(id: "e1", method: "elicitation/create", params: noteForm("First"))
+        let sid = try XCTUnwrap(s.claudeSessionID)
+        await until("card") { ChatHistory.live(base: base, session: sid, transcriptPath: nil).openAsk != nil }
+        manager.cancelAsk(s.id)
+        await until("replied") { agent.reply(to: "e1") != nil }
+        XCTAssertEqual(agent.reply(to: "e1")?["result"]?["action"]?.stringValue, "cancel")
+        await until("closed") { ChatHistory.live(base: base, session: sid, transcriptPath: nil).openAsk == nil }
+        XCTAssertEqual(agent.prompts().count, 1, "nothing typed")
+    }
+
     func testQueuedInputShowsOnTheTab() async {
         let agent = ScriptedAgent()
         let s = await readyTab(agent)

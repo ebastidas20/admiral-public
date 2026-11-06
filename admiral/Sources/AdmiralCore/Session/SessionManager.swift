@@ -1002,7 +1002,26 @@ public final class SessionManager: ObservableObject {
     public func answerAsk(_ id: UUID, questions: [AskQuestion], answers: [String]) -> Bool {
         guard let driver = drivers[id] else { return false }
         update(id) { $0.lastActivityAt = Date() }
-        return driver.answer(questions: questions, answers: answers)
+        // Recorded BEFORE the driver: an ACP answer surfaces the agent's next question at once,
+        // and this record must close the card it answers, not that one.
+        if let sid = sessions.first(where: { $0.id == id })?.claudeSessionID {
+            ChatLedger.append(ChatEvent(ts: Self.acpChatTimestamp(), kind: .answered,
+                                        questions: questions, answers: answers),
+                              base: supportDir, session: sid)
+        }
+        let taken = driver.answer(questions: questions, answers: answers)
+        refreshChat(id)
+        return taken
+    }
+
+    /// The question overlay's Cancel. A driver that told the agent closed the card itself (its
+    /// request was resolved); otherwise the card is closed here, so it does not reopen.
+    public func cancelAsk(_ id: UUID) {
+        guard let driver = drivers[id] else { return }
+        if !driver.cancelQuestion(), let sid = sessions.first(where: { $0.id == id })?.claudeSessionID {
+            ChatLedger.append(ChatEvent(ts: Self.acpChatTimestamp(), kind: .resolved), base: supportDir, session: sid)
+        }
+        refreshChat(id)
     }
 
     /// A permission prompt answered from the chat: the agent's "Yes". False when there was

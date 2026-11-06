@@ -432,6 +432,16 @@ public final class AcpSessionController: SessionDriver {
         return true
     }
 
+    /// The question overlay's Cancel: the oldest open elicitation is answered `cancel` (the user
+    /// dismissed it), then the next request, if any, is surfaced. False when none is open.
+    public func cancelQuestion() -> Bool {
+        guard !heldElicitations.isEmpty else { return false }
+        let held = heldElicitations.removeFirst()
+        held.reply.resume(returning: Self.cancelledReply("elicitation/create"))
+        resolved()
+        return true
+    }
+
     /// Allows the oldest open permission request: `allow_once` if offered, else the first `allow_*`.
     public func allowPermission() -> Bool {
         guard let held = heldPermissions.first else { return false }

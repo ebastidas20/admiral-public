@@ -722,6 +722,32 @@ final class AcpSessionControllerTests: XCTestCase {
         XCTAssertEqual(agent.reply(to: "e2")?["result"]?["content"], .object(["question_0": .string("b")]))
     }
 
+    private func noteForm(_ title: String) -> JSONValue {
+        .object(["sessionId": .string("s1"), "mode": .string("form"), "message": .string(title),
+                 "requestedSchema": .object(["type": .string("object"), "properties": .object([
+                     "note": .object(["type": .string("string"), "title": .string(title)]),
+                 ])])])
+    }
+
+    /// Cancel answers only the oldest open elicitation, `cancel`, and surfaces the next.
+    func testCancelQuestionCancelsTheOldestAndSurfacesTheNext() async {
+        let agent = ScriptedAgent()
+        let c = await ready(agent)
+        XCTAssertTrue(c.deliver("go"))
+        await until("prompt sent") { agent.heldPrompts == 1 }
+        agent.ask(id: "e1", method: "elicitation/create", params: noteForm("First"))
+        agent.ask(id: "e2", method: "elicitation/create", params: noteForm("Second"))
+        await until("first surfaced") { questions.count == 1 }
+        XCTAssertTrue(c.cancelQuestion())
+        await until("e1 replied") { agent.reply(to: "e1") != nil }
+        XCTAssertEqual(agent.reply(to: "e1")?["result"]?["action"]?.stringValue, "cancel")
+        await until("second surfaced") { questions.count == 2 }
+        XCTAssertEqual(questions[1].first?.header, "Second")
+        XCTAssertNil(agent.reply(to: "e2"), "only the oldest")
+        XCTAssertTrue(c.cancelQuestion())
+        XCTAssertFalse(c.cancelQuestion(), "none left")
+    }
+
     // MARK: - Hooks
 
     func testPromptPassesThroughBeforePromptHook() async {

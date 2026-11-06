@@ -175,6 +175,30 @@ final class ChatHookTests: XCTestCase {
         XCTAssertTrue(ChatFolder.fold(events).isWaiting)
     }
 
+    /// The answers close the open card and stay on it as the record; a later card is untouched.
+    func testAnsweredClosesTheOpenCardWithItsAnswers() throws {
+        var events = [ChatEvent(ts: "1", kind: .prompt, text: "go"), ask(),
+                      ChatEvent(ts: "2", kind: .answered, answers: ["Red"])]
+        var folded = ChatFolder.fold(events)
+        XCTAssertNil(folded.openAsk)
+        guard case let .ask(_, _, _, open, answers)? = folded.items.last else { return XCTFail("\(folded.items)") }
+        XCTAssertFalse(open)
+        XCTAssertEqual(answers, ["Red"])
+        events.append(ask())
+        folded = ChatFolder.fold(events)
+        XCTAssertNotNil(folded.openAsk, "the next card is open")
+        guard case let .ask(_, _, _, _, later)? = folded.items.last else { return XCTFail() }
+        XCTAssertNil(later)
+    }
+
+    func testAnswersRoundTripThroughTheLedger() throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("ans-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: dir) }
+        ChatLedger.append(ChatEvent(ts: "2026-09-21T10:00:00Z", kind: .answered, answers: ["a", "b"]),
+                          base: dir, session: "s")
+        XCTAssertEqual(ChatLedger.read(base: dir, session: "s").first?.answers, ["a", "b"])
+    }
+
     private let stoppedTask = """
         <task-notification>
         <task-id>task-fixture-1</task-id>

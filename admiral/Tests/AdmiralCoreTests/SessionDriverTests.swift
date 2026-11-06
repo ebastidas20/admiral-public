@@ -54,6 +54,32 @@ final class SessionDriverTests: XCTestCase {
         XCTAssertNotNil(manager.sessions.first { $0.id == s.id }?.lastActivityAt)
     }
 
+    private func openAsk() {
+        ChatLedger.append(ChatEvent(ts: SessionManager.acpChatTimestamp(), kind: .ask, questions: questions),
+                          base: base, session: "sid-a")
+    }
+
+    /// Cancel on a PTY tab types nothing (the mirror already returned) and closes the card,
+    /// so the overlay doesn't come straight back.
+    func testCancelAskOnPTYTypesNothingAndClosesTheCard() {
+        let s = tab()
+        openAsk()
+        XCTAssertNotNil(ChatHistory.live(base: base, session: "sid-a", transcriptPath: nil).openAsk)
+        manager.cancelAsk(s.id)
+        XCTAssertEqual(host.sent, [])
+        XCTAssertNil(ChatHistory.live(base: base, session: "sid-a", transcriptPath: nil).openAsk)
+    }
+
+    func testAnswerAskRecordsTheAnswersOnTheCard() {
+        let s = tab()
+        openAsk()
+        manager.answerAsk(s.id, questions: questions, answers: ["Postgres", "yes"])
+        let items = ChatHistory.live(base: base, session: "sid-a", transcriptPath: nil).items
+        guard case let .ask(_, _, _, open, answers)? = items.last else { return XCTFail("\(items)") }
+        XCTAssertFalse(open)
+        XCTAssertEqual(answers, ["Postgres", "yes"])
+    }
+
     func testAllowPermissionSendsEnterForPTY() {
         let s = tab()
         manager.allowPermission(s.id)

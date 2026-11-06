@@ -257,7 +257,7 @@ private struct ChatItemView: View, Equatable {
         case let .reply(_, text, ts):
             ReplyView(text: text, ts: ts, session: session)
                 .contextMenu { CopyButton(text: text) }
-        case let .ask(_, questions, _, open):
+        case let .ask(_, questions, _, open, _):
             if open {
                 AskCard(questions: questions) { model.answerAsk(questions, answers: $0, for: session) }
             } else {

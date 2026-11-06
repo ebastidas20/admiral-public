@@ -62,7 +62,7 @@ public enum GroupAsks {
     /// The member's questions, answered or not, folded from its ledger the way its tab folds them.
     public static func asks(member: UUID, ledger: [ChatEvent]) -> [GroupAsk] {
         ChatFolder.fold(ledger).items.compactMap { item in
-            guard case let .ask(id, questions, ts, open) = item, let when = ChatHistory.date(ts) else { return nil }
+            guard case let .ask(id, questions, ts, open, _) = item, let when = ChatHistory.date(ts) else { return nil }
             return GroupAsk(member: member, ledgerID: id, ts: when, questions: questions, open: open)
         }
     }

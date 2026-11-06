@@ -71,7 +71,7 @@ final class GroupAsksTests: XCTestCase {
         ]
         for ledger in ledgers {
             let tab = ChatFolder.fold(ledger).items.compactMap { item -> Bool? in
-                if case let .ask(_, _, _, open) = item { return open } else { return nil }
+                if case let .ask(_, _, _, open, _) = item { return open } else { return nil }
             }
             XCTAssertEqual(GroupAsks.asks(member: api, ledger: ledger).map(\.open), tab)
         }

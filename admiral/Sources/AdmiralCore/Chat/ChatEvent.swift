@@ -28,6 +28,9 @@ public struct ChatEvent: Codable, Equatable, Sendable {
         /// The open question / permission cards were dealt with outside a prompt — an ACP
         /// agent's request answered, allowed or cancelled. Closes them; draws nothing.
         case resolved
+        /// The user's answers to the open question card, recorded by `SessionManager.answerAsk`
+        /// before they go out. Closes the card, which then shows them. Carries `answers`.
+        case answered
         /// A tool call and, once it ended, its result — read from an ACP tab's transcript
         /// (`ChatHistory`'s `tools`), never written to the ledger. Carries `tool`.
         case tool
@@ -39,6 +42,8 @@ public struct ChatEvent: Codable, Equatable, Sendable {
     /// Who typed a prompt: nil for the user, else the Admiral feature that injected it.
     public var source: String?
     public var questions: [AskQuestion]?
+    /// The answers an `.answered` event records.
+    public var answers: [String]?
     /// Stable identity for the rendered item, set by whoever read the event (its ledger line
     /// number; a negative transcript line number for history). Never written to disk.
     public var id: Int?
@@ -47,15 +52,16 @@ public struct ChatEvent: Codable, Equatable, Sendable {
     /// This notice is a clear marker: nothing older is shown (`ChatHistory`). Never written to disk.
     public var cleared = false
 
-    enum CodingKeys: String, CodingKey { case ts, kind, text, source, questions }
+    enum CodingKeys: String, CodingKey { case ts, kind, text, source, questions, answers }
 
     public init(ts: String, kind: Kind, text: String? = nil, source: String? = nil,
-                questions: [AskQuestion]? = nil, id: Int? = nil, tool: ChatTool? = nil) {
+                questions: [AskQuestion]? = nil, answers: [String]? = nil, id: Int? = nil, tool: ChatTool? = nil) {
         self.ts = ts
         self.kind = kind
         self.text = text
         self.source = source
         self.questions = questions
+        self.answers = answers
         self.id = id
         self.tool = tool
     }
