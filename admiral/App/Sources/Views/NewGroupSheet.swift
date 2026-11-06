@@ -57,7 +57,7 @@ struct NewGroupSheet: View {
                 Button("Cancel") { model.newGroupSheet = nil; dismiss() }.keyboardShortcut(.cancelAction)
                 Button("Create") { create() }
                     .keyboardShortcut(.defaultAction)
-                    .buttonStyle(.borderedProminent)
+                    .buttonStyle(.accentProminent)
                     .disabled(members.count < 2)
                     .accessibilityIdentifier("new-group-create")
             }
@@ -129,7 +129,7 @@ struct RenameGroupSheet: View {
                 Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
                 Button("Rename", action: rename)
                     .keyboardShortcut(.defaultAction)
-                    .buttonStyle(.borderedProminent)
+                    .buttonStyle(.accentProminent)
                     .disabled(name.trimmingCharacters(in: .whitespaces).isEmpty)
             }
         }

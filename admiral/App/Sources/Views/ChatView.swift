@@ -782,7 +782,6 @@ struct PulseDot: View {
 /// as the next prompt, and that prompt closes the card. Shared with the group window, which
 /// shows a member's question with this same card.
 struct AskCard: View {
-    @Environment(\.accentStyle) private var accentStyle
     let questions: [AskQuestion]
     /// The answers, one per question (multi-select joined with ", ").
     let onSubmit: ([String]) -> Void
@@ -807,8 +806,7 @@ struct AskCard: View {
                 HStack {
                     Spacer()
                     Button("Submit answers") { onSubmit(draft.answers) }
-                        .buttonStyle(.borderedProminent)
-                        .tint(accentStyle.color)
+                        .buttonStyle(.accentProminent)
                         .disabled(!draft.isComplete)
                         .keyboardShortcut(.return, modifiers: .command)
                         .accessibilityIdentifier("ask-submit")
@@ -937,7 +935,6 @@ struct AskSummary: View {
 }
 
 private struct NeedsCard: View {
-    @Environment(\.accentStyle) private var accentStyle
     @EnvironmentObject var model: AppModel
     let text: String
     let session: AgentSession
@@ -949,7 +946,7 @@ private struct NeedsCard: View {
                 Text(text).font(.system(size: 13.5)).fixedSize(horizontal: false, vertical: true)
                 HStack(spacing: 8) {
                     Button("Allow") { model.allowPermission(session) }
-                        .buttonStyle(.borderedProminent).tint(accentStyle.color)
+                        .buttonStyle(.accentProminent)
                     Button("Deny") { model.interrupt(session) }
                     // An ACP tab has no terminal to open.
                     if !session.backend.isACP {

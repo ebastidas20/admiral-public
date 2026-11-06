@@ -215,7 +215,7 @@ struct SchedulesWindow: View {
             Text("A schedule sends a prompt to a new tab, in a folder, on a cron.")
                 .font(.system(size: 12)).foregroundStyle(Theme.secondaryText)
             Button("New Schedule", action: startCreating)
-                .buttonStyle(.borderedProminent)
+                .buttonStyle(.accentProminent)
                 .padding(.top, 4)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -523,7 +523,7 @@ struct ScheduleEditor: View {
     private var actions: some View {
         HStack(spacing: 8) {
             Button(schedule == nil ? "Create Schedule" : "Save Changes", action: save)
-                .buttonStyle(.borderedProminent)
+                .buttonStyle(.accentProminent)
                 .keyboardShortcut(.defaultAction)
                 .accessibilityIdentifier("schedule-save")
             if schedule != nil {

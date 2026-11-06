@@ -51,3 +51,26 @@ extension View {
         environment(\.accentStyle, style).tint(style.color)
     }
 }
+
+/// A prominent button filled with the accent and labelled in its on-colour. SwiftUI's own
+/// `.borderedProminent` draws a white label whatever the tint, which is under 3:1 on the darker accents.
+struct AccentProminentButtonStyle: ButtonStyle {
+    @Environment(\.accentStyle) private var accent
+    @Environment(\.isEnabled) private var enabled
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .foregroundStyle(accent.onColor)
+            .padding(.horizontal, 10)
+            .padding(.vertical, 3)
+            .background(RoundedRectangle(cornerRadius: 6).fill(accent.color))
+            .overlay {
+                if configuration.isPressed { RoundedRectangle(cornerRadius: 6).fill(.black.opacity(0.18)) }
+            }
+            .opacity(enabled ? 1 : 0.4)
+    }
+}
+
+extension ButtonStyle where Self == AccentProminentButtonStyle {
+    static var accentProminent: AccentProminentButtonStyle { AccentProminentButtonStyle() }
+}

@@ -6,7 +6,6 @@ import AdmiralCore
 enum ViewMode: String, CaseIterable { case transcript, terminal }
 
 struct RootView: View {
-    @Environment(\.accentStyle) private var accentStyle
     @EnvironmentObject var model: AppModel
 
     private var activeTitle: String {
@@ -212,7 +211,7 @@ struct EmptyDetail: View {
             } label: {
                 Label("Commission session", systemImage: "plus")
             }
-            .buttonStyle(.borderedProminent)
+            .buttonStyle(.accentProminent)
             .accessibilityIdentifier("commission-button")
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
