@@ -5,8 +5,8 @@ import AdmiralCore
 
 /// The Chat rendering of a claude session: what you asked, what the agent said when it
 /// stopped, and the moments it needs you. Thinking never appears; tool calls and hook notices
-/// show inline, or fold into one row per run when Settings → Chat says so (`ChatRows`); while the agent works there is one
-/// "Working…" row, whose tooltip names its current action.
+/// show inline, or fold into one row per run when Settings → Chat says so (`ChatRows`); while
+/// the agent works there is one "Working…" row, whose tooltip names its current action.
 ///
 /// It only renders the ledger (`SessionManager.chats`) and types into the same PTY the
 /// Terminal view shows — it keeps no conversation state of its own, which is what keeps the
@@ -35,6 +35,9 @@ struct ChatView: View {
     @State private var pendingPrepend: (top: CGFloat, height: CGFloat)?
 
     private var chat: ChatTranscript { model.sessions.chats[session.id] ?? .empty }
+
+    private var isWorking: Bool { session.status == .busy && !chat.isWaiting }
+
     /// One item, drawn tight against the tool call above it when it continues a run.
     private func itemView(_ item: ChatItem, followers: Set<Int>) -> some View {
         ChatItemView(item: item, session: session).equatable()
@@ -42,8 +45,6 @@ struct ChatView: View {
             // takes back most of the stack's spacing.
             .padding(.top, followers.contains(item.id) ? Self.toolRunGap - 18 : 0)
     }
-
-    private var isWorking: Bool { session.status == .busy && !chat.isWaiting }
 
     /// The gap between consecutive tool cards (the list's own spacing is 18).
     private static let toolRunGap: CGFloat = 4
@@ -519,8 +520,6 @@ struct CappedWidth: Layout {
     }
 }
 
-/// A harness notice (a background task ended): plain muted text, not a bubble — nobody in
-/// the conversation said it.
 /// "3 tool calls · 1 failed" — a folded run of activity (Show tool calls off). Click opens it
 /// inline; the Activity panel has them all.
 private struct ActivityRunRow: View {
@@ -551,6 +550,8 @@ private struct ActivityRunRow: View {
     }
 }
 
+/// A harness notice (a background task ended): plain muted text, not a bubble — nobody in
+/// the conversation said it.
 private struct NoticeLine: View {
     let text: String
     let ts: String
