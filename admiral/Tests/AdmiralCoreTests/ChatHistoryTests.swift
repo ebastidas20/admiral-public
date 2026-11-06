@@ -38,6 +38,7 @@ final class ChatHistoryTests: XCTestCase {
             case let .prompt(_, text, _, _): return "you: \(text)"
             case let .reply(_, text, _): return "agent: \(text)"
             case let .notice(_, text, _): return "notice: \(text)"
+            case let .hook(_, text, _): return "hook: \(text)"
             case .ask: return "ask"
             case .needs: return "needs"
             case let .tool(_, tool, _): return "tool: \(tool.name) \(tool.status.rawValue)"
@@ -160,13 +161,25 @@ final class ChatHistoryTests: XCTestCase {
             user("brief for the subagent", 7, extra: ["isSidechain": true]),
         ])
         XCTAssertEqual(live, [
-            "notice: Stop hook: There are uncommitted changes.",
+            "hook: Stop hook: There are uncommitted changes.",
             "notice: /model opus",
             "notice: Set model to Opus",
             "notice: API Error: 500 Request timeout.",
             "notice: Interrupted",
             "notice: Conversation compacted",
         ])
+    }
+
+    /// claude's own record of a hook's systemMessage (an `attachment` line) never was in the Chat,
+    /// and stays out: reading it would put the goals reminder in every PTY conversation.
+    func testClaudesOwnHookAttachmentsStayOutOfTheTimeline() {
+        write([
+            user("go", 0),
+            ["type": "attachment", "timestamp": ts(1),
+             "attachment": ["type": "hook_system_message", "content": "Set goals for this session",
+                            "hookEvent": "UserPromptSubmit"]],
+        ])
+        XCTAssertEqual(live, ["you: go"])
     }
 
     /// The ledger still supplies what only it knows: questions, permission prompts, and which

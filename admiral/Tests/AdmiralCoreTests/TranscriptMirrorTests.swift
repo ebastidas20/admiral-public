@@ -232,6 +232,7 @@ final class TranscriptMirrorTests: XCTestCase {
             case let .prompt(_, text, _, _): "prompt: \(text)"
             case let .reply(_, text, _): "reply: \(text)"
             case let .notice(_, text, _): "notice: \(text)"
+            case let .hook(_, text, _): "hook: \(text)"
             default: "other"
             }
         }

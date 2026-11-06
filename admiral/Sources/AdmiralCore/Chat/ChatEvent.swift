@@ -21,6 +21,10 @@ public struct ChatEvent: Codable, Equatable, Sendable {
         /// error, a slash command and its output, an interrupt, a compaction. Read from the
         /// transcript, never written to the ledger.
         case notice
+        /// A hook speaking: claude's hook feedback ("Stop hook: …"), or an ACP agent's hook
+        /// notice ("PreToolUse:Bash says: …"). Activity, not conversation: it can move to the
+        /// Activity panel (`ChatRows`). Read from the transcript, never written to the ledger.
+        case hook
         /// The open question / permission cards were dealt with outside a prompt — an ACP
         /// agent's request answered, allowed or cancelled. Closes them; draws nothing.
         case resolved

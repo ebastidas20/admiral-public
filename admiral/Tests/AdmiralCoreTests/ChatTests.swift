@@ -136,6 +136,17 @@ final class ChatHookTests: XCTestCase {
         XCTAssertNil(ChatFolder.fold(events).openAsk)
     }
 
+    /// A hook notice is activity, not conversation: one written after an open card (a parallel
+    /// call's PreToolUse hook) does not hide that the agent is waiting on the user.
+    func testAHookNoticeAfterAnOpenCardStillWaits() {
+        let events = [ChatEvent(ts: "1", kind: .prompt, text: "go"), ask(),
+                      ChatEvent(ts: "3", kind: .hook, text: "PreToolUse:Bash says: bounded")]
+        let folded = ChatFolder.fold(events)
+        XCTAssertTrue(folded.isWaiting)
+        guard case let .hook(_, text, _)? = folded.items.last else { return XCTFail("\(folded.items)") }
+        XCTAssertEqual(text, "PreToolUse:Bash says: bounded")
+    }
+
     /// A tool call written after an open card (a parallel call, a call whose input came late)
     /// does not hide that the agent is waiting on the user.
     func testAToolItemAfterAnOpenCardStillWaits() {

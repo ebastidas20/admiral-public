@@ -245,6 +245,9 @@ private struct ChatItemView: View, Equatable {
         case let .notice(_, text, ts):
             NoticeLine(text: text, ts: ts)
                 .contextMenu { CopyButton(text: text) }
+        case let .hook(_, text, ts):
+            NoticeLine(text: text, ts: ts)
+                .contextMenu { CopyButton(text: text) }
         case let .tool(_, tool, _):
             ToolCard(tool: tool)
         }

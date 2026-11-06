@@ -203,7 +203,7 @@ public enum ChatHistory {
         if obj["isMeta"] as? Bool == true {
             // Meta lines are the harness talking to the model. Hook feedback is the one worth
             // seeing: it is why a turn went on after the agent tried to stop.
-            return hookFeedback(text).map(notice)
+            return hookFeedback(text).map { ChatEvent(ts: ts, kind: .hook, text: $0, id: id) }
         }
         if text.hasPrefix("<command-name>") { return slashCommand(text).map(notice) }
         if text.hasPrefix("<local-command-stdout>") || text.hasPrefix("<local-command-stderr>") {

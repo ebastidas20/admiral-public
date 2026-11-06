@@ -17,10 +17,10 @@ public struct ChatTranscript: Equatable, Sendable {
     }
 
     /// claude is blocked on the user: an unanswered question or permission prompt is last.
-    /// Tool items don't count: a call written after an open card (a parallel call, or one whose
-    /// input came late) leaves the agent no less blocked.
+    /// Tool calls and hook notices don't count: one written after an open card (a parallel call,
+    /// or one whose input came late) leaves the agent no less blocked.
     public var isWaiting: Bool {
-        switch items.last(where: { if case .tool = $0 { return false }; return true }) {
+        switch items.last(where: { !$0.isActivity }) {
         case .ask(_, _, _, true)?, .needs(_, _, _, true)?: return true
         default: return false
         }
@@ -43,6 +43,8 @@ public enum ChatItem: Identifiable, Equatable, Sendable {
     /// Something claude's harness told the session (a `<task-notification>`), shown as a
     /// plain line — it arrives as a prompt, but the user didn't write it.
     case notice(id: Int, text: String, ts: String)
+    /// A hook's own words (`ChatEvent.Kind.hook`), drawn like a notice.
+    case hook(id: Int, text: String, ts: String)
     /// A tool call on an ACP tab (only when `ChatHistory` was asked for tools): it opens, opened
     /// at its `tool_use`'s line and time, and shows its result once one is read.
     case tool(id: Int, tool: ChatTool, ts: String)
@@ -50,14 +52,25 @@ public enum ChatItem: Identifiable, Equatable, Sendable {
     public var id: Int {
         switch self {
         case let .prompt(id, _, _, _), let .reply(id, _, _),
-             let .ask(id, _, _, _), let .needs(id, _, _, _), let .notice(id, _, _), let .tool(id, _, _): return id
+             let .ask(id, _, _, _), let .needs(id, _, _, _), let .notice(id, _, _), let .hook(id, _, _),
+             let .tool(id, _, _): return id
         }
     }
 
     public var ts: String {
         switch self {
         case let .prompt(_, _, _, ts), let .reply(_, _, ts),
-             let .ask(_, _, ts, _), let .needs(_, _, ts, _), let .notice(_, _, ts), let .tool(_, _, ts): return ts
+             let .ask(_, _, ts, _), let .needs(_, _, ts, _), let .notice(_, _, ts), let .hook(_, _, ts),
+             let .tool(_, _, ts): return ts
+        }
+    }
+
+    /// A tool call or a hook notice: what the Activity panel lists, and what "Show tool calls
+    /// in the conversation" off folds away. It never makes the agent less blocked on the user.
+    public var isActivity: Bool {
+        switch self {
+        case .tool, .hook: true
+        default: false
         }
     }
 }
@@ -112,6 +125,9 @@ public enum ChatFolder {
             case .notice:
                 guard let text = event.text, !text.isEmpty else { continue }
                 items.append(.notice(id: index, text: text, ts: event.ts))
+            case .hook:
+                guard let text = event.text, !text.isEmpty else { continue }
+                items.append(.hook(id: index, text: text, ts: event.ts))
             case .resolved:
                 closeOpen(&items, asks: true)
             case .tool:
