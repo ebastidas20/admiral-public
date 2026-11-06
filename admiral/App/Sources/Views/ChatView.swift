@@ -649,6 +649,7 @@ struct ReplyView: View {
     }
 
     @Environment(\.openWindow) private var openWindow
+    @Environment(\.chatControlsRevealed) private var controlsRevealed
     @State private var hovering = false
     @State private var copied = false
 
@@ -665,7 +666,7 @@ struct ReplyView: View {
                     Text(ChatTime.short(ts)).font(.system(size: 11)).foregroundStyle(Theme.secondaryText)
                         .help(ChatTime.full(ts))
                     CopyControl(label: "Copy message", copied: $copied) { ChatClipboard.copy(text) }
-                        .revealed(when: hovering || copied)
+                        .revealed(when: hovering || copied || controlsRevealed)
                     Button {
                         openWindow(id: ExpandedMessage.windowID,
                                    value: ExpandedMessage(text: text, cwd: cwd, title: windowTitle))
@@ -676,7 +677,7 @@ struct ReplyView: View {
                     .buttonStyle(.plain)
                     .help("Expand — open this message in its own window")
                     .accessibilityIdentifier("message-expand")
-                    .revealed(when: hovering || copied)
+                    .revealed(when: hovering || copied || controlsRevealed)
                 }
                 .frame(height: 18)
                 ChatMarkdownView(text: text, cwd: cwd, mentions: mentions)

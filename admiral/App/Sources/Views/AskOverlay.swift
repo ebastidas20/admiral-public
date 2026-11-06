@@ -19,6 +19,15 @@ struct AskOverlay: View {
         _draft = State(initialValue: AskDraft(questions: questions))
     }
 
+    /// Probe-only: opens already advanced to `startDraft`, so a drawn step needs no clicking.
+    init(questions: [AskQuestion], startDraft: AskDraft,
+         onSubmit: @escaping ([String]) -> Void, onCancel: @escaping () -> Void) {
+        self.questions = questions
+        self.onSubmit = onSubmit
+        self.onCancel = onCancel
+        _draft = State(initialValue: startDraft)
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 8) {

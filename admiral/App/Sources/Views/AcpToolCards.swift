@@ -102,6 +102,8 @@ extension EnvironmentValues {
     @Entry var toolCardsStartExpanded = false
     /// Probe only: every folded run of activity in Chat opens already expanded.
     @Entry var chatActivityRunsStartExpanded = false
+    /// Probe only: a reply's hover controls (Copy, Expand) show without a pointer over it.
+    @Entry var chatControlsRevealed = false
 }
 
 /// Running, done or failed: a spinner, a green check, a red cross.

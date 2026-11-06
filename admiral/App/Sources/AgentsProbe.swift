@@ -1,5 +1,6 @@
 import AppKit
 import SwiftUI
+import Vision
 import AdmiralCore
 
 /// `-probeAgentsUI <dir>`: the ACP UI drawn into PNGs from a fixture, dark and light, with no
@@ -189,6 +190,12 @@ extension AppModel {
                                                     inspect: inspect)
                 check("\(name) drawn\(dark ? "" : " (light)")", ok, file)
             }
+            await self.drawChatSurface(check: check) { name, view, size, dark, inspect in
+                let file = name + (dark ? "" : "-light") + ".png"
+                let ok = await self.renderOffscreen(view, size: size, dark: dark, to: dir + "/" + file,
+                                                    inspect: inspect)
+                check("\(name) drawn\(dark ? "" : " (light)")", ok, file)
+            }
             finish()
         }
     }
@@ -238,8 +245,50 @@ extension AppModel {
             guard let node = element as? NSAccessibilityProtocol else { continue }
             if let id = node.accessibilityIdentifier(), !id.isEmpty { out.insert(id) }
             stack.append(contentsOf: node.accessibilityChildren() ?? [])
+            if let view = element as? NSView { stack.append(contentsOf: view.subviews) }
         }
         return out
+    }
+
+    /// What a drawn view shows, as text. Only AppKit-backed controls (scroll views, text views)
+    /// reach the accessibility tree offscreen; a SwiftUI button or toggle does not, so those
+    /// are asserted from what is on the pixels.
+    static func drawnText(_ host: NSView) -> String {
+        guard let image = bitmap(host)?.cgImage else { return "" }
+        let request = VNRecognizeTextRequest()
+        request.recognitionLevel = .accurate
+        request.usesLanguageCorrection = false
+        try? VNImageRequestHandler(cgImage: image).perform([request])
+        return (request.results ?? []).compactMap { $0.topCandidates(1).first?.string }.joined(separator: "\n")
+    }
+
+    static func bitmap(_ host: NSView) -> NSBitmapImageRep? {
+        guard let rep = host.bitmapImageRepForCachingDisplay(in: host.bounds) else { return nil }
+        host.cacheDisplay(in: host.bounds, to: rep)
+        return rep
+    }
+
+    /// How many separate marks differ between two draws of one view: columns that differ,
+    /// grouped when they sit within 3 px of each other.
+    static func changedMarks(_ a: NSBitmapImageRep?, _ b: NSBitmapImageRep?) -> Int {
+        guard let a, let b, a.pixelsWide == b.pixelsWide, a.pixelsHigh == b.pixelsHigh,
+              let pa = a.bitmapData, let pb = b.bitmapData, a.bytesPerRow == b.bytesPerRow else { return -1 }
+        var columns = [Bool](repeating: false, count: a.pixelsWide)
+        let bpp = a.bitsPerPixel / 8
+        for y in 0..<a.pixelsHigh {
+            for x in 0..<a.pixelsWide {
+                let o = y * a.bytesPerRow + x * bpp
+                if pa[o] != pb[o] || pa[o + 1] != pb[o + 1] || pa[o + 2] != pb[o + 2] { columns[x] = true }
+            }
+        }
+        var marks = 0, gap = 100
+        for changed in columns {
+            if changed {
+                if gap > 6 { marks += 1 }
+                gap = 0
+            } else { gap += 1 }
+        }
+        return marks
     }
 
     /// Draws one PNG (name, view, size, dark), handing the laid-out view to the last closure.
@@ -410,6 +459,140 @@ extension AppModel {
               tail.replacingOccurrences(of: "\n", with: " | "))
         check("the chat view is drawn (control)", toolIDs.contains("chat-input"),
               toolIDs.sorted().joined(separator: ", "))
+    }
+
+    /// Folded tool calls, the Activity panel, the question overlay, a wide table, an expanded
+    /// message and Settings → Chat, with their checks.
+    func drawChatSurface(check: (String, Bool, String) -> Void, draw: ProbeDraw) async {
+        let base = sessions.supportDir
+        let sid = UUID().uuidString.lowercased()
+        var tab = AgentSession(
+            callsign: "tidy-orders", agentType: .acp(agentName: "Probe agent"), cwd: "/path/to/project",
+            claudeSessionID: sid, transcriptPath: TranscriptMirror.url(base: base, session: sid).path,
+            status: .idle, avatarColorHex: "#4C8DFF", avatarSymbol: "laptopcomputer")
+        tab.backend = .acp(agentName: "Probe agent")
+        tab.acpSessionID = "acp-tidy-orders"
+        tab.acpCapabilities = Self.probeRecord(fork: true, list: true, git: true)
+        let message = [
+            "Here is what to look at:", "",
+            "| What to look at | URL | What you should see |", "|---|---|---|",
+            "| Order detail | `http://localhost:3000/orders/1042/details?tab=history&view=full` "
+                + "| A **\"Shipped\"** pill under the order number, next to the carrier name |",
+            "| Returns | `http://localhost:3000/orders/1042/returns?status=open&sort=newest` "
+                + "| One open return with its label link and refund status |",
+        ].joined(separator: "\n")
+        let mirror = TranscriptMirror(
+            url: TranscriptMirror.url(base: base, session: sid), sessionID: sid, cwd: "/path/to/project")
+        mirror.userPrompt("Check the orders page and list what to look at.")
+        mirror.apply(.toolCall(id: "t1", title: "npm test -- orders", kind: "execute", status: "pending",
+                               rawInput: .object(["command": .string("npm test -- orders")]), locations: []))
+        mirror.apply(.toolCallUpdate(id: "t1", status: nil, content: nil, locations: [],
+                                     items: [.terminal(id: "t1")]))
+        mirror.apply(.terminalOutput(toolCallID: "t1", data: "Tests: 8 passed, 8 total"))
+        mirror.apply(.toolCallUpdate(id: "t1", status: "completed", content: nil, locations: []))
+        mirror.apply(.informational(text: "PreToolUse:Bash says: tests run with --maxWorkers=4", level: "notice"))
+        mirror.apply(.toolCall(id: "t2", title: "Read src/orders/page.tsx", kind: "read", status: "pending",
+                               rawInput: .object(["file_path": .string("src/orders/page.tsx")]), locations: []))
+        mirror.apply(.toolCallUpdate(id: "t2", status: "completed", content: nil, locations: []))
+        mirror.apply(.agentMessage(message))
+        mirror.endTurn()
+        let questions = [
+            AskQuestion(question: "Which environment?", header: "Target", options: [
+                AskOption(label: "Staging"), AskOption(label: "Production")]),
+            AskQuestion(question: "Run migrations?", header: "Migrations", options: [
+                AskOption(label: "Yes"), AskOption(label: "No")]),
+            AskQuestion(question: "Anything else?", header: "Notes", options: []),
+        ]
+        ChatLedger.append(
+            ChatEvent(ts: SessionManager.acpChatTimestamp(), kind: .ask, questions: questions),
+            base: base, session: sid)
+        sessions.register(tab, handle: nil)
+        sessions.refreshChat(tab.id)
+        sessions.refreshActivity(tab.id)
+        selectTerminal(tab.id)
+        for _ in 0..<40 {
+            if sessions.chats[tab.id]?.openAsk != nil, sessions.activity[tab.id]?.count == 3 { break }
+            try? await Task.sleep(nanoseconds: 50_000_000)
+        }
+
+        let savedShow = showToolCallsInChat
+        defer { showToolCallsInChat = savedShow }
+        var foldedText = "", wideText = "", step2Text = "", settingsText = ""
+        var wide: Set<String> = [], panel: Set<String> = []
+        var plainBitmap: NSBitmapImageRep?, hoverBitmap: NSBitmapImageRep?
+        var advanced = AskDraft(questions: questions)
+        advanced.toggle(0, 0)
+        advanced.next()
+        for dark in [true, false] {
+            showToolCallsInChat = false
+            await draw("chat-tools-folded", AnyView(DetailView()), NSSize(width: 900, height: 900), dark) {
+                foldedText = Self.drawnText($0)
+            }
+            await draw("chat-tools-run-open",
+                       AnyView(DetailView().environment(\.chatActivityRunsStartExpanded, true)),
+                       NSSize(width: 900, height: 900), dark) { _ in }
+            showToolCallsInChat = true
+            await draw("chat-wide-table", AnyView(DetailView()), NSSize(width: 900, height: 900), dark) {
+                wide = Self.accessibilityIdentifiers($0)
+                wideText = Self.drawnText($0)
+                plainBitmap = Self.bitmap($0)
+            }
+            await draw("chat-reply-controls",
+                       AnyView(DetailView().environment(\.chatControlsRevealed, true)),
+                       NSSize(width: 900, height: 900), dark) { hoverBitmap = Self.bitmap($0) }
+            await draw("activity-panel", AnyView(ActivityPanel()), NSSize(width: 320, height: 700), dark) {
+                panel = Self.accessibilityIdentifiers($0)
+            }
+            let overlay = AskOverlay(questions: questions, startDraft: advanced, onSubmit: { _ in }, onCancel: {})
+                .frame(width: 820, height: 460).background(Theme.surface)
+            await draw("ask-overlay-step2", AnyView(overlay), NSSize(width: 820, height: 460), dark) {
+                step2Text = Self.drawnText($0)
+            }
+            let expanded = ExpandedMessageView(
+                message: ExpandedMessage(text: message, cwd: "/path/to/project", title: "tidy-orders"))
+            await draw("message-expanded", AnyView(expanded), NSSize(width: 820, height: 640), dark) { _ in }
+            await draw("settings-chat", AnyView(SettingsWindow(section: .chat)),
+                       NSSize(width: 860, height: 600), dark) { settingsText = Self.drawnText($0) }
+        }
+
+        let items = sessions.chats[tab.id]?.items ?? []
+        check("the hook notice is a hook item",
+              items.contains { if case let .hook(_, text, _) = $0 { text.hasPrefix("PreToolUse:Bash says:") }
+                  else { false } }
+                && !items.contains { if case let .reply(_, text, _) = $0 { text.contains("says:") } else { false } },
+              "\(items.count) items")
+        let runs = ChatRows.build(items, showActivity: false).compactMap { row -> [ChatItem]? in
+            if case let .activity(_, run) = row { return run } else { return nil }
+        }
+        check("tool calls fold into one row",
+              runs.count == 1 && runs.first.map(ChatRows.summary) == "2 tool calls · 1 hook notice",
+              runs.map(ChatRows.summary).joined(separator: " / "))
+        // The folded row is a SwiftUI button (not in the offscreen accessibility tree): read its label.
+        check("the folded row is drawn", foldedText.contains("2 tool calls"),
+              foldedText.replacingOccurrences(of: "\n", with: " | "))
+        let ids = (sessions.activity[tab.id] ?? []).map(\.id)
+        check("activity lists calls and the notice, newest first",
+              ids.count == 3 && ids[0] == "t2" && ids[2] == "t1" && ids[1].hasPrefix("hook-")
+                && panel.isSuperset(of: ["activity-panel", "activity-hook"]),
+              ids.joined(separator: ", ") + " | " + panel.sorted().joined(separator: " "))
+        let asked = wideText.components(separatedBy: "Which environment?").count - 1
+        check("the overlay is up for three questions",
+              AskDraft.usesOverlay(questions) && wide.contains("ask-overlay")
+                && wideText.contains("3 questions") && wideText.contains("Question 1 of 3") && asked == 1,
+              "question drawn \(asked)x | " + wide.sorted().joined(separator: " "))
+        check("step 2 shows Back and Next",
+              ["Question 2 of 3", "Back", "Next", "Cancel"].allSatisfy(step2Text.contains)
+                && !step2Text.contains("Submit"), step2Text.replacingOccurrences(of: "\n", with: " | "))
+        let linked = ChatText.attributed("`http://localhost:3000/orders/1042`", cwd: "/path/to/project")
+            .runs.compactMap(\.link)
+        check("a code-span URL is a link", linked == [URL(string: "http://localhost:3000/orders/1042")!],
+              linked.map(\.absoluteString).joined(separator: ", "))
+        check("the table scrolls", wide.contains("chat-table-scroll"), wide.sorted().joined(separator: " "))
+        // Copy and Expand show on hover only; revealing them changes the pixels of two separate icons.
+        let marks = Self.changedMarks(plainBitmap, hoverBitmap)
+        check("replies offer Expand", marks >= 2, "\(marks) controls revealed (Copy + Expand = 2)")
+        check("Settings → Chat has its switch", settingsText.contains("Show tool calls in the conversation"),
+              settingsText.replacingOccurrences(of: "\n", with: " | "))
     }
 
     /// A record as a tab would hold it once `initialize` and the probes answered.
