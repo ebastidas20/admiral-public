@@ -22,9 +22,9 @@ extension BridgeCore {
         }.joined(separator: "\n"))
     }
 
-    /// What an ACP caller's schedules are held to, decided once: its own agent. nil for a PTY tab, the
-    /// operator or no caller, who may use any agent or Claude Code. A caller whose agent is no longer
-    /// configured is refused rather than let through.
+    /// What a caller's schedules are held to, decided once. `.ownAgent` for an ACP tab; `.anything` for a
+    /// PTY tab, the operator or no caller, who may use any agent or Claude Code; `.refused` for an ACP tab
+    /// whose agent is no longer configured, which is refused rather than let through.
     private enum ScheduleScope {
         case anything
         case ownAgent(AcpAgentConfig)
@@ -55,7 +55,9 @@ extension BridgeCore {
         }
     }
 
-    private func scheduleRefusal(named name: String, fromToken: String?, _ scheduler: SchedulerService) -> BridgeResult? {
+    private func scheduleRefusal(
+        named name: String, fromToken: String?, _ scheduler: SchedulerService
+    ) -> BridgeResult? {
         scheduleRefusal(scheduleScope(ofCaller: fromToken), touching: scheduler.schedule(named: name))
     }
 
