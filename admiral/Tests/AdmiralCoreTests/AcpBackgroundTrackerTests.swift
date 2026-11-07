@@ -106,6 +106,10 @@ final class AcpBackgroundTrackerTests: XCTestCase {
         feed(#"{"sessionUpdate":"tool_call_update","toolCallId":"toolu_M","_meta":{"claudeCode":{"toolResponse":{"taskId":"b0000000m","timeoutMs":1800000,"persistent":false},"toolName":"Monitor"}}}"#)
         XCTAssertEqual(tracker.items.first?.kind, .monitor)
         XCTAssertEqual(tracker.items.first?.expiresAt, t0.addingTimeInterval(1800))
+        XCTAssertFalse(tracker.prune(now: t0.addingTimeInterval(1799)), "not yet expired")
+        XCTAssertEqual(tracker.items.count, 1)
+        XCTAssertTrue(tracker.prune(now: t0.addingTimeInterval(1800)), "an expired monitor is pruned and reported")
+        XCTAssertTrue(tracker.items.isEmpty)
     }
 
     /// A plain call is no row; the tracker reports no change for it.

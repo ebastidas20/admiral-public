@@ -10,9 +10,9 @@ import Foundation
 /// an async subagent, a background command or a monitor stays "started … ago" until stopped,
 /// expired (a monitor), dismissed, or the tab's session starts over (`SessionManager`).
 ///
-/// Bounded: a row is dropped `BackgroundWork.linger` after it ended (or when dismissed), with its
-/// activity; a call is forgotten once it ended unless a row or a nested subagent still needs it,
-/// and only the input keys read here are kept (an Edit's file contents never are).
+/// Bounded: a row is dropped `BackgroundWork.linger` after it ended (or when dismissed, or when a
+/// monitor expires), with its activity; a call is forgotten once it ended unless a row or a
+/// nested subagent still needs it, and only the input keys read here are kept (an Edit's file contents never are).
 public struct AcpBackgroundTracker: Sendable {
     public private(set) var items: [BackgroundItem] = []
     /// Each subagent row's calls, oldest first, the last `childCap`.
@@ -273,8 +273,8 @@ public struct AcpBackgroundTracker: Sendable {
 
     // MARK: - Storage
 
-    /// The tick's prune: rows that ended `linger` or more ago go (`apply` does the same on each
-    /// update, but a quiet agent sends none). Returns whether any went.
+    /// The tick's prune: rows that ended `linger` or more ago, and monitors past their expiry, go
+    /// (`apply` does the same on each update, but a quiet agent sends none). Returns whether any went.
     @discardableResult
     public mutating func prune(now: Date) -> Bool {
         dirty = false
@@ -282,10 +282,12 @@ public struct AcpBackgroundTracker: Sendable {
         return dirty
     }
 
-    /// Rows that ended `linger` or more ago go, with their activity and calls.
+    /// Rows that ended `linger` or more ago, and monitors past their expiry, go, with their
+    /// activity and calls.
     private mutating func dropEnded(now: Date) {
         let gone = items.filter { item in
-            item.endedAt.map { now.timeIntervalSince($0) >= BackgroundWork.linger } ?? false
+            if let ended = item.endedAt { return now.timeIntervalSince(ended) >= BackgroundWork.linger }
+            return item.expiresAt.map { now >= $0 } ?? false
         }.map(\.id)
         if !gone.isEmpty { remove(rows: Set(gone)) }
     }
