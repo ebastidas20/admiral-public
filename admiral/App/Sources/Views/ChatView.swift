@@ -152,6 +152,7 @@ struct ChatView: View {
                     onCancel: { model.cancelAsk(session) })
                     .id(ask.id)   // a new question starts a fresh draft
             }
+            BackgroundStrip(session: session)
             if session.backend.isACP { AcpTabStrip(session: session) }
             ChatComposer(session: session, isWorking: session.status == .busy,
                          overlayAskOpen: overlayAsk != nil, onSend: jumpToBottom)
