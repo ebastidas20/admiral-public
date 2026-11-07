@@ -94,6 +94,15 @@ public enum BackgroundWork {
         }
     }
 
+    /// Whether the strip must re-read the clock: some row is running (its elapsed time moves, a monitor
+    /// may expire) or still lingering (it must go at `linger`). With none, nothing changes until the
+    /// session publishes, so no timer is needed.
+    public static func needsClock(_ items: [BackgroundItem], dismissed: Set<String>, now: Date) -> Bool {
+        visible(items, dismissed: dismissed, now: now).contains { item in
+            item.endedAt == nil || item.endedAt.map { now.timeIntervalSince($0) < linger } == true
+        }
+    }
+
     /// `45s`, `1m 12s`, `3h 03m` — whole seconds, for a label that ticks every second.
     public static func elapsed(_ seconds: TimeInterval) -> String {
         let s = max(0, Int(seconds))

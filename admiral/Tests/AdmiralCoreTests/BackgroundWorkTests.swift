@@ -104,4 +104,21 @@ final class BackgroundWorkTests: XCTestCase {
         manager.delete(tab.id)
         XCTAssertNil(manager.transcriptBackground[tab.id])
     }
+
+    func testTheClockRunsOnlyWhileARowRunsOrLingers() {
+        var ended = item("ended")
+        ended.endedAt = t0
+        let now = t0.addingTimeInterval(3)
+        XCTAssertFalse(BackgroundWork.needsClock([], dismissed: [], now: now))
+        XCTAssertTrue(BackgroundWork.needsClock([item("r")], dismissed: [], now: now))
+        XCTAssertFalse(BackgroundWork.needsClock([item("r")], dismissed: ["r"], now: now))
+        XCTAssertTrue(BackgroundWork.needsClock([ended], dismissed: [], now: now), "lingering must still tick")
+        let later = t0.addingTimeInterval(BackgroundWork.linger)
+        XCTAssertFalse(BackgroundWork.needsClock([ended], dismissed: [], now: later))
+        var monitor = BackgroundItem(id: "m", kind: .monitor, title: "w", startedAt: t0, endReported: false,
+                                     background: true)
+        monitor.expiresAt = t0.addingTimeInterval(60)
+        XCTAssertTrue(BackgroundWork.needsClock([monitor], dismissed: [], now: now))
+        XCTAssertFalse(BackgroundWork.needsClock([monitor], dismissed: [], now: t0.addingTimeInterval(61)))
+    }
 }

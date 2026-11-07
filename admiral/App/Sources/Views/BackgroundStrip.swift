@@ -9,17 +9,15 @@ struct BackgroundStrip: View {
     let session: AgentSession
 
     var body: some View {
-        // Elapsed time ticks here, not on the session: the clock only runs while a row is running.
-        let running = BackgroundWork.visible(
-            session.backgroundWork, dismissed: session.backgroundDismissed, now: .now)
-            .contains { $0.endedAt == nil }
-        TimelineView(.periodic(from: .now, by: 1)) { context in
-            strip(now: running ? context.date : .now)
+        // Elapsed time ticks here, not on the session, and the clock runs only while a row needs it.
+        if BackgroundWork.needsClock(session.backgroundWork, dismissed: session.backgroundDismissed, now: .now) {
+            TimelineView(.periodic(from: .now, by: 1)) { strip(now: $0.date) }
         }
     }
 
     @ViewBuilder private func strip(now: Date) -> some View {
-        let rows = BackgroundWork.visible(session.backgroundWork, dismissed: session.backgroundDismissed, now: now)
+        let rows = BackgroundWork.visible(
+            session.backgroundWork, dismissed: session.backgroundDismissed, now: now)
         if !rows.isEmpty {
             VStack(alignment: .leading, spacing: 4) {
                 ForEach(rows) { BackgroundRow(session: session, item: $0, now: now) }
@@ -150,7 +148,8 @@ struct BackgroundActivityList: View {
             case let .tool(tool):
                 Image(systemName: tool.status == .running ? "circle.dotted"
                       : tool.status == .failed ? "xmark.circle" : "checkmark.circle")
-                    .font(.system(size: 10)).foregroundStyle(tool.status == .failed ? .red : Theme.secondaryText)
+                    .font(.system(size: 10))
+                    .foregroundStyle(tool.status == .failed ? Theme.failureRed : Theme.secondaryText)
                 Text(tool.name).font(.system(size: 11, weight: .medium))
                 Text(tool.title).font(.system(size: 11)).foregroundStyle(Theme.secondaryText)
                     .lineLimit(1).truncationMode(.middle)
