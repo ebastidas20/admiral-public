@@ -197,4 +197,41 @@ final class AcpMessagesTests: XCTestCase {
     func testStopReasonRawValues() {
         XCTAssertEqual(AcpStopReason(rawValue: "end_turn"), .endTurn)
     }
+
+    /// `_meta.claudeCode` says which tool a call is and whose subagent it runs under; it comes
+    /// first, so a consumer knows that before it sees the call.
+    func testClaudeCodeMetaComesFirst() {
+        let updates = decodeAll("""
+        {"sessionUpdate":"tool_call","toolCallId":"toolu_C","name":"Read","kind":"read","status":"pending",
+         "title":"Read a.swift","rawInput":{"file_path":"/p/a.swift"},
+         "_meta":{"claudeCode":{"toolName":"Read","parentToolUseId":"toolu_A"}}}
+        """)
+        XCTAssertEqual(updates.first, .claudeTool(AcpClaudeToolMeta(
+            toolCallID: "toolu_C", toolName: "Read", parentToolUseID: "toolu_A", response: nil)))
+        guard case let .toolCall(id, title, _, _, _, _)? = updates.last, id == "toolu_C", title == "Read a.swift"
+        else { return XCTFail("\(updates)") }
+    }
+
+    /// A subagent's heartbeat and a background command's id ride on `toolResponse`.
+    func testClaudeCodeToolResponseIsKept() {
+        let beat = decodeAll("""
+        {"sessionUpdate":"tool_call_update","toolCallId":"toolu_A","status":"in_progress",
+         "_meta":{"claudeCode":{"toolName":"Agent","toolResponse":{"elapsedTimeSeconds":30}}}}
+        """)
+        XCTAssertEqual(beat.first, .claudeTool(AcpClaudeToolMeta(
+            toolCallID: "toolu_A", toolName: "Agent", parentToolUseID: nil,
+            response: .object(["elapsedTimeSeconds": .number(30)]))))
+        let bash = decodeAll("""
+        {"sessionUpdate":"tool_call_update","toolCallId":"toolu_D",
+         "_meta":{"claudeCode":{"toolName":"Bash","toolResponse":{"stdout":"","backgroundTaskId":"b0000000a"}}}}
+        """)
+        guard case let .claudeTool(meta)? = bash.first else { return XCTFail("\(bash)") }
+        XCTAssertEqual(meta.response?["backgroundTaskId"]?.stringValue, "b0000000a")
+    }
+
+    /// An informational chunk's `claudeCode` meta is not about a tool call: no `.claudeTool`.
+    func testInformationalMetaIsNotAToolCall() {
+        let updates = decodeAll(#"{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"x"},"_meta":{"claudeCode":{"kind":"informational"}}}"#)
+        XCTAssertEqual(updates.count, 1)
+    }
 }

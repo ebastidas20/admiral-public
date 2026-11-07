@@ -155,7 +155,7 @@ public final class TranscriptMirror {
                 ]),
             ])
         case .queryFinished: flush()
-        case .terminalExit, .availableCommands, .currentMode, .configOptions, .unknown:
+        case .terminalExit, .claudeTool, .availableCommands, .currentMode, .configOptions, .unknown:
             break
         }
     }

@@ -149,6 +149,8 @@ extension SessionManager {
     func acpUpdate(_ id: UUID, _ event: AcpUpdate) {
         let closed: String?
         switch event {
+        case .claudeTool:
+            return    // what a call is: nothing on the tab changes for it
         case let .terminalOutput(call, data):
             guard acpLiveClosed[id]?.contains(call) != true else { return }
             acpLivePending[id, default: [:]][call, default: ""] += data

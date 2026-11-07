@@ -20,6 +20,25 @@ public enum AcpToolContent: Hashable, Sendable {
     case terminal(id: String)
 }
 
+/// What claude-agent-acp says about a tool call on `_meta.claudeCode`: the Claude tool's name
+/// (`Agent`, `Bash`, `Monitor`, `TaskStop`, …), the subagent call it runs under
+/// (`parentToolUseId`), and the tool's own response when it has one (`toolResponse`: a foreground
+/// subagent's `elapsedTimeSeconds` heartbeat, an async launch's `agentId`, a background command's
+/// `backgroundTaskId`, a monitor's `taskId` and `timeoutMs`).
+public struct AcpClaudeToolMeta: Sendable, Equatable {
+    public var toolCallID: String
+    public var toolName: String?
+    public var parentToolUseID: String?
+    public var response: JSONValue?
+
+    public init(toolCallID: String, toolName: String?, parentToolUseID: String?, response: JSONValue?) {
+        self.toolCallID = toolCallID
+        self.toolName = toolName
+        self.parentToolUseID = parentToolUseID
+        self.response = response
+    }
+}
+
 /// A decoded `session/update` notification. Decoding is tolerant: missing fields take defaults.
 public enum AcpUpdate: Sendable, Equatable {
     case agentMessage(String)
@@ -39,6 +58,8 @@ public enum AcpUpdate: Sendable, Equatable {
     case terminalOutput(toolCallID: String, data: String)
     /// The command ended (`_meta.terminal_exit`); `exitCode` nil when it was signalled.
     case terminalExit(toolCallID: String, exitCode: Int?)
+    /// The call's `_meta.claudeCode` (`AcpClaudeToolMeta`). Decoded first among a notification's updates.
+    case claudeTool(AcpClaudeToolMeta)
     case plan([AcpPlanEntry])
     case availableCommands([AcpCommandInfo])
     case currentMode(String)
@@ -56,16 +77,28 @@ public enum AcpUpdate: Sendable, Equatable {
     case informational(text: String, level: String?)
     case unknown(String)
 
-    /// The notification's updates: the primary one first, then what rode on its `_meta`
-    /// (terminal output, terminal exit). An update that closes its call (`completed` / `failed`)
-    /// comes LAST instead, so no consumer ever sees output for a call it has already closed.
+    /// The notification's updates: what claude-agent-acp says about the call first (`.claudeTool`),
+    /// then the primary one, then what rode on its `_meta` (terminal output, terminal exit). An
+    /// update that closes its call (`completed` / `failed`) comes after its output instead, so no
+    /// consumer ever sees output for a call it has already closed.
     public static func decode(_ params: JSONValue) -> (sessionID: String, updates: [AcpUpdate])? {
         guard let sid = params["sessionId"]?.stringValue, let u = params["update"] else { return nil }
         let primary = decodeUpdate(u)
+        let about = claudeTool(u).map { [$0] } ?? []
         let extras = metaUpdates(u["_meta"])
-        guard !extras.isEmpty else { return (sid, [primary]) }
+        guard !extras.isEmpty else { return (sid, about + [primary]) }
         let closes = ["completed", "failed"].contains(u["status"]?.stringValue ?? "")
-        return (sid, closes ? extras + [primary] : [primary] + extras)
+        return (sid, about + (closes ? extras + [primary] : [primary] + extras))
+    }
+
+    private static func claudeTool(_ u: JSONValue) -> AcpUpdate? {
+        guard let id = u["toolCallId"]?.stringValue, let meta = u["_meta"]?["claudeCode"] else { return nil }
+        let name = meta["toolName"]?.stringValue
+        let parent = meta["parentToolUseId"]?.stringValue
+        let response = meta["toolResponse"]
+        guard name != nil || parent != nil || response != nil else { return nil }
+        return .claudeTool(AcpClaudeToolMeta(toolCallID: id, toolName: name, parentToolUseID: parent,
+                                             response: response))
     }
 
     private static func metaUpdates(_ meta: JSONValue?) -> [AcpUpdate] {
