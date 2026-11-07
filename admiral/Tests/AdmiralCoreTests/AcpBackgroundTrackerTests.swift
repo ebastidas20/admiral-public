@@ -115,4 +115,99 @@ final class AcpBackgroundTrackerTests: XCTestCase {
         XCTAssertEqual(changed, [false, false])
         XCTAssertTrue(tracker.items.isEmpty)
     }
+
+    // MARK: - Bounds and lifecycle
+
+    private func apply(_ update: String, at seconds: TimeInterval) -> [Bool] {
+        let wire = Data(#"{"sessionId":"S","update":\#(update)}"#.utf8)
+        let params = try! JSONDecoder().decode(JSONValue.self, from: wire)
+        let now = t0.addingTimeInterval(seconds)
+        return (AcpUpdate.decode(params)?.updates ?? []).map { tracker.apply($0, now: now) }
+    }
+
+    private func plainCall(_ id: String, parent: String? = nil, at seconds: TimeInterval) {
+        let p = parent.map { #","parentToolUseId":"\#($0)""# } ?? ""
+        feed(#"{"sessionUpdate":"tool_call","toolCallId":"\#(id)","name":"Write","kind":"edit","status":"pending","title":"Write f","rawInput":{"file_path":"/p/f","content":"a whole file"},"_meta":{"claudeCode":{"toolName":"Write"\#(p)}}}"#, at: seconds)
+        feed(#"{"sessionUpdate":"tool_call_update","toolCallId":"\#(id)","status":"completed","_meta":{"claudeCode":{"toolName":"Write"\#(p)}}}"#, at: seconds)
+    }
+
+    /// Ended calls are forgotten: only the calls a row still needs are remembered.
+    func testEndedCallsAreForgotten() {
+        for n in 0..<200 { plainCall("top\(n)", at: 1) }
+        XCTAssertEqual(tracker.callCount, 0)
+        agentCall("toolu_A", input: #"{"subagent_type":"Explore","description":"Map the API"}"#)
+        for n in 0..<200 { plainCall("child\(n)", parent: "toolu_A", at: 2) }
+        XCTAssertEqual(tracker.callCount, 1, "only the subagent row's own call")
+        XCTAssertEqual(tracker.items.first?.toolUses, 200)
+        XCTAssertEqual(tracker.children["toolu_A"]?.count, AcpBackgroundTracker.childCap)
+    }
+
+    /// A call keeps only the input keys the tracker reads — never a file's contents.
+    func testOnlyTheInputKeysReadAreKept() {
+        feed(#"{"sessionUpdate":"tool_call","toolCallId":"toolu_D","name":"Bash","title":"Terminal","kind":"execute","status":"pending","rawInput":{"command":"swift test","run_in_background":true,"timeout":600000,"content":"a whole file"},"_meta":{"claudeCode":{"toolName":"Bash"}}}"#)
+        XCTAssertEqual(tracker.rememberedInput("toolu_D"), ["command", "run_in_background"])
+    }
+
+    /// An ended row goes `linger` after its end, with its activity; that is a change.
+    func testAnEndedRowIsPrunedAfterLinger() {
+        agentCall("toolu_A", input: #"{"subagent_type":"Explore","description":"Map the API"}"#)
+        plainCall("toolu_C", parent: "toolu_A", at: 1)
+        feed(#"{"sessionUpdate":"tool_call_update","toolCallId":"toolu_A","status":"completed","_meta":{"claudeCode":{"toolName":"Agent"}}}"#, at: 10)
+        plainCall("x", at: 10 + BackgroundWork.linger - 1)
+        XCTAssertEqual(tracker.items.map(\.id), ["toolu_A"], "still lingering")
+        let changed = apply(#"{"sessionUpdate":"tool_call","toolCallId":"y","title":"Read a","kind":"read","status":"pending","rawInput":{},"_meta":{"claudeCode":{"toolName":"Read"}}}"#, at: 10 + BackgroundWork.linger)
+        XCTAssertEqual(changed, [true, false], "the prune is the first update's change")
+        XCTAssertTrue(tracker.items.isEmpty)
+        XCTAssertNil(tracker.children["toolu_A"])
+        XCTAssertEqual(tracker.callCount, 1, "only the in-flight call y")
+    }
+
+    func testADismissedRowGoesWithItsActivity() {
+        agentCall("toolu_A", input: #"{"subagent_type":"Explore","description":"Map the API"}"#)
+        plainCall("toolu_C", parent: "toolu_A", at: 1)
+        tracker.dismiss("toolu_A")
+        XCTAssertTrue(tracker.items.isEmpty)
+        XCTAssertNil(tracker.children["toolu_A"])
+        XCTAssertEqual(tracker.callCount, 0)
+    }
+
+    /// A subagent's call finishing changes only its activity — still a change.
+    func testAChildFinishingIsAChange() {
+        agentCall("toolu_A", input: #"{"subagent_type":"Explore","description":"Map the API"}"#)
+        feed(#"{"sessionUpdate":"tool_call","toolCallId":"toolu_C","name":"Read","kind":"read","status":"pending","title":"Read a.swift","rawInput":{},"_meta":{"claudeCode":{"toolName":"Read","parentToolUseId":"toolu_A"}}}"#, at: 1)
+        let changed = apply(#"{"sessionUpdate":"tool_call_update","toolCallId":"toolu_C","status":"completed","_meta":{"claudeCode":{"toolName":"Read","parentToolUseId":"toolu_A"}}}"#, at: 1)
+        XCTAssertEqual(changed, [false, true])
+        let idle = #"{"sessionUpdate":"tool_call_update","toolCallId":"toolu_A","_meta":{"claudeCode":{"toolName":"Agent"}}}"#
+        XCTAssertEqual(apply(idle, at: 1), [false, false], "an update that changes nothing is no change")
+    }
+
+    /// The session going ends running foreground rows; background work is never ended for it (D8).
+    func testAbortStopsForegroundRowsOnly() {
+        agentCall("toolu_A", input: #"{"subagent_type":"Explore","description":"Map the API"}"#)
+        feed(#"{"sessionUpdate":"tool_call","toolCallId":"toolu_D","name":"Bash","title":"Terminal","kind":"execute","status":"pending","rawInput":{"command":"swift test","run_in_background":true},"_meta":{"claudeCode":{"toolName":"Bash"}}}"#)
+        feed(#"{"sessionUpdate":"tool_call","toolCallId":"t1","title":"Read a","kind":"read","status":"pending","rawInput":{},"_meta":{"claudeCode":{"toolName":"Read"}}}"#)
+        XCTAssertTrue(tracker.abort(now: t0.addingTimeInterval(5)))
+        let a = tracker.items.first { $0.id == "toolu_A" }
+        let d = tracker.items.first { $0.id == "toolu_D" }
+        XCTAssertEqual(a?.outcome, .stopped)
+        XCTAssertEqual(a?.endedAt, t0.addingTimeInterval(5))
+        XCTAssertNil(d?.endedAt, "a background end is never inferred")
+        XCTAssertNil(d?.outcome)
+        XCTAssertEqual(tracker.callCount, 1, "only the open background row's call")
+        XCTAssertFalse(tracker.abort(now: t0.addingTimeInterval(6)))
+    }
+
+    /// The launch call completing before its `async_launched` response still never ends the work.
+    func testAnAsyncLaunchCompletedBeforeItsResponseIsNotEnded() {
+        agentCall("toolu_B", input: #"{"subagent_type":"general-purpose","description":"Scan prior work"}"#)
+        feed(#"{"sessionUpdate":"tool_call_update","toolCallId":"toolu_B","status":"completed","_meta":{"claudeCode":{"toolName":"Agent"}}}"#, at: 1)
+        feed(#"{"sessionUpdate":"tool_call_update","toolCallId":"toolu_B","_meta":{"claudeCode":{"toolResponse":{"isAsync":true,"status":"async_launched","agentId":"a0000000000000000"},"toolName":"Agent"}}}"#, at: 1)
+        let row = tracker.items.first
+        XCTAssertNil(row?.endedAt)
+        XCTAssertNil(row?.outcome)
+        XCTAssertEqual(row?.background, true)
+        XCTAssertEqual(row?.endReported, false)
+        let later = t0.addingTimeInterval(60)
+        XCTAssertEqual(BackgroundWork.visible(tracker.items, dismissed: [], now: later).count, 1)
+    }
 }

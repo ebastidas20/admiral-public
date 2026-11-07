@@ -3,19 +3,23 @@ import Foundation
 /// An ACP tab's background work, folded from claude-agent-acp's updates in arrival order
 /// (`AcpUpdate.decode` puts a call's `.claudeTool` first). Only top-level work is a row: a
 /// subagent's own calls — and subagents it starts — are its activity (`children`). `apply`
-/// returns whether a row changed.
+/// returns whether a row or its activity changed.
 ///
 /// What ends a row: a foreground subagent's call completing or failing, and a `TaskStop` naming
 /// a row's task. Nothing else: the turn a finished background task wakes names no task (F4), so
 /// an async subagent, a background command or a monitor stays "started … ago" until stopped,
 /// expired (a monitor), dismissed, or the tab's session starts over (`SessionManager`).
+///
+/// Bounded: a row is dropped `BackgroundWork.linger` after it ended (or when dismissed), with its
+/// activity; a call is forgotten once it ended unless a row or a nested subagent still needs it,
+/// and only the input keys read here are kept (an Edit's file contents never are).
 public struct AcpBackgroundTracker: Sendable {
     public private(set) var items: [BackgroundItem] = []
     /// Each subagent row's calls, oldest first, the last `childCap`.
     public private(set) var children: [String: [ActivityEntry]] = [:]
     static let childCap = 50
 
-    /// What is known of each call seen, background work or not.
+    /// What is known of each call still in play.
     private var calls: [String: Call] = [:]
     private struct Call: Sendable {
         var toolName: String?
@@ -23,11 +27,23 @@ public struct AcpBackgroundTracker: Sendable {
         var title = ""
         var input: [String: JSONValue] = [:]
     }
+    /// The `rawInput` keys this tracker reads; every other key is dropped on arrival.
+    private static let inputKeys: Set<String> = [
+        "description", "subagent_type", "run_in_background", "command", "task_id", "shell_id",
+    ]
+    /// Whether the current `apply` changed `items` or `children`.
+    private var dirty = false
+
+    /// How many calls are remembered (tests: it stays bounded).
+    var callCount: Int { calls.count }
+    /// The input keys remembered for call `id` (tests: only `inputKeys`).
+    func rememberedInput(_ id: String) -> Set<String>? { calls[id].map { Set($0.input.keys) } }
 
     public init() {}
 
     public mutating func apply(_ update: AcpUpdate, now: Date = Date()) -> Bool {
-        let before = items
+        dirty = false
+        prune(now: now)
         switch update {
         case let .claudeTool(meta):
             var call = calls[meta.toolCallID] ?? Call()
@@ -51,11 +67,32 @@ public struct AcpBackgroundTracker: Sendable {
         case let .terminalOutput(id, data):
             guard let i = index(id), items[i].kind == .command, case .none = items[i].activity,
                   let file = BackgroundWork.outputFile(in: data) else { break }
-            items[i].activity = .agentFile(file)
+            edit(i) { $0.activity = .agentFile(file) }
         default:
             break
         }
-        return items != before
+        return dirty
+    }
+
+    /// Drops `id`'s row, its activity and its calls (the user dismissed it).
+    public mutating func dismiss(_ id: String) {
+        guard let i = index(id) else { return }
+        remove(rows: [items[i].id])
+    }
+
+    /// The session ended under its work (restarted, cancelled, the agent exited): every running
+    /// foreground row ends `stopped`, since its call can no longer complete. Background rows are
+    /// left as they are — their end was never reported and is not inferred now (D8); they go
+    /// when dismissed. Calls in flight are forgotten. Returns whether anything changed.
+    /// Called by `SessionManager` when an ACP tab's session goes (Task 8).
+    public mutating func abort(now: Date) -> Bool {
+        dirty = false
+        for i in items.indices where items[i].endedAt == nil && !items[i].background {
+            end(i, .stopped, at: now)
+        }
+        let open = Set(items.filter { $0.endedAt == nil }.map(\.id))
+        calls = calls.filter { id, _ in open.contains(id) || root(of: id).map(open.contains) == true }
+        return dirty
     }
 
     // MARK: - Folding
@@ -76,8 +113,10 @@ public struct AcpBackgroundTracker: Sendable {
                 BackgroundItem(id: id, kind: .subagent, title: "Subagent", startedAt: now, endReported: true,
                                background: false, activity: .agentCalls)
             })
-            if let description { items[i].title = description }
-            items[i].detail = call.input["subagent_type"]?.stringValue ?? items[i].detail
+            edit(i) { item in
+                if let description { item.title = description }
+                item.detail = call.input["subagent_type"]?.stringValue ?? item.detail
+            }
             if background { markBackground(i) }
         case "Bash" where background || index(id) != nil:
             let command = call.input["command"]?.stringValue
@@ -85,15 +124,19 @@ public struct AcpBackgroundTracker: Sendable {
                 BackgroundItem(id: id, kind: .command, title: "Background command", startedAt: now,
                                endReported: false, background: true)
             })
-            items[i].title = description ?? command ?? items[i].title
-            items[i].detail = command ?? items[i].detail
+            edit(i) { item in
+                item.title = description ?? command ?? item.title
+                item.detail = command ?? item.detail
+            }
         case "Monitor":
             let i = row(id, orMake: {
                 BackgroundItem(id: id, kind: .monitor, title: "Monitor", startedAt: now, endReported: false,
                                background: true)
             })
-            if let description { items[i].title = description }
-            items[i].detail = call.input["command"]?.stringValue ?? items[i].detail
+            edit(i) { item in
+                if let description { item.title = description }
+                item.detail = call.input["command"]?.stringValue ?? item.detail
+            }
         default:
             break
         }
@@ -103,35 +146,40 @@ public struct AcpBackgroundTracker: Sendable {
     private mutating func respond(_ id: String, _ response: JSONValue, now: Date) {
         guard calls[id]?.parent == nil else { return }
         if case let .number(seconds)? = response["elapsedTimeSeconds"] {
-            upsert(id, now: now.addingTimeInterval(-seconds))
-            if let i = index(id) { items[i].startedAt = min(items[i].startedAt, now.addingTimeInterval(-seconds)) }
+            let start = now.addingTimeInterval(-seconds)
+            upsert(id, now: start)
+            if let i = index(id) { edit(i) { $0.startedAt = min($0.startedAt, start) } }
         }
         if response["status"]?.stringValue == "async_launched" || response["isAsync"]?.boolValue == true {
             upsert(id, now: now)
             if let i = index(id) {
                 markBackground(i)
-                items[i].taskID = response["agentId"]?.stringValue ?? items[i].taskID
-                if let description = response["description"]?.stringValue, !description.isEmpty {
-                    items[i].title = description
+                edit(i) { item in
+                    item.taskID = response["agentId"]?.stringValue ?? item.taskID
+                    if let description = response["description"]?.stringValue, !description.isEmpty {
+                        item.title = description
+                    }
                 }
             }
         }
         if let task = response["backgroundTaskId"]?.stringValue {
             calls[id]?.input["run_in_background"] = .bool(true)
             upsert(id, now: now)
-            if let i = index(id) { items[i].taskID = task }
+            if let i = index(id) { edit(i) { $0.taskID = task } }
         }
         if let task = response["taskId"]?.stringValue, let i = index(id), items[i].kind == .monitor {
-            items[i].taskID = task
-            if case let .number(ms)? = response["timeoutMs"] {
-                items[i].expiresAt = items[i].startedAt.addingTimeInterval(ms / 1000)
+            edit(i) { item in
+                item.taskID = task
+                if case let .number(ms)? = response["timeoutMs"] {
+                    item.expiresAt = item.startedAt.addingTimeInterval(ms / 1000)
+                }
             }
         }
     }
 
     /// A call reached a status. A foreground subagent ends with its call; a background launch
     /// ending says nothing about the work (unless the launch itself failed); a TaskStop ends
-    /// the row whose task it names.
+    /// the row whose task it names. Then the call is forgotten unless something still needs it.
     private mutating func close(_ id: String, status: String, now: Date) {
         guard status == "completed" || status == "failed" else { return }
         let call = calls[id]
@@ -141,16 +189,25 @@ public struct AcpBackgroundTracker: Sendable {
             end(i, .stopped, at: now)
         }
         if call?.parent != nil { finishChild(id, failed: status == "failed", now: now) }
-        guard let i = index(id), items[i].endedAt == nil else { return }
-        if !items[i].background { end(i, status == "failed" ? .failed : .done, at: now) }
-        else if status == "failed" { end(i, .failed, at: now) }
+        if let i = index(id), items[i].endedAt == nil {
+            if !items[i].background { end(i, status == "failed" ? .failed : .done, at: now) }
+            else if status == "failed" { end(i, .failed, at: now) }
+        }
+        forgetIfDone(id)
+    }
+
+    /// An ended call's entry goes unless it is a row (kept until the row is pruned) or a nested
+    /// subagent, which `root(of:)` walks through for its own calls (kept until its root goes).
+    private mutating func forgetIfDone(_ id: String) {
+        guard index(id) == nil, let call = calls[id] else { return }
+        let subagent = call.toolName == "Agent" || call.toolName == "Task"
+        if subagent, root(of: id) != nil { return }
+        calls[id] = nil
     }
 
     /// A subagent's call: into its root row's activity.
     private mutating func child(_ id: String, _ call: Call, now: Date) {
         guard let root = root(of: id), let i = index(root) else { return }
-        let entry = ActivityEntry(id: id, ts: SessionManager.acpChatTimestamp(now), kind: .tool(ChatTool(
-            id: id, name: call.toolName ?? "tool", title: call.title.isEmpty ? (call.toolName ?? "tool") : call.title)))
         var list = children[root] ?? []
         if let j = list.firstIndex(where: { $0.id == id }) {
             if case let .tool(old) = list[j].kind {
@@ -159,13 +216,17 @@ public struct AcpBackgroundTracker: Sendable {
                 list[j].kind = .tool(tool)
             }
         } else {
-            list.append(entry)
-            items[i].toolUses += 1
+            let name = call.toolName ?? "tool"
+            list.append(ActivityEntry(id: id, ts: SessionManager.acpChatTimestamp(now), kind: .tool(ChatTool(
+                id: id, name: name, title: call.title.isEmpty ? name : call.title))))
+            edit(i) { $0.toolUses += 1 }
             if list.count > Self.childCap { list.removeFirst(list.count - Self.childCap) }
         }
-        children[root] = list
-        items[i].lastActivity = call.title.isEmpty ? items[i].lastActivity : call.title
-        items[i].lastActivityAt = now
+        setChildren(root, list)
+        edit(i) { item in
+            item.lastActivity = call.title.isEmpty ? item.lastActivity : call.title
+            item.lastActivityAt = now
+        }
     }
 
     private mutating func finishChild(_ id: String, failed: Bool, now: Date) {
@@ -175,7 +236,7 @@ public struct AcpBackgroundTracker: Sendable {
         tool.status = failed ? .failed : .completed
         tool.endedTS = SessionManager.acpChatTimestamp(now)
         list[j].kind = .tool(tool)
-        children[root] = list
+        setChildren(root, list)
     }
 
     /// The top-level row a call runs under, through nested subagents (at most 8 deep).
@@ -190,13 +251,55 @@ public struct AcpBackgroundTracker: Sendable {
     }
 
     private mutating func markBackground(_ i: Int) {
-        items[i].background = true
-        items[i].endReported = false
+        edit(i) { item in
+            item.background = true
+            item.endReported = false
+            // An async launch's call can complete before its `async_launched` response arrives; the
+            // completion was taken for a foreground subagent's end, so the later evidence undoes
+            // it — the launch completing never ends background work (D8).
+            if item.outcome == .done {
+                item.endedAt = nil
+                item.outcome = nil
+            }
+        }
     }
 
     private mutating func end(_ i: Int, _ outcome: BackgroundItem.Outcome, at date: Date) {
-        items[i].endedAt = date
-        items[i].outcome = outcome
+        edit(i) { item in
+            item.endedAt = date
+            item.outcome = outcome
+        }
+    }
+
+    // MARK: - Storage
+
+    /// Rows that ended `linger` or more ago go, with their activity and calls.
+    private mutating func prune(now: Date) {
+        let gone = items.filter { item in
+            item.endedAt.map { now.timeIntervalSince($0) >= BackgroundWork.linger } ?? false
+        }.map(\.id)
+        if !gone.isEmpty { remove(rows: Set(gone)) }
+    }
+
+    private mutating func remove(rows ids: Set<String>) {
+        let owned = Set(calls.keys.filter { ids.contains($0) || root(of: $0).map(ids.contains) == true })
+        items.removeAll { ids.contains($0.id) }
+        for id in ids { children[id] = nil }
+        calls = calls.filter { !owned.contains($0.key) }
+        dirty = true
+    }
+
+    /// Mutates row `i`, marking the apply dirty only when the row really changed.
+    private mutating func edit(_ i: Int, _ body: (inout BackgroundItem) -> Void) {
+        let old = items[i]
+        body(&items[i])
+        if items[i] != old { dirty = true }
+    }
+
+    private mutating func setChildren(_ root: String, _ list: [ActivityEntry]) {
+        guard children[root] != list else { return }
+        children[root] = list
+        dirty = true
     }
 
     private func index(_ id: String) -> Int? { items.firstIndex { $0.id == id } }
@@ -205,11 +308,13 @@ public struct AcpBackgroundTracker: Sendable {
     private mutating func row(_ id: String, orMake make: () -> BackgroundItem) -> Int {
         if let i = index(id) { return i }
         items.append(make())
+        dirty = true
         return items.count - 1
     }
 
+    /// Keeps only `inputKeys` of a call's input.
     private static func merge(_ rawInput: JSONValue?, into call: inout Call) {
         guard case let .object(fields)? = rawInput else { return }
-        call.input.merge(fields) { _, new in new }
+        for (key, value) in fields where inputKeys.contains(key) { call.input[key] = value }
     }
 }
