@@ -1148,7 +1148,27 @@ final class SessionManagerAcpTests: XCTestCase {
         manager.acpLiveFlushScheduler = { work in MainActor.assumeIsolated { work() } }
         let agent = ScriptedAgent(capabilities: .object(["loadSession": .bool(true)]))
         agent.on("session/load") { [agent] p in
-            agent.notify(update: SessionManagerAcpTests.agentCall("toolu_old"), session: p["sessionId"]?.stringValue ?? "")
+            let sid = p["sessionId"]?.stringValue ?? ""
+            // A foreground subagent, an async one, a background command and an ordinary call.
+            agent.notify(update: SessionManagerAcpTests.agentCall("toolu_old"), session: sid)
+            agent.notify(update: .object([
+                "sessionUpdate": .string("tool_call_update"), "toolCallId": .string("toolu_async"),
+                "_meta": .object(["claudeCode": .object([
+                    "toolName": .string("Agent"),
+                    "toolResponse": .object(["status": .string("async_launched"), "agentId": .string("a1")]),
+                ])]),
+            ]), session: sid)
+            agent.notify(update: .object([
+                "sessionUpdate": .string("tool_call"), "toolCallId": .string("toolu_bash"), "title": .string("Bash"),
+                "status": .string("pending"),
+                "rawInput": .object(["command": .string("sleep 99"), "run_in_background": .bool(true)]),
+                "_meta": .object(["claudeCode": .object(["toolName": .string("Bash")])]),
+            ]), session: sid)
+            agent.notify(update: .object([
+                "sessionUpdate": .string("tool_call"), "toolCallId": .string("toolu_read"), "title": .string("Read"),
+                "status": .string("pending"), "rawInput": .object(["file_path": .string("/p/a")]),
+                "_meta": .object(["claudeCode": .object(["toolName": .string("Read")])]),
+            ]), session: sid)
             return .result(.null)
         }
         scripted.append(agent)
@@ -1157,6 +1177,7 @@ final class SessionManagerAcpTests: XCTestCase {
         let s = manager.restoreACP(record, agent: ppt, acpSessionID: "acp-1")
         await until("restored") { session(s.id)?.status == .idle }
         XCTAssertEqual(session(s.id)?.backgroundWork, [])
+        XCTAssertEqual(manager.acpBackground[s.id]?.items ?? [], [], "the replay never reached the tracker")
     }
 
     /// The agent gone: nothing it started still runs.

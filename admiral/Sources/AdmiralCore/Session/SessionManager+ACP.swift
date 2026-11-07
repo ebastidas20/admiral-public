@@ -139,7 +139,7 @@ extension SessionManager {
             question: { [weak self] questions in self?.acpNeedsUser(id, .question(questions)) },
             requestResolved: { [weak self] in self?.acpRequestsResolved(id) },
             queueChanged: { [weak self] queued in self?.update(id) { $0.acpQueued = queued } },
-            update: { [weak self] event in self?.acpUpdate(id, event) },
+            update: { [weak self] event, replayed in self?.acpUpdate(id, event, replayed: replayed) },
             configOptionsChanged: { [weak self] options in self?.update(id) { $0.acpConfigOptions = options } },
             log: { AcpLog.append($0, to: logURL) })
     }
@@ -151,8 +151,9 @@ extension SessionManager {
     /// by one flush per `acpLiveFlushScheduler` window, so a chatty command costs at most five
     /// publishes a second. That includes the bare `tool_call_update` each chunk rides on, which
     /// carries nothing else.
-    func acpUpdate(_ id: UUID, _ event: AcpUpdate) {
-        acpTrackBackground(id, event)
+    func acpUpdate(_ id: UUID, _ event: AcpUpdate, replayed: Bool = false) {
+        // A `session/load` replay is history: whatever it launched ended long ago, so it makes no row.
+        if !replayed { acpTrackBackground(id, event) }
         let closed: String?
         switch event {
         case .claudeTool:
