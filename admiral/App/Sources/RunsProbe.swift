@@ -17,38 +17,49 @@ extension AppModel {
             func check(_ name: String, _ ok: Bool, _ detail: String) {
                 lines.append("\(ok ? "PASS" : "FAIL")  \(name) — \(detail)")
             }
-            let savedAgents = self.acpAgentStore.load()
-            let scheduleNames = ["nightly-triage", "nightly-claude"]
-            @MainActor func finish() -> Never {
-                self.acpAgentStore.save(savedAgents)
-                for name in scheduleNames { _ = self.scheduler.delete(name: name) }
+            // Cleanup undoes only what this run did, and only once the guards below have passed.
+            var savedAgents: [AcpAgentConfig]?
+            var createdSchedules: [String: UUID] = [:]
+            func writeProof() -> Never {
                 let failed = lines.contains { $0.hasPrefix("FAIL") }
                 lines.insert("runs-ui: \(failed ? "FAIL" : "PASS")", at: 0)
                 try? (lines.joined(separator: "\n") + "\n")
                     .write(toFile: dir + "/proof.txt", atomically: true, encoding: .utf8)
                 exit(failed ? 1 : 0)
             }
+            @MainActor func finish() -> Never {
+                if let savedAgents { self.acpAgentStore.save(savedAgents) }
+                for (name, id) in createdSchedules where self.scheduler.schedule(named: name)?.id == id {
+                    _ = self.scheduler.delete(name: name)
+                }
+                writeProof()
+            }
             try? FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true)
             let env = ProcessInfo.processInfo.environment
-            let isolated = ["ADMIRAL_SUPPORT_DIR", "ADMIRAL_PROFILE"].allSatisfy { env[$0].map { !$0.isEmpty } == true }
-            guard isolated else {
-                check("isolated", false, "ADMIRAL_SUPPORT_DIR / ADMIRAL_PROFILE unset; refusing to touch real config")
-                finish()
+            func set(_ key: String) -> Bool { env[key].map { !$0.isEmpty } == true }
+            let hasProfile = set("ADMIRAL_PROFILE") || CommandLine.arguments.contains("-admiralProfile")
+            guard set("ADMIRAL_SUPPORT_DIR"), hasProfile else {
+                check("isolated", false,
+                      "ADMIRAL_SUPPORT_DIR and ADMIRAL_PROFILE (or -admiralProfile) are required; refusing")
+                writeProof()
             }
             guard self.sessions.sessions.isEmpty, self.scheduler.overview().isEmpty else {
                 check("isolated", false, "tabs or schedules exist; refusing to mix with real ones")
-                finish()
+                writeProof()
             }
 
             // Fixture: one agent, two schedules, two tabs.
             let box = AcpAgentConfig(
                 name: "Container box", launch: AcpCommand(command: "agent-acp"),
                 cwd: "/path/in/container", workspace: .elsewhere(exec: nil))
+            savedAgents = self.acpAgentStore.load()
             self.acpAgentStore.save([box])
             let agentResult = self.scheduler.set(ScheduleSpec(
                 name: "nightly-triage", cron: "0 2 * * *", prompt: "Triage last night's failures.", agent: box.name))
             let claudeResult = self.scheduler.set(ScheduleSpec(
                 name: "nightly-claude", cron: "0 3 * * *", cwd: dir, prompt: "Write the report."))
+            if case let .success(made) = agentResult { createdSchedules[made.name] = made.id }
+            if case let .success(made) = claudeResult { createdSchedules[made.name] = made.id }
             guard case let .success(agentSchedule) = agentResult, case let .success(claudeSchedule) = claudeResult
             else {
                 check("schedules saved", false, "\(agentResult) / \(claudeResult)")
@@ -77,8 +88,11 @@ extension AppModel {
 
             var scan = item("acp-1", .subagent, "Scan prior work", ago: 720, reported: false, background: true)
             scan.lastActivityAt = now.addingTimeInterval(-20)
-            let tail = item("acp-2", .command, "Tail the deploy log", detail: "tail -f deploy.log", ago: 300,
+            var tail = item("acp-2", .command, "Tail the deploy log", detail: "tail -f deploy.log", ago: 300,
                             reported: false, background: true)
+            // Stale data an ACP source never reports (D9/D10): the strip must not draw it.
+            tail.tokens = 72_306
+            tail.outcome = .done
             var watch = item("acp-3", .monitor, "watch-deploy", ago: 600, reported: false, background: true)
             watch.expiresAt = now.addingTimeInterval(-1)
             let hidden = item("acp-4", .command, "Hidden chore", ago: 200, reported: false, background: true)
@@ -129,9 +143,11 @@ extension AppModel {
                 await draw("editor-claude", ScheduleEditor(schedule: claudeSchedule, onSave: { _ in }, onDelete: {})
                     .padding(16).background(Theme.surface), NSSize(width: 680, height: 700), dark: dark)
                 await draw("sheet", SchedulesWindow(), NSSize(width: 920, height: 600), dark: dark)
-                await draw("strip-pty", BackgroundStrip(session: freshPTY()).frame(width: 760).background(Theme.surface),
+                await draw("strip-pty",
+                           BackgroundStrip(session: freshPTY()).frame(width: 760).background(Theme.surface),
                            NSSize(width: 760, height: 220), dark: dark)
-                await draw("strip-acp", BackgroundStrip(session: acp).frame(width: 760).background(Theme.surface),
+                await draw("strip-acp",
+                           BackgroundStrip(session: acp).frame(width: 760).background(Theme.surface),
                            NSSize(width: 760, height: 220), dark: dark)
                 await draw("activity-calls", BackgroundActivityList(item: explore, activity: .calls(calls))
                     .background(Theme.surface),
@@ -145,7 +161,9 @@ extension AppModel {
             // Checks, per theme.
             for mode in ["dark", "light"] {
                 func read(_ name: String) -> String { text["\(name) (\(mode))"] ?? "" }
-                func has(_ name: String, _ needles: String...) -> Bool { needles.allSatisfy { read(name).contains($0) } }
+                func has(_ name: String, _ needles: String...) -> Bool {
+                    needles.allSatisfy { read(name).contains($0) }
+                }
                 func hasNone(_ name: String, _ needles: String...) -> Bool {
                     !needles.contains { read(name).contains($0) }
                 }
@@ -155,9 +173,10 @@ extension AppModel {
                       agentEditor.replacingOccurrences(of: "\n", with: " | "))
                 check("the Claude Code editor keeps its model row (\(mode))", has("editor-claude", "Effort"),
                       read("editor-claude").replacingOccurrences(of: "\n", with: " | "))
-                // The list row truncates at 250 pt ("on Cont…"); the selected editor (nightly-claude, which sorts
-                // first) has no "on <agent>" of its own, so the text can only come from the list row.
-                check("the list says which agent (\(mode))", has("sheet", " on Cont") && listedAgent == "Container box",
+                // The selected editor (nightly-claude, which sorts first) has no "on <agent>" of its own, so
+                // the full text can only come from the list row's own line.
+                check("the list says which agent (\(mode))",
+                      has("sheet", "on Container box") && listedAgent == "Container box",
                       read("sheet").replacingOccurrences(of: "\n", with: " | "))
                 check("the strip lists running work (\(mode))",
                       has("strip-pty", "Explore the orders API", "Run the tests", "4 tool uses")
@@ -169,8 +188,10 @@ extension AppModel {
                 check("an expired monitor is gone (\(mode))", hasNone("strip-acp", "watch-deploy"), mode)
                 check("a dismissed row is not drawn (\(mode))", hasNone("strip-acp", "Hidden chore"), mode)
                 check("an ACP row never shows an end or tokens (\(mode))",
-                      has("strip-acp", "Tail the deploy log")
-                          && hasNone("strip-acp", "tokens", "done", "failed", "stopped"),
+                      has("strip-acp", "Tail the deploy log", "started")
+                          && hasNone("strip-acp", "tokens")
+                          && read("strip-acp").range(
+                              of: #"\b(done|failed|stopped)\b"#, options: .regularExpression) == nil,
                       read("strip-acp").replacingOccurrences(of: "\n", with: " | "))
                 check("the popover lists a subagent's calls (\(mode))", has("activity-calls", "Grep"),
                       read("activity-calls").replacingOccurrences(of: "\n", with: " | "))

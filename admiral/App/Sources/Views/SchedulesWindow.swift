@@ -134,17 +134,22 @@ struct SchedulesWindow: View {
             .fill(selected ? Theme.rowSelection : Color.clear))
     }
 
-    /// What the cron means and how long until it fires; a paused schedule says so instead.
+    /// What the cron means and how long until it fires; a paused schedule says so instead. The agent
+    /// a run opens on has its own line, so a long name is not cut by the cron text.
     private func subtitle(_ overview: SchedulerService.Overview) -> some View {
-        HStack(spacing: 0) {
-            if overview.schedule.enabled {
-                Text(overview.summary).lineLimit(1).truncationMode(.tail)
-                if let next = overview.next {
-                    Text(" · in " + SchedulerService.countdown(to: next, from: Date())).fixedSize()
+        VStack(alignment: .leading, spacing: 1) {
+            HStack(spacing: 0) {
+                if overview.schedule.enabled {
+                    Text(overview.summary).lineLimit(1).truncationMode(.tail)
+                    if let next = overview.next {
+                        Text(" · in " + SchedulerService.countdown(to: next, from: Date())).fixedSize()
+                    }
+                } else {
+                    Text("Paused")
                 }
-                if let agent = overview.agentName { Text(" · on \(agent)").lineLimit(1) }
-            } else {
-                Text("Paused" + (overview.agentName.map { " · on \($0)" } ?? ""))
+            }
+            if let agent = overview.agentName {
+                Text("on \(agent)").lineLimit(1).truncationMode(.middle)
             }
         }
         .font(.system(size: 11))
