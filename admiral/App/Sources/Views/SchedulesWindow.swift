@@ -142,8 +142,9 @@ struct SchedulesWindow: View {
                 if let next = overview.next {
                     Text(" · in " + SchedulerService.countdown(to: next, from: Date())).fixedSize()
                 }
+                if let agent = overview.agentName { Text(" · on \(agent)").lineLimit(1) }
             } else {
-                Text("Paused")
+                Text("Paused" + (overview.agentName.map { " · on \($0)" } ?? ""))
             }
         }
         .font(.system(size: 11))
@@ -254,6 +255,9 @@ struct ScheduleEditor: View {
     @State private var providerID: String?
     @State private var claudeModel: String = ScheduleModel.default.rawValue
     @State private var effort = ""
+    /// The agent every run opens on; nil = Claude Code.
+    @State private var agentID: UUID?
+    private var agent: AcpAgentConfig? { agentID.flatMap { id in model.acpAgents.first { $0.id == id } } }
     @State private var outputSchema = ""
     /// A new schedule's Enabled; a saved one's lives in the schedule itself.
     @State private var enabled = true
@@ -308,8 +312,9 @@ struct ScheduleEditor: View {
 
     private var headerSubtitle: String {
         let tab = StationName.sanitize(name.isEmpty ? (schedule?.name ?? "") : name)
-        let opens = tab.isEmpty ? "Each run opens a new tab named after the schedule"
-                                : "Each run opens a new tab @\(tab)"
+        let on = agent.map { " on \($0.name)" } ?? ""
+        let opens = tab.isEmpty ? "Each run opens a new tab named after the schedule\(on)"
+                                : "Each run opens a new tab @\(tab)\(on)"
         guard let schedule else { return opens }
         if !schedule.enabled { return opens + " · paused" }
         return nextRun.map { opens + " · next run \(Self.format($0))" } ?? opens
@@ -325,13 +330,37 @@ struct ScheduleEditor: View {
                     .textFieldStyle(.roundedBorder)
                     .accessibilityIdentifier("schedule-name")
             }
+            if !model.acpAgents.isEmpty || schedule?.agentID != nil {
+                GridRow {
+                    label("Agent")
+                    Picker("", selection: $agentID) {
+                        Text("Claude Code").tag(UUID?.none)
+                        ForEach(model.acpAgents) { Text($0.name).tag(Optional($0.id)) }
+                        if let stored = schedule?.agentID, !model.acpAgents.contains(where: { $0.id == stored }) {
+                            Text("Deleted agent").tag(Optional(stored))
+                        }
+                    }
+                    .labelsHidden().fixedSize()
+                    .accessibilityIdentifier("schedule-agent")
+                    .help("Claude Code opens each run as a terminal tab. An agent (Settings → Agents) opens it "
+                          + "as a chat tab on that agent, with its starting options.")
+                }
+            }
             GridRow {
                 label("Folder")
-                HStack(spacing: 8) {
-                    TextField("~/code/project", text: $cwd)
-                        .textFieldStyle(.roundedBorder)
-                        .accessibilityIdentifier("schedule-folder")
-                    Button("Choose…", action: chooseFolder)
+                VStack(alignment: .leading, spacing: 4) {
+                    HStack(spacing: 8) {
+                        TextField(agent?.cwd ?? "~/code/project", text: $cwd)
+                            .textFieldStyle(.roundedBorder)
+                            .accessibilityIdentifier("schedule-folder")
+                        if agent.map({ $0.workspace == .thisMac }) ?? true {
+                            Button("Choose…", action: chooseFolder)
+                        }
+                    }
+                    if let agent, agent.workspace != .thisMac {
+                        Text("As the agent sees it. Empty uses its own folder.")
+                            .font(.system(size: 11)).foregroundStyle(Theme.secondaryText)
+                    }
                 }
             }
             GridRow {
@@ -359,9 +388,17 @@ struct ScheduleEditor: View {
                 VStack(alignment: .leading, spacing: 8) {
                     Toggle("Open each run as a scratch tab", isOn: $scratch)
                         .toggleStyle(.checkbox).font(.system(size: 12))
-                    if !model.ccSwitchProviders.isEmpty || schedule?.provider != nil { customModelRow }
+                    if agent == nil, !model.ccSwitchProviders.isEmpty || schedule?.provider != nil { customModelRow }
                 }
             }
+            if let agent {
+                GridRow {
+                    label("Model")
+                    Label("\(agent.name)'s starting options (Settings → Agents)", systemImage: "slider.horizontal.3")
+                        .font(.system(size: 11)).foregroundStyle(Theme.secondaryText)
+                        .accessibilityIdentifier("schedule-agent-options")
+                }
+            } else {
             GridRow {
                 label("Model")
                 HStack(spacing: 8) {
@@ -384,6 +421,7 @@ struct ScheduleEditor: View {
                 .help("The claude model every run launches with, by its CLI alias (opus by "
                       + "default), and its effort level (claude's own when nothing is picked)")
             }
+            }
             GridRow(alignment: .top) {
                 label("Schema").padding(.top, 7)
                 VStack(alignment: .leading, spacing: 5) {
@@ -394,6 +432,7 @@ struct ScheduleEditor: View {
                 }
             }
         }
+        .onChange(of: agentID) { _, new in if new != schedule?.agentID { cwd = "" } }
     }
 
     private func label(_ text: String) -> some View {
@@ -505,7 +544,10 @@ struct ScheduleEditor: View {
         }
         name = schedule.name
         cron = schedule.cron
-        cwd = (schedule.cwd as NSString).abbreviatingWithTildeInPath
+        agentID = schedule.agentID
+        // A path on another machine is shown as stored; only a Mac path is abbreviated.
+        cwd = agent.map { $0.workspace == .thisMac } ?? true
+            ? (schedule.cwd as NSString).abbreviatingWithTildeInPath : schedule.cwd
         prompt = schedule.prompt
         scratch = schedule.scratch
         claudeModel = schedule.model ?? ScheduleModel.default.rawValue
@@ -521,12 +563,14 @@ struct ScheduleEditor: View {
     }
 
     private func save() {
+        let onAgent = agentID != nil
         let renamed = schedule.map { StationName.sanitize(name) != $0.name } ?? false
         let spec = ScheduleSpec(
             name: schedule?.name ?? name, newName: renamed ? name : nil, cron: cron, cwd: cwd, prompt: prompt,
-            scratch: scratch, outputSchema: outputSchema, provider: useCustomModel ? (providerID ?? "") : "",
-            model: claudeModel, effort: effort,
-            enabled: schedule == nil ? enabled : nil)
+            scratch: scratch, outputSchema: outputSchema,
+            provider: !onAgent && useCustomModel ? (providerID ?? "") : "",
+            model: onAgent ? "" : claudeModel, effort: onAgent ? "" : effort,
+            agent: agentID?.uuidString ?? "", enabled: schedule == nil ? enabled : nil)
         switch model.scheduler.set(spec) {
         case let .failure(refused):
             problems = refused.problems

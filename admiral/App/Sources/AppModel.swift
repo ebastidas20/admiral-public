@@ -856,7 +856,8 @@ final class AppModel: ObservableObject {
         manager.providerCatalog = { CCSwitchCatalog.load(bookmark: launchStore.load().ccSwitchBookmark) }
         let scheduler = SchedulerService(store: ScheduleStore(base: manager.supportDir), backend: manager,
                                          runConfig: TabRun.Config(turnTimeout: 60 * 60),
-                                         providers: { [weak manager] in manager?.providerCatalog() ?? [] })
+                                         providers: { [weak manager] in manager?.providerCatalog() ?? [] },
+                                         agents: { acpAgentStore.load() })
         self.scheduler = scheduler
         bridge.scheduler = scheduler
 

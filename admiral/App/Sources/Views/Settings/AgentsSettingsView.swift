@@ -390,9 +390,15 @@ struct AgentsSettingsView: View {
         draft = nil
     }
 
+    /// Why the agent can't go: a tab is open on it or a schedule runs on it (decided in Core).
+    private func deletionError(_ agent: AcpAgentConfig) -> String? {
+        agent.deletionError(openTabAgents: openTabAgents,
+                            schedules: model.scheduler.scheduleNames(onAgent: agent.id))
+    }
+
     /// Refused while a tab is open on the agent (R14, decided in Core); otherwise confirm.
     private func requestDelete(_ agent: AcpAgentConfig) {
-        if let reason = agent.deletionError(openTabAgents: openTabAgents) {
+        if let reason = deletionError(agent) {
             deleteRefused = (agent.id, reason)
         } else {
             deleteRefused = nil
@@ -402,7 +408,7 @@ struct AgentsSettingsView: View {
 
     private func delete(_ agent: AcpAgentConfig) {
         // Re-checked: a tab may have opened on it while the sheet was up.
-        guard agent.deletionError(openTabAgents: openTabAgents) == nil else { return requestDelete(agent) }
+        guard deletionError(agent) == nil else { return requestDelete(agent) }
         agents.removeAll { $0.id == agent.id }
         model.acpAgentStore.save(agents)
         if defaultAgentID == agent.id {
