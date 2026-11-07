@@ -645,6 +645,10 @@ final class AppModel: ObservableObject {
     /// `-probeAgentsUI <dir>`: Settings → Agents and ACP tabs drawn into PNGs from a fixture,
     /// dark and light, no agent (see `AgentsProbe.swift`).
     private let probeAgentsUI: String?
+    /// `-probeRunsUI <dir>`: the Schedules sheet with an agent schedule, and the Chat's background
+    /// strip and its popover for a PTY and an ACP tab, drawn into PNGs from a fixture, dark and
+    /// light (see `RunsProbe.swift`).
+    private let probeRunsUI: String?
     private var timer: Timer?
     /// Optional isolation profile (from `ADMIRAL_PROFILE` / `-admiralProfile`). When set, the
     /// tab list and per-tab data (open-sessions restore, appearance, footprint) live in a
@@ -696,6 +700,7 @@ final class AppModel: ObservableObject {
         self.probeSheets = argValue("-probeSheets")
         self.probeGroupsUI = argValue("-probeGroupsUI")
         self.probeAgentsUI = argValue("-probeAgentsUI")
+        self.probeRunsUI = argValue("-probeRunsUI")
         let testHome = argValue("-uiTestClaudeHome").map { URL(fileURLWithPath: $0) }
         // Isolation profile: `ADMIRAL_PROFILE` env (primary — a dev instance is launched by
         // direct-exec with the var set) or `-admiralProfile <slug>`. When set, the tab stores
@@ -1265,6 +1270,11 @@ final class AppModel: ObservableObject {
         // Agents UI probe: same place — fixture ACP tabs with no agent, no bridge, no restore.
         if let dir = probeAgentsUI {
             runAgentsUIProbe(dir: dir)
+            return
+        }
+        // Runs UI probe: same place — fixture schedules and tabs with no process, no agent, no restore.
+        if let dir = probeRunsUI {
+            runRunsUIProbe(dir: dir)
             return
         }
 
