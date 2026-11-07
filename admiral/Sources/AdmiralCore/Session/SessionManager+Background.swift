@@ -41,7 +41,8 @@ extension SessionManager {
     /// The tick for a tab's background work. ACP: lingering rows go. PTY: the transcript is read
     /// from where the last read stopped — off the main thread, one read in flight per tab, and
     /// cheap when nothing was appended — and lingering rows go. A new transcript file (a resume
-    /// that moved it) starts over. Publishes only when something changed.
+    /// that moved it) starts over. Rows its claude can no longer be running — started before the
+    /// process was spawned, or open once it exited — end `stopped`. Publishes only when something changed.
     public func refreshBackgroundWork(_ id: UUID, now: Date = Date()) {
         guard let session = sessions.first(where: { $0.id == id }) else { return }
         guard !session.backend.isACP else {
@@ -52,12 +53,15 @@ extension SessionManager {
         let known = transcriptBackground[id].flatMap { $0.transcriptPath == path ? $0 : nil }
         let start = known ?? TranscriptBackgroundFolder(transcriptPath: path)
         let isNew = known == nil
+        // Work started before this claude process began, or still open once it exited, died with it.
+        let diedBefore: Date? = session.status == .shell ? .distantFuture : session.spawnedAt
         backgroundRefreshingIDs.insert(id)
         Task.detached(priority: .utility) { [weak self] in
             var folder = start
             let read = folder.read(path: path)
+            let stopped = diedBefore.map { folder.stopOpen(startedBefore: $0, now: now) } ?? false
             let pruned = folder.prune(now: now)
-            let changed = isNew || read || pruned
+            let changed = isNew || read || stopped || pruned
             await MainActor.run {
                 guard let self else { return }
                 self.backgroundRefreshingIDs.remove(id)

@@ -105,6 +105,40 @@ final class BackgroundWorkTests: XCTestCase {
         XCTAssertNil(manager.transcriptBackground[tab.id])
     }
 
+    /// Work that started before this claude was spawned died with the old process; work still open
+    /// once claude exited (`.shell`) died with it too. Neither sends a `<task-notification>`.
+    @MainActor
+    func testPTYWorkThatDiedWithItsClaudeEndsStopped() async throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("bg-dead-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let path = dir.appendingPathComponent("s1.jsonl").path
+        func launch(_ id: String, _ ts: String) -> String {
+            #"{"type":"assistant","timestamp":"\#(ts)","message":{"content":[{"type":"tool_use","id":"\#(id)","name":"Bash","input":{"command":"sleep 9","run_in_background":true}}]}}"#
+        }
+        let lines = [launch("toolu_old", "2026-11-05T10:00:00.000Z"), launch("toolu_new", "2026-11-05T12:00:00.000Z")]
+        try Data((lines.joined(separator: "\n") + "\n").utf8).write(to: URL(fileURLWithPath: path))
+        let manager = SessionManager(
+            host: FakeTerminalHost(), claudeHome: dir, executablePath: "/bin/echo", supportDir: dir)
+        var tab = AgentSession(callsign: "pty", cwd: dir.path, token: "T")
+        tab.transcriptPath = path
+        tab.spawnedAt = ISO8601DateFormatter().date(from: "2026-11-05T11:00:00Z")
+        manager.register(tab)
+        let now = ISO8601DateFormatter().date(from: "2026-11-05T12:30:00Z") ?? Date()
+        func tick() async throws {
+            manager.refreshBackgroundWork(tab.id, now: now)
+            try await Task.sleep(nanoseconds: 20_000_000)
+            while manager.backgroundRefreshingIDs.contains(tab.id) { try await Task.sleep(nanoseconds: 5_000_000) }
+        }
+        try await tick()
+        let rows = manager.sessions.first?.backgroundWork ?? []
+        XCTAssertEqual(rows.first { $0.id == "toolu_old" }?.outcome, .stopped, "started before this claude")
+        XCTAssertNil(rows.first { $0.id == "toolu_new" }?.outcome, "started under this claude: still running")
+        manager.applyStatus(.shell, to: tab.id)
+        try await tick()
+        XCTAssertEqual(manager.sessions.first?.backgroundWork.first { $0.id == "toolu_new" }?.outcome, .stopped)
+    }
+
     func testTheClockRunsOnlyWhileARowRunsOrLingers() {
         var ended = item("ended")
         ended.endedAt = t0

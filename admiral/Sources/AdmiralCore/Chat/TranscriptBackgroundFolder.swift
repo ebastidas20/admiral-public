@@ -84,6 +84,19 @@ public struct TranscriptBackgroundFolder: Sendable {
         return items.count != before
     }
 
+    /// Open rows that started before `cutoff` end `stopped` at `now`: claude's process they ran under
+    /// is gone (it exited, or was relaunched with `--resume`), and a dead process sends no
+    /// `<task-notification>`. Returns whether any row changed.
+    @discardableResult
+    public mutating func stopOpen(startedBefore cutoff: Date, now: Date) -> Bool {
+        var changed = false
+        for i in items.indices where items[i].endedAt == nil && items[i].startedAt < cutoff {
+            end(i, .stopped, at: now)
+            changed = true
+        }
+        return changed
+    }
+
     private mutating func reset() -> Bool {
         let had = !items.isEmpty
         items = []
