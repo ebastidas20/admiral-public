@@ -43,7 +43,7 @@ public struct AcpBackgroundTracker: Sendable {
 
     public mutating func apply(_ update: AcpUpdate, now: Date = Date()) -> Bool {
         dirty = false
-        prune(now: now)
+        dropEnded(now: now)
         switch update {
         case let .claudeTool(meta):
             var call = calls[meta.toolCallID] ?? Call()
@@ -273,8 +273,17 @@ public struct AcpBackgroundTracker: Sendable {
 
     // MARK: - Storage
 
+    /// The tick's prune: rows that ended `linger` or more ago go (`apply` does the same on each
+    /// update, but a quiet agent sends none). Returns whether any went.
+    @discardableResult
+    public mutating func prune(now: Date) -> Bool {
+        dirty = false
+        dropEnded(now: now)
+        return dirty
+    }
+
     /// Rows that ended `linger` or more ago go, with their activity and calls.
-    private mutating func prune(now: Date) {
+    private mutating func dropEnded(now: Date) {
         let gone = items.filter { item in
             item.endedAt.map { now.timeIntervalSince($0) >= BackgroundWork.linger } ?? false
         }.map(\.id)

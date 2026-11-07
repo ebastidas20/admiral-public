@@ -71,6 +71,12 @@ public struct AgentSession: Identifiable, Sendable, Hashable {
     /// the Chat's running tool card; the call's entry goes when it completes or fails, and all
     /// go when the turn ends — the transcript has the finished output. Always empty on a PTY tab.
     public var acpLiveOutput: [String: String] = [:]
+    /// The tab's subagents and background commands (`BackgroundItem`), in start order — running,
+    /// and ended ones until the strip lets them go (`BackgroundWork.visible`). From its
+    /// transcript on a PTY tab, from its agent's updates on an ACP tab.
+    public var backgroundWork: [BackgroundItem] = []
+    /// Rows the user hid (by id): work whose end its agent never reports.
+    public var backgroundDismissed: Set<String> = []
     /// Distinct git repos this session has written to, aggregated from its hook log.
     /// Ephemeral (rebuilt from the on-disk log); not part of the initializer.
     public var touchedRepos: [TouchedRepo] = []

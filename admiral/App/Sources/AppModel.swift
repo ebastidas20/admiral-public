@@ -1759,6 +1759,7 @@ final class AppModel: ObservableObject {
         if let id = sessions.selectedID { sessions.refreshConversation(id) }
         if let id = sessions.selectedID {
             sessions.refreshChat(id)
+            sessions.refreshBackgroundWork(id)       // subagents / background commands; prunes lingering rows
             if showActivityPanel, selectedGroup == nil { sessions.refreshActivity(id) }
             sessions.refreshGitBranch(for: id)       // branch can change mid-session (e.g. a new PR branch)
             sessions.backfillTouchedRepos(for: id)   // one-time seed from the existing transcript

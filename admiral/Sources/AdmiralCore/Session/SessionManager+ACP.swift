@@ -118,6 +118,11 @@ extension SessionManager {
                 self?.applyStatus(status, to: id)
                 // Idle (any way a turn ends, errors included) or dead: nothing of the turn still runs.
                 if status != .busy { self?.acpClearLiveOutput(id) }
+                // Dead: nothing it started runs. Idle (a cancel included): a foreground call that
+                // never completed never will.
+                if status == .shell { self?.acpResetBackground(id) } else if status != .busy {
+                    self?.acpAbortBackground(id)
+                }
             },
             phase: { [weak self] phase in
                 self?.acpPhaseChanged(
@@ -147,6 +152,7 @@ extension SessionManager {
     /// publishes a second. That includes the bare `tool_call_update` each chunk rides on, which
     /// carries nothing else.
     func acpUpdate(_ id: UUID, _ event: AcpUpdate) {
+        acpTrackBackground(id, event)
         let closed: String?
         switch event {
         case .claudeTool:
@@ -279,6 +285,7 @@ extension SessionManager {
     /// environment, and — unless scratch — write the restore record, keeping the tab list's
     /// order (the upsert appends).
     private func acpSessionStarted(_ id: UUID, _ acpSessionID: String, capabilities: AcpCapabilities) {
+        acpResetBackground(id)
         update(id) {
             $0.acpSessionID = acpSessionID
             $0.connectError = nil
@@ -310,12 +317,14 @@ extension SessionManager {
         case .connecting, .ready:
             return
         case let .failed(message):
+            acpResetBackground(id)
             AcpLog.append("acp: session failed: \(message)", to: logURL)
             state = "failed"
             reason = message
             controller?.terminate()
             applyStatus(.shell, to: id)
         case .ended:
+            acpResetBackground(id)
             guard sessions.first(where: { $0.id == id })?.connectError == nil else { return }
             AcpLog.append("acp: agent connection closed", to: logURL)
             state = "ended"

@@ -60,4 +60,48 @@ final class BackgroundWorkTests: XCTestCase {
         stopped.outcome = .stopped
         XCTAssertEqual(BackgroundWork.status(stopped, now: t0.addingTimeInterval(6)), "stopped · 5s")
     }
+
+    /// A PTY tab's background work is read from what claude appended to its transcript.
+    @MainActor
+    func testAPTYTabsBackgroundWorkIsReadFromItsTranscript() async throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("bg-pty-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let path = dir.appendingPathComponent("s1.jsonl").path
+        let line = #"{"type":"assistant","timestamp":"2026-11-05T10:00:00.000Z","message":{"content":[{"type":"tool_use","id":"toolu_A","name":"Agent","input":{"description":"Map the API"}}]}}"#
+        try Data((line + "\n").utf8).write(to: URL(fileURLWithPath: path))
+        let manager = SessionManager(
+            host: FakeTerminalHost(), claudeHome: dir, executablePath: "/bin/echo", supportDir: dir)
+        var tab = AgentSession(callsign: "pty", cwd: dir.path, token: "T")
+        tab.transcriptPath = path
+        manager.register(tab)
+        manager.refreshBackgroundWork(tab.id)
+        let deadline = Date().addingTimeInterval(3)
+        while manager.sessions.first?.backgroundWork.isEmpty != false, Date() < deadline {
+            try await Task.sleep(nanoseconds: 5_000_000)
+        }
+        XCTAssertEqual(manager.sessions.first?.backgroundWork.map(\.title), ["Map the API"])
+        manager.dismissBackgroundItem(tab.id, id: "toolu_A")
+        XCTAssertEqual(manager.sessions.first?.backgroundDismissed, ["toolu_A"])
+        // The subagent returns; the tick shows it ended, then lets it go once it has lingered.
+        let end = #"{"type":"user","timestamp":"2026-11-05T10:00:05.000Z","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"toolu_A","content":"ok","is_error":false}]},"toolUseResult":{"status":"completed","agentId":"a1","totalTokens":10,"totalToolUseCount":1,"totalDurationMs":5000}}"#
+        let handle = try FileHandle(forWritingTo: URL(fileURLWithPath: path))
+        try handle.seekToEnd()
+        try handle.write(contentsOf: Data((end + "\n").utf8))
+        try handle.close()
+        let ended = ISO8601DateFormatter().date(from: "2026-11-05T10:00:06Z") ?? Date()
+        manager.refreshBackgroundWork(tab.id, now: ended)
+        while manager.sessions.first?.backgroundWork.first?.outcome == nil, Date() < deadline + 3 {
+            try await Task.sleep(nanoseconds: 5_000_000)
+        }
+        XCTAssertEqual(manager.sessions.first?.backgroundWork.first?.outcome, .done)
+        while manager.backgroundRefreshingIDs.contains(tab.id) { try await Task.sleep(nanoseconds: 5_000_000) }
+        manager.refreshBackgroundWork(tab.id, now: ended.addingTimeInterval(BackgroundWork.linger + 1))
+        while manager.sessions.first?.backgroundWork.isEmpty == false, Date() < deadline + 6 {
+            try await Task.sleep(nanoseconds: 5_000_000)
+        }
+        XCTAssertEqual(manager.sessions.first?.backgroundWork, [])
+        manager.delete(tab.id)
+        XCTAssertNil(manager.transcriptBackground[tab.id])
+    }
 }

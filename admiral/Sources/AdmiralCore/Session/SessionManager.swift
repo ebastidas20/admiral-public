@@ -39,6 +39,13 @@ public final class SessionManager: ObservableObject {
     /// Each ACP tab's last `git ls-files` (`acpFiles`): when it started, and the listing (in
     /// flight or done; nil = it failed, and the entry is dropped once that is known).
     var acpFileLists: [UUID: (at: Date, files: Task<[String]?, Never>)] = [:]
+    /// Each ACP tab's background tracker (`AcpBackgroundTracker`), fed from `acpUpdate`.
+    var acpBackground: [UUID: AcpBackgroundTracker] = [:]
+    /// ACP tabs with a background publish scheduled (`acpLiveFlushScheduler`).
+    var acpBackgroundFlushScheduled: Set<UUID> = []
+    /// Each PTY tab's transcript folder: how far it has read, and what it found.
+    var transcriptBackground: [UUID: TranscriptBackgroundFolder] = [:]
+    var backgroundRefreshingIDs: Set<UUID> = []
     /// Runs a live-output flush later — 0.2 s, so a chatty command publishes at most five times a
     /// second per tab. Swappable so tests flush by hand.
     var acpLiveFlushScheduler: (@escaping @MainActor () -> Void) -> Void = { work in
@@ -653,6 +660,8 @@ public final class SessionManager: ObservableObject {
         }
         drivers[id] = nil
         acpFileLists[id] = nil
+        acpBackground[id] = nil
+        transcriptBackground[id] = nil
         clientToolBroker.failAll(token: session.token, message: "session closed")
         // Remove this session's on-disk hook state (log + injected settings).
         let sessionDir = supportDir.appendingPathComponent("sessions").appendingPathComponent(session.token)
