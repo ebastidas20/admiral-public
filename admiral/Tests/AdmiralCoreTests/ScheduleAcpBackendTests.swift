@@ -114,4 +114,31 @@ final class ScheduleAcpBackendTests: XCTestCase {
                                          outputSchema: nil).get()
         XCTAssertEqual(manager.sessions.first { $0.id == tab.id }?.backend, .pty)
     }
+
+    /// A scheduled run on an agent, through the real SessionManager: one prompt, never retyped;
+    /// the turn's end ends the run; its detail reads the reply from the mirror.
+    func testAScheduledRunOnAnAgentIsDeliveredOnceAndEndsWithTheTurn() async throws {
+        let agent = ScriptedAgent()
+        next = agent
+        let store = ScheduleStore(base: base)
+        let scheduler = SchedulerService(
+            store: store, backend: manager,
+            runConfig: TabRun.Config(busySeenTimeout: 0.05, turnTimeout: 10, pollInterval: 0.01,
+                                     injectReadyTimeout: 0.05, injectVerifyTimeout: 0.05),
+            providers: { [] }, agents: { [unowned self] in [box] })
+        _ = try scheduler.set(ScheduleSpec(name: "nightly", cron: "0 9 * * *", prompt: "write the report",
+                                           agent: "box")).get()
+        let run = try scheduler.runNow(name: "nightly").get()
+        XCTAssertEqual(run.agent, "Box")
+        await until("prompt") { agent.heldPrompts == 1 }
+        agent.say("Report written.")
+        agent.endPrompt()
+        for task in scheduler.tasks.values { await task.value }
+        let ended = try XCTUnwrap(store.runs(for: try XCTUnwrap(store.all().first).id).first)
+        XCTAssertEqual(ended.status, .succeeded, ended.note ?? "")
+        XCTAssertEqual(agent.prompts().count, 1, "acceptance is delivery: never retyped")
+        let detail = try XCTUnwrap(scheduler.detail(runID: ended.id))
+        XCTAssertEqual(detail.transcriptPath, manager.mirrorPath(sessionID: try XCTUnwrap(ended.sessionID)))
+        XCTAssertTrue(detail.result?.reply.contains("Report written.") == true, detail.result?.reply ?? "nil")
+    }
 }

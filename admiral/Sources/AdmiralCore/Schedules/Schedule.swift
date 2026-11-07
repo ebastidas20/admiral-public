@@ -51,6 +51,9 @@ public struct Schedule: Codable, Equatable, Sendable, Identifiable {
     /// The effort level every run launches with (a `ScheduleEffort` value), or nil for
     /// claude's own default.
     public var effort: String?
+    /// The ACP agent every run opens on (`AcpAgentConfig.id`), or nil for Claude Code. By id, so a
+    /// rename in Settings → Agents keeps the schedule on it.
+    public var agentID: UUID?
     public var enabled: Bool
     /// The last cron fire time already dealt with (run, skipped or missed); the next run is
     /// the cron's first fire after it.
@@ -58,7 +61,7 @@ public struct Schedule: Codable, Equatable, Sendable, Identifiable {
 
     public init(id: UUID = UUID(), name: String, cron: String, cwd: String, prompt: String,
                 scratch: Bool = true, outputSchema: String? = nil, provider: String? = nil,
-                model: String? = nil, effort: String? = nil,
+                model: String? = nil, effort: String? = nil, agentID: UUID? = nil,
                 enabled: Bool = true, lastFire: Date) {
         self.id = id
         self.name = name
@@ -70,6 +73,7 @@ public struct Schedule: Codable, Equatable, Sendable, Identifiable {
         self.provider = provider
         self.model = model
         self.effort = effort
+        self.agentID = agentID
         self.enabled = enabled
         self.lastFire = lastFire
     }
@@ -102,10 +106,14 @@ public struct ScheduleRun: Codable, Equatable, Sendable, Identifiable {
     public var sessionID: String?
     /// Why a run failed, was skipped or missed.
     public var note: String?
+    /// The agent the run's tab opened on, by its name then; nil for Claude Code. Where the run's
+    /// transcript is follows from it (`SchedulerService.transcriptPath(of:sessionID:cwd:)`).
+    public var agent: String?
 
     public init(id: String = UUID().uuidString.lowercased(), trigger: Trigger, status: Status,
                 scheduledFor: Date? = nil, startedAt: Date, endedAt: Date? = nil,
-                callsign: String? = nil, sessionID: String? = nil, note: String? = nil) {
+                callsign: String? = nil, sessionID: String? = nil, note: String? = nil,
+                agent: String? = nil) {
         self.id = id
         self.trigger = trigger
         self.status = status
@@ -115,5 +123,6 @@ public struct ScheduleRun: Codable, Equatable, Sendable, Identifiable {
         self.callsign = callsign
         self.sessionID = sessionID
         self.note = note
+        self.agent = agent
     }
 }

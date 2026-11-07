@@ -9,6 +9,7 @@ final class SchedulerServiceTests: XCTestCase {
     private var store: ScheduleStore!
     private var backend: FakeScheduleBackend!
     private var clock: Date!
+    private var agents: [AcpAgentConfig] = []
     private let calendar: Calendar = {
         var c = Calendar(identifier: .gregorian)
         c.timeZone = TimeZone(identifier: "America/Los_Angeles")!
@@ -34,7 +35,8 @@ final class SchedulerServiceTests: XCTestCase {
                          runConfig: TabRun.Config(busySeenTimeout: 0.05, turnTimeout: 0.3, pollInterval: 0.002,
                                                   injectReadyTimeout: 0.05, injectVerifyTimeout: 0.05,
                                                   injectMaxAttempts: 2),
-                         providers: { [CCSwitchProvider(id: "p-kimi", name: "Kimi via Fireworks", env: [:])] })
+                         providers: { [CCSwitchProvider(id: "p-kimi", name: "Kimi via Fireworks", env: [:])] },
+                         agents: { [unowned self] in self.agents })
     }
 
     @discardableResult
@@ -618,6 +620,138 @@ final class SchedulerServiceTests: XCTestCase {
         XCTAssertTrue(scheduler.delete(name: "nightly"))
         XCTAssertFalse(scheduler.delete(name: "nightly"))
         XCTAssertEqual(store.all(), [])
+    }
+
+    // MARK: - On an agent
+
+    private func box(_ name: String = "Box", workspace: AcpWorkspace = .elsewhere(exec: nil),
+                     cwd: String = "/work") -> AcpAgentConfig {
+        AcpAgentConfig(name: name, launch: AcpCommand(command: "agent-acp"), cwd: cwd, workspace: workspace)
+    }
+
+    /// A schedule can run on a configured agent: kept by id, its folder the agent's own when none
+    /// is given (a path as the agent sees it — not checked on the Mac), and its runs open on it
+    /// with none of claude's flags.
+    func testAnAgentScheduleRunsOnTheAgentWithNoClaudeFlags() async throws {
+        let agent = box()
+        agents = [agent]
+        let scheduler = service()
+        let s = try scheduler.set(ScheduleSpec(name: "report", cron: "0 9 * * *", prompt: "go", agent: "box")).get()
+        XCTAssertEqual(s.agentID, agent.id)
+        XCTAssertEqual(s.cwd, "/work")
+        XCTAssertNil(s.model)
+        let run = try scheduler.runNow(name: "report").get()
+        await settle(scheduler)
+        XCTAssertEqual(run.agent, "Box")
+        let opened = try XCTUnwrap(backend.opened.first)
+        XCTAssertEqual(opened.agent, "Box")
+        XCTAssertNil(opened.model)
+        XCTAssertEqual(store.runs(for: s.id).first?.status, .succeeded)
+        XCTAssertEqual(scheduler.launchFacts(of: s), ["agent Box"])
+    }
+
+    /// Renaming the agent in Settings keeps the schedule on it: runs and the list use the new name.
+    func testRenamingTheAgentKeepsTheSchedule() async throws {
+        var agent = box()
+        agents = [agent]
+        let scheduler = service()
+        _ = try scheduler.set(ScheduleSpec(name: "report", cron: "0 9 * * *", prompt: "go", agent: "Box")).get()
+        agent.name = "Renamed"
+        agents = [agent]
+        let run = try scheduler.runNow(name: "report").get()
+        await settle(scheduler)
+        XCTAssertEqual(run.agent, "Renamed")
+        XCTAssertEqual(scheduler.overview().first?.agentName, "Renamed")
+    }
+
+    /// An agent gone from Settings (a hand-edited store) fails the run without opening a tab,
+    /// and the schedule needs attention.
+    func testARunWhoseAgentWasDeletedFailsWithoutOpeningATab() throws {
+        agents = [box()]
+        let scheduler = service()
+        _ = try scheduler.set(ScheduleSpec(name: "report", cron: "0 9 * * *", prompt: "go", agent: "Box")).get()
+        agents = []
+        let run = try scheduler.runNow(name: "report").get()
+        XCTAssertEqual(run.status, .failed)
+        XCTAssertEqual(run.note, SchedulerService.agentGone)
+        XCTAssertTrue(backend.opened.isEmpty)
+        XCTAssertEqual(scheduler.overview().first?.agentName, "a deleted agent")
+        XCTAssertEqual(scheduler.overview().first?.needsAttention, true)
+    }
+
+    func testAnUnknownAgentIsRefusedNamingTheConfiguredOnes() {
+        agents = [box()]
+        let spec = ScheduleSpec(name: "r", cron: "0 9 * * *", prompt: "go", agent: "nope")
+        XCTAssertThrowsError(try service().set(spec).get()) { error in
+            XCTAssertTrue(String(describing: error).contains("unknown agent 'nope'; configured: Box"), "\(error)")
+        }
+    }
+
+    /// claude's launch flags mean nothing to an agent: each one given is refused, by name.
+    func testClaudeFlagsAreRefusedOnAnAgentSchedule() {
+        agents = [box()]
+        let spec = ScheduleSpec(name: "r", cron: "0 9 * * *", prompt: "go", provider: "p-kimi", model: "haiku",
+                                effort: "high", agent: "Box")
+        XCTAssertThrowsError(try service().set(spec).get()) { error in
+            let text = String(describing: error)
+            for field in ["model applies", "effort applies", "custom model applies"] {
+                XCTAssertTrue(text.contains(field), text)
+            }
+        }
+    }
+
+    func testAThisMacAgentsFolderIsCheckedAndAnElsewhereOneIsNot() throws {
+        agents = [box("Local", workspace: .thisMac, cwd: base.path), box("Remote", cwd: "/in/container")]
+        let scheduler = service()
+        XCTAssertThrowsError(try scheduler.set(ScheduleSpec(name: "a", cron: "0 9 * * *", cwd: "/no/such/folder",
+                                                            prompt: "go", agent: "Local")).get())
+        let remote = try scheduler.set(ScheduleSpec(name: "b", cron: "0 9 * * *", cwd: "/in/container/sub",
+                                                    prompt: "go", agent: "Remote")).get()
+        XCTAssertEqual(remote.cwd, "/in/container/sub")
+    }
+
+    /// Back to Claude Code: the agent's folder is not a Mac folder, so one must be given.
+    func testSwitchingBackToClaudeCodeNeedsAMacFolder() throws {
+        agents = [box()]
+        let scheduler = service()
+        _ = try scheduler.set(ScheduleSpec(name: "r", cron: "0 9 * * *", prompt: "go", agent: "Box")).get()
+        XCTAssertThrowsError(try scheduler.set(ScheduleSpec(name: "r", agent: "")).get()) { error in
+            XCTAssertTrue(String(describing: error).contains("a folder (cwd) is required"), "\(error)")
+        }
+        let back = try scheduler.set(ScheduleSpec(name: "r", cwd: base.path, agent: "")).get()
+        XCTAssertNil(back.agentID)
+        XCTAssertEqual(scheduler.launchFacts(of: back), ["model opus"])
+    }
+
+    /// An agent run's detail is read from the mirror, not claude's projects folder.
+    func testAnAgentRunsDetailReadsTheMirror() async throws {
+        agents = [box()]
+        let scheduler = service()
+        _ = try scheduler.set(ScheduleSpec(name: "r", cron: "0 9 * * *", prompt: "go", agent: "Box")).get()
+        let run = try scheduler.runNow(name: "r").get()
+        await settle(scheduler)
+        let detail = try XCTUnwrap(scheduler.detail(runID: run.id))
+        XCTAssertEqual(detail.transcriptPath, backend.mirrorPath(sessionID: try XCTUnwrap(run.sessionID)))
+        XCTAssertNotNil(detail.result)
+    }
+
+    func testTheSchedulesOnAnAgentAreNamed() throws {
+        let agent = box()
+        agents = [agent]
+        let scheduler = service()
+        saved("claude-one")
+        _ = try scheduler.set(ScheduleSpec(name: "on-box", cron: "0 9 * * *", prompt: "go", agent: "Box")).get()
+        XCTAssertEqual(scheduler.scheduleNames(onAgent: agent.id), ["on-box"])
+    }
+
+    /// A schedule saved before agents existed still loads, on Claude Code.
+    func testAScheduleFileFromBeforeAgentsStillLoads() throws {
+        let s = saved()
+        let file = base.appendingPathComponent("schedules/\(s.id.uuidString).json")
+        var obj = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: file)) as? [String: Any])
+        obj.removeValue(forKey: "agentID")
+        try JSONSerialization.data(withJSONObject: obj).write(to: file)
+        XCTAssertNil(try XCTUnwrap(store.all().first).agentID)
     }
 }
 

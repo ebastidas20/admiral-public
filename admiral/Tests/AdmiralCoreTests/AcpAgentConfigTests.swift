@@ -424,4 +424,15 @@ final class AcpAgentConfigTests: XCTestCase {
         XCTAssertEqual(unsaved.validationErrors(among: [saved], openTabAgents: ["claude-box"]), [],
                        "a new agent renames nothing")
     }
+
+    /// A schedule finds its agent by id, so a delete would strand it: refused while any names it.
+    func testDeletionIsRefusedWhileSchedulesRunOnTheAgent() {
+        let agent = AcpAgentConfig(name: "Box", launch: AcpCommand(command: "agent-acp"), cwd: "/w")
+        XCTAssertNil(agent.deletionError(openTabAgents: [], schedules: []))
+        XCTAssertEqual(agent.deletionError(openTabAgents: [], schedules: ["nightly", "weekly"]),
+                       "Schedules run on this agent: nightly, weekly. "
+                       + "Move them to another agent or to Claude Code first.")
+        XCTAssertEqual(agent.deletionError(openTabAgents: ["box"], schedules: ["nightly"]),
+                       AcpAgentConfig.deleteWithOpenTabs)
+    }
 }

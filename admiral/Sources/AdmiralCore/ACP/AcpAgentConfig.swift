@@ -279,9 +279,13 @@ public struct AcpAgentConfig: Codable, Hashable, Sendable, Identifiable {
     public static let renameWithOpenTabs = "Close this agent's tabs before renaming it."
 
     /// Why this agent cannot be deleted now, or nil: a tab open on it (`openTabAgents`, as for a
-    /// rename) would lose its agent — it finds it by name — and break silently (R14).
-    public func deletionError(openTabAgents: [String]) -> String? {
-        openTabAgents.contains(where: { Self.sameName($0, name) }) ? Self.deleteWithOpenTabs : nil
+    /// rename) would lose its agent — it finds it by name — and break silently (R14); a schedule
+    /// naming it (`schedules`, by name) would fail at its next fire, possibly days later.
+    public func deletionError(openTabAgents: [String], schedules: [String] = []) -> String? {
+        if openTabAgents.contains(where: { Self.sameName($0, name) }) { return Self.deleteWithOpenTabs }
+        guard !schedules.isEmpty else { return nil }
+        return "Schedules run on this agent: \(schedules.joined(separator: ", ")). "
+            + "Move them to another agent or to Claude Code first."
     }
 
     public static let deleteWithOpenTabs = "Close this agent's tabs before deleting it."

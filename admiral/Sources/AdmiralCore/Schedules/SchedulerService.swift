@@ -57,12 +57,14 @@ public struct ScheduleSpec: Sendable {
     public var provider: String?
     public var model: String?
     public var effort: String?
+    /// An ACP agent by name (case-insensitive) or id; empty = Claude Code; nil keeps the current one.
+    public var agent: String?
     public var enabled: Bool?
 
     public init(name: String, newName: String? = nil, cron: String? = nil, cwd: String? = nil,
                 prompt: String? = nil, scratch: Bool? = nil, outputSchema: String? = nil,
                 provider: String? = nil, model: String? = nil, effort: String? = nil,
-                enabled: Bool? = nil) {
+                agent: String? = nil, enabled: Bool? = nil) {
         self.name = name
         self.newName = newName
         self.cron = cron
@@ -73,6 +75,7 @@ public struct ScheduleSpec: Sendable {
         self.provider = provider
         self.model = model
         self.effort = effort
+        self.agent = agent
         self.enabled = enabled
     }
 }
@@ -106,6 +109,8 @@ public final class SchedulerService {
     private let runConfig: TabRun.Config
     /// The CC Switch providers a schedule may run on — its custom model.
     private let providers: () -> [CCSwitchProvider]
+    /// The ACP agents a schedule may run on (Settings → Agents).
+    private let agents: () -> [AcpAgentConfig]
     /// The run in flight per schedule.
     private var running: [UUID: String] = [:]
     /// Run tasks by run id, kept while their run is in flight — tests await them.
@@ -113,13 +118,15 @@ public final class SchedulerService {
 
     public init(store: ScheduleStore, backend: ScheduleBackend, calendar: Calendar = .current,
                 now: @escaping () -> Date = Date.init, runConfig: TabRun.Config = TabRun.Config(),
-                providers: @escaping () -> [CCSwitchProvider] = { CCSwitchCatalog.load() }) {
+                providers: @escaping () -> [CCSwitchProvider] = { CCSwitchCatalog.load() },
+                agents: @escaping () -> [AcpAgentConfig] = { [] }) {
         self.store = store
         self.backend = backend
         self.calendar = calendar
         self.now = now
         self.runConfig = runConfig
         self.providers = providers
+        self.agents = agents
     }
 
     /// End the runs an Admiral that quit mid-run left `running` in the index. Only the
@@ -185,19 +192,14 @@ public final class SchedulerService {
             }
             schema = parsed
         }
-        // schedules/<id>.json is a file anyone with the user's access can edit after `set`
-        // checked it, and these two reach claude's command line: re-check them every run.
-        guard let model = ScheduleModel(rawValue: schedule.model ?? ScheduleModel.default.rawValue) else {
-            return end(run, as: .failed, note: "the model is not one of \(ScheduleModel.spelling)", for: schedule)
+        let target: ScheduleRunTarget
+        switch self.target(of: schedule) {
+        case let .failure(error): return end(run, as: .failed, note: error.message, for: schedule)
+        case let .success(resolved): target = resolved
         }
-        let effort = schedule.effort.flatMap { $0.isEmpty ? nil : $0 }
-        if let effort, ScheduleEffort(rawValue: effort) == nil {
-            return end(run, as: .failed, note: "the effort is not one of \(ScheduleEffort.spelling)", for: schedule)
-        }
+        if case let .agent(agent) = target { run.agent = agent.name }
         switch backend.openRunTab(name: schedule.name, cwd: schedule.cwd, scratch: schedule.scratch,
-                                  target: .claude(provider: schedule.provider, model: model.rawValue,
-                                                  effort: effort),
-                                  outputSchema: schema) {
+                                  target: target, outputSchema: schema) {
         case let .failure(error):
             return end(run, as: .failed, note: error.message, for: schedule)
         case let .success(tab):
@@ -211,11 +213,40 @@ public final class SchedulerService {
         }
     }
 
+    /// What a run of `schedule` opens, decided once: its agent (by id), or claude with the model
+    /// and effort re-checked — schedules/<id>.json is a file anyone with the user's access can
+    /// edit after `set` checked it, and these two reach claude's command line.
+    private func target(of schedule: Schedule) -> Result<ScheduleRunTarget, ScheduleLaunchError> {
+        if let id = schedule.agentID {
+            guard let agent = agents().first(where: { $0.id == id }) else {
+                return .failure(ScheduleLaunchError(message: Self.agentGone))
+            }
+            return .success(.agent(agent))
+        }
+        guard let model = ScheduleModel(rawValue: schedule.model ?? ScheduleModel.default.rawValue) else {
+            return .failure(ScheduleLaunchError(message: "the model is not one of \(ScheduleModel.spelling)"))
+        }
+        let effort = schedule.effort.flatMap { $0.isEmpty ? nil : $0 }
+        if let effort, ScheduleEffort(rawValue: effort) == nil {
+            return .failure(ScheduleLaunchError(message: "the effort is not one of \(ScheduleEffort.spelling)"))
+        }
+        return .success(.claude(provider: schedule.provider, model: model.rawValue, effort: effort))
+    }
+
+    static let agentGone = "the schedule's agent is no longer configured (Settings → Agents)"
+
+    /// Where a run's transcript is: claude's for a Claude Code run, Admiral's mirror for an agent
+    /// run. The one place that is decided, for `drive` and `detail` alike.
+    private func transcriptPath(of run: ScheduleRun, sessionID: String, cwd: String) -> String {
+        run.agent == nil ? backend.transcriptPath(sessionID: sessionID, cwd: cwd)
+                         : backend.mirrorPath(sessionID: sessionID)
+    }
+
     /// Type the prompt and wait out the turn, then close the run's line.
     private func drive(_ started: ScheduleRun, in tab: ScheduleTab, of schedule: Schedule) async {
         let tabRun = TabRun(backend: backend, config: runConfig)
         let path = backend.transcriptPath(tabID: tab.id)
-            ?? tab.sessionID.map { backend.transcriptPath(sessionID: $0, cwd: schedule.cwd) } ?? ""
+            ?? tab.sessionID.map { transcriptPath(of: started, sessionID: $0, cwd: schedule.cwd) } ?? ""
         let status: ScheduleRun.Status
         var note: String?
         if await tabRun.deliver(schedule.prompt, tabID: tab.id, path: path, baselineUserCount: 0) {
@@ -236,7 +267,7 @@ public final class SchedulerService {
             }
         } else {
             status = .failed
-            note = "the prompt never reached claude"
+            note = "the prompt never reached \(started.agent ?? "claude")"
         }
         running[schedule.id] = nil
         tasks[started.id] = nil
@@ -273,6 +304,8 @@ public final class SchedulerService {
         public let summary: String
         public let next: Date?
         public let lastRun: ScheduleRun?
+        /// The agent its runs open on (`agentName(of:)`); nil for Claude Code.
+        public let agentName: String?
         /// Its latest fire went wrong: the run failed or timed out, or fires were missed on
         /// the way to it. A paused schedule never does — pausing is how its trouble is set aside.
         public let needsAttention: Bool
@@ -284,9 +317,31 @@ public final class SchedulerService {
             let runs = store.runs(for: schedule.id)
             return Overview(schedule: schedule, summary: cron?.summary ?? schedule.cron,
                             next: schedule.enabled ? nextFires(of: schedule, count: 1).first : nil,
-                            lastRun: runs.first,
+                            lastRun: runs.first, agentName: agentName(of: schedule),
                             needsAttention: schedule.enabled && Self.latestFireWentWrong(runs))
         }
+    }
+
+    /// The agent a schedule's runs open on, by its current name — "a deleted agent" when it is
+    /// gone; nil for Claude Code.
+    public func agentName(of schedule: Schedule) -> String? {
+        guard let id = schedule.agentID else { return nil }
+        return agents().first { $0.id == id }?.name ?? "a deleted agent"
+    }
+
+    /// What every run of `schedule` launches on, as list facts: the agent, or Claude Code's model,
+    /// effort and custom model. What the bridge's list and set answers say.
+    public func launchFacts(of schedule: Schedule) -> [String] {
+        if let agent = agentName(of: schedule) { return ["agent \(agent)"] }
+        var facts = ["model \(schedule.model ?? ScheduleModel.default.rawValue)"]
+        if let effort = schedule.effort { facts.append("effort \(effort)") }
+        if let provider = schedule.provider { facts.append("custom model \(provider)") }
+        return facts
+    }
+
+    /// The schedules whose runs open on the agent `id`, by name — what keeps it from being deleted.
+    public func scheduleNames(onAgent id: UUID) -> [String] {
+        store.all().filter { $0.agentID == id }.map(\.name)
     }
 
     /// The latest fire is every run sharing the newest start: a tick that finds missed fires
@@ -373,7 +428,7 @@ public final class SchedulerService {
     public func detail(runID: String) -> RunDetail? {
         for schedule in store.all() {
             guard let run = store.runs(for: schedule.id).first(where: { $0.id == runID }) else { continue }
-            let path = run.sessionID.map { backend.transcriptPath(sessionID: $0, cwd: schedule.cwd) }
+            let path = run.sessionID.map { transcriptPath(of: run, sessionID: $0, cwd: schedule.cwd) }
             let result = path.flatMap { try? Data(contentsOf: URL(fileURLWithPath: $0)) }.map(ScheduleTranscript.result)
             return RunDetail(schedule: schedule, run: run, transcriptPath: path, result: result)
         }
@@ -423,13 +478,39 @@ public final class SchedulerService {
             problems.append("a cron is required")
         }
 
-        let cwd = spec.cwd.map { ($0.trimmingCharacters(in: .whitespacesAndNewlines) as NSString).expandingTildeInPath }
-            ?? existing?.cwd
-        var isDir: ObjCBool = false
-        if let cwd {
-            if !FileManager.default.fileExists(atPath: cwd, isDirectory: &isDir) || !isDir.boolValue {
-                problems.append("the folder does not exist: \(cwd)")
+        // The agent every run opens on, kept by id: renaming it in Settings keeps the schedule on it.
+        let configured = agents()
+        var agentID = existing?.agentID
+        if let key = spec.agent?.trimmingCharacters(in: .whitespacesAndNewlines) {
+            if key.isEmpty {
+                agentID = nil
+            } else if let match = Self.agent(key, in: configured) {
+                agentID = match.id
+            } else {
+                problems.append(Self.unknownAgent(key, in: configured))
             }
+        }
+        let agent = agentID.flatMap { id in configured.first { $0.id == id } }
+        if agentID != nil, agent == nil, spec.agent == nil { problems.append(Self.agentGone) }
+
+        // The folder. A change of agent with no folder given starts from the new agent's own. An
+        // agent's folder is a path as the agent sees it: only a This Mac agent's is checked here.
+        let agentChanged = agentID != existing?.agentID
+        let given = spec.cwd?.trimmingCharacters(in: .whitespacesAndNewlines)
+            ?? (agentChanged ? nil : existing?.cwd)
+        var cwd: String?
+        if agentID != nil {
+            if let agent {
+                let path = given.flatMap { $0.isEmpty ? nil : $0 } ?? agent.cwd
+                cwd = agent.workspace == .thisMac ? (path as NSString).expandingTildeInPath : path
+                if agent.workspace == .thisMac, let cwd, !Self.isDirectory(cwd) {
+                    problems.append("the folder does not exist: \(cwd)")
+                }
+            }
+        } else if let given, !given.isEmpty {
+            let path = (given as NSString).expandingTildeInPath
+            cwd = path
+            if !Self.isDirectory(path) { problems.append("the folder does not exist: \(path)") }
         } else {
             problems.append("a folder (cwd) is required")
         }
@@ -446,38 +527,48 @@ public final class SchedulerService {
             }
         }
 
-        // A custom model: checked now, and resolved again at each run so a token rotated in
-        // CC Switch reaches the next run.
+        // claude's launch flags: an agent takes its own starting options instead (Settings → Agents).
         var provider = existing?.provider
-        if let key = spec.provider?.trimmingCharacters(in: .whitespacesAndNewlines) {
-            if key.isEmpty {
-                provider = nil
-            } else if case let .failure(error) = CCSwitchCatalog.resolve(key, from: providers) {
-                problems.append(error.message)
-            } else {
-                provider = key
-            }
-        }
-
-        // The claude model and effort every run launches with, by the CLI's own spellings.
         var model = existing?.model
-        if let text = spec.model?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() {
-            if text.isEmpty {
-                model = nil
-            } else if ScheduleModel(rawValue: text) == nil {
-                problems.append("the model must be one of \(ScheduleModel.spelling)")
-            } else {
-                model = text
-            }
-        }
         var effort = existing?.effort
-        if let text = spec.effort?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() {
-            if text.isEmpty {
-                effort = nil
-            } else if ScheduleEffort(rawValue: text) == nil {
-                problems.append("the effort must be one of \(ScheduleEffort.spelling)")
-            } else {
-                effort = text
+        if agentID != nil {
+            let claudeOnly = [("model", spec.model), ("effort", spec.effort), ("custom model", spec.provider)]
+            for (field, value) in claudeOnly where !(value?.trimmingCharacters(in: .whitespaces).isEmpty ?? true) {
+                problems.append("\(field) applies only to Claude Code runs; an agent's runs use its starting options")
+            }
+            provider = nil
+            model = nil
+            effort = nil
+        } else {
+            // A custom model: checked now, and resolved again at each run so a token rotated in
+            // CC Switch reaches the next run.
+            if let key = spec.provider?.trimmingCharacters(in: .whitespacesAndNewlines) {
+                if key.isEmpty {
+                    provider = nil
+                } else if case let .failure(error) = CCSwitchCatalog.resolve(key, from: providers) {
+                    problems.append(error.message)
+                } else {
+                    provider = key
+                }
+            }
+            // The claude model and effort every run launches with, by the CLI's own spellings.
+            if let text = spec.model?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() {
+                if text.isEmpty {
+                    model = nil
+                } else if ScheduleModel(rawValue: text) == nil {
+                    problems.append("the model must be one of \(ScheduleModel.spelling)")
+                } else {
+                    model = text
+                }
+            }
+            if let text = spec.effort?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() {
+                if text.isEmpty {
+                    effort = nil
+                } else if ScheduleEffort(rawValue: text) == nil {
+                    problems.append("the effort must be one of \(ScheduleEffort.spelling)")
+                } else {
+                    effort = text
+                }
             }
         }
 
@@ -494,9 +585,26 @@ public final class SchedulerService {
         schedule.provider = provider
         schedule.model = model
         schedule.effort = effort
+        schedule.agentID = agentID
         schedule.enabled = spec.enabled ?? schedule.enabled
         store.save(schedule)
         return .success(schedule)
+    }
+
+    /// An agent by id (as the Schedules sheet sends it) or by name, case-insensitive (as a tool does).
+    static func agent(_ key: String, in agents: [AcpAgentConfig]) -> AcpAgentConfig? {
+        agents.first { $0.id.uuidString.caseInsensitiveCompare(key) == .orderedSame }
+            ?? agents.first { AcpAgentConfig.sameName($0.name, key) }
+    }
+
+    static func unknownAgent(_ key: String, in agents: [AcpAgentConfig]) -> String {
+        agents.isEmpty ? "unknown agent '\(key)' — no agent is configured (Settings → Agents)"
+                       : "unknown agent '\(key)'; configured: \(agents.map(\.name).joined(separator: ", "))"
+    }
+
+    static func isDirectory(_ path: String) -> Bool {
+        var isDir: ObjCBool = false
+        return FileManager.default.fileExists(atPath: path, isDirectory: &isDir) && isDir.boolValue
     }
 
     public func delete(name: String) -> Bool {
