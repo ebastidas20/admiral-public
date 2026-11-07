@@ -473,7 +473,8 @@ public struct MCPServer {
              + "is listed.",
              ["name": "string", "new_name": "string?", "cron": "string?", "cwd": "string?",
               "prompt": "string?", "scratch": "boolean?", "model": "string?", "effort": "string?",
-              "provider": "string?", "output_schema": "string?", "enabled": "boolean?"]),
+              "provider": "string?", "agent": "string?", "output_schema": "string?",
+              "enabled": "boolean?"]),
         tool("schedule_delete",
              "Delete the schedule called `name` and its run history. Tabs its runs opened stay open.",
              ["name": "string"]),
@@ -607,11 +608,6 @@ public struct MCPServer {
         guard let me = bridge.manager.session(forToken: token) else {
             return .failure("refused: the session token names no Admiral tab, so no tool is "
                 + "available to this caller")
-        }
-        // A schedule's run is a claude tab on this Mac; an ACP caller's would have to be on its
-        // agent, which the scheduler cannot launch yet.
-        if name.hasPrefix("schedule_"), me.backend.isACP {
-            return .failure("schedules can't target ACP agents yet")
         }
         if Self.acpAgentToolNames.contains(name), me.backend.isACP {
             return .failure("\(name) is not available to an ACP agent's tab")
@@ -763,11 +759,11 @@ public struct MCPServer {
                 cwd: args["cwd"] as? String, prompt: args["prompt"] as? String, scratch: args["scratch"] as? Bool,
                 outputSchema: Self.schemaArgument(args["output_schema"]), provider: args["provider"] as? String,
                 model: args["model"] as? String, effort: args["effort"] as? String,
-                enabled: args["enabled"] as? Bool))
+                agent: args["agent"] as? String, enabled: args["enabled"] as? Bool), fromToken: token)
         case "schedule_delete":
-            return bridge.scheduleDelete(name: str(args, "name"))
+            return bridge.scheduleDelete(name: str(args, "name"), fromToken: token)
         case "schedule_run":
-            return bridge.scheduleRun(name: str(args, "name"))
+            return bridge.scheduleRun(name: str(args, "name"), fromToken: token)
         case "schedule_history":
             let limit = (args["limit"] as? Int) ?? (args["limit"] as? String).flatMap { Int($0) } ?? 20
             return bridge.scheduleHistory(name: args["name"] as? String, runID: args["run_id"] as? String,

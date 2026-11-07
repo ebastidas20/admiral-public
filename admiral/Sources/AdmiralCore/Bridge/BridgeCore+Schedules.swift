@@ -12,10 +12,7 @@ extension BridgeCore {
             let s = o.schedule
             var head = "\(s.name) — \(o.summary) (\(s.cron))"
             head += s.enabled ? o.next.map { " — next \(scheduler.format($0))" } ?? " — never runs again" : " — paused"
-            var facts = ["folder \(s.cwd)", s.scratch ? "scratch tab" : "regular tab",
-                         "model \(s.model ?? ScheduleModel.default.rawValue)"]
-            if let effort = s.effort { facts.append("effort \(effort)") }
-            if let provider = s.provider { facts.append("custom model \(provider)") }
+            var facts = ["folder \(s.cwd)", s.scratch ? "scratch tab" : "regular tab"] + scheduler.launchFacts(of: s)
             if s.outputSchema != nil { facts.append("output schema") }
             var lines = [head, "  " + facts.joined(separator: " · ")]
             if let last = o.lastRun {
@@ -25,9 +22,58 @@ extension BridgeCore {
         }.joined(separator: "\n"))
     }
 
-    public func scheduleSet(_ spec: ScheduleSpec) -> BridgeResult {
+    /// What an ACP caller's schedules are held to, decided once: its own agent. nil for a PTY tab, the
+    /// operator or no caller, who may use any agent or Claude Code. A caller whose agent is no longer
+    /// configured is refused rather than let through.
+    private enum ScheduleScope {
+        case anything
+        case ownAgent(AcpAgentConfig)
+        case refused(BridgeResult)
+    }
+
+    private func scheduleScope(ofCaller token: String?) -> ScheduleScope {
+        guard let name = acpAgentName(ofCaller: token) else { return .anything }
+        guard let agent = manager.acpAgent(named: name) else {
+            return .refused(.failure("no ACP agent named \"\(name)\" is configured"))
+        }
+        return .ownAgent(agent)
+    }
+
+    private static func ownAgentOnly(_ agent: AcpAgentConfig) -> BridgeResult {
+        .failure("a tab on an ACP agent may manage schedules only on its own agent (\(agent.name)); "
+            + "that schedule runs elsewhere")
+    }
+
+    /// Why `scope` may not touch `schedule` (one that exists), or nil.
+    private func scheduleRefusal(_ scope: ScheduleScope, touching schedule: Schedule?) -> BridgeResult? {
+        switch scope {
+        case .anything: return nil
+        case let .refused(result): return result
+        case let .ownAgent(agent):
+            guard let schedule, schedule.agentID != agent.id else { return nil }
+            return Self.ownAgentOnly(agent)
+        }
+    }
+
+    private func scheduleRefusal(named name: String, fromToken: String?, _ scheduler: SchedulerService) -> BridgeResult? {
+        scheduleRefusal(scheduleScope(ofCaller: fromToken), touching: scheduler.schedule(named: name))
+    }
+
+    public func scheduleSet(_ given: ScheduleSpec, fromToken: String? = nil) -> BridgeResult {
         guard let scheduler else { return Self.noScheduler }
-        let existed = scheduler.schedule(named: spec.name) != nil
+        var spec = given
+        let existing = scheduler.schedule(named: spec.name)
+        let scope = scheduleScope(ofCaller: fromToken)
+        if let refusal = scheduleRefusal(scope, touching: existing) { return refusal }
+        if case let .ownAgent(agent) = scope {
+            // Omitted = its own agent; naming another, or Claude Code (empty), is refused.
+            if let key = spec.agent?.trimmingCharacters(in: .whitespacesAndNewlines),
+               SchedulerService.agent(key, in: [agent]) == nil {
+                return Self.ownAgentOnly(agent)
+            }
+            spec.agent = agent.id.uuidString
+        }
+        let existed = existing != nil
         switch scheduler.set(spec) {
         case let .failure(problems):
             return .failure("schedule refused: " + problems.problems.joined(separator: "; "))
@@ -37,21 +83,21 @@ extension BridgeCore {
             let runs = s.enabled ? "; next runs: \(next.isEmpty ? "none" : next)" : "; paused"
             return .success("\(existed ? "updated" : "created") schedule \(s.name) — \(summary)\(runs). "
                 + "Each run opens a new \(s.scratch ? "scratch " : "")tab @\(s.name) in \(s.cwd)"
-                + (s.provider.map { " on \($0)" } ?? "")
-                + " on model \(s.model ?? ScheduleModel.default.rawValue)"
-                + (s.effort.map { " at \($0) effort" } ?? "") + ".")
+                + " (" + scheduler.launchFacts(of: s).joined(separator: ", ") + ").")
         }
     }
 
-    public func scheduleDelete(name: String) -> BridgeResult {
+    public func scheduleDelete(name: String, fromToken: String? = nil) -> BridgeResult {
         guard let scheduler else { return Self.noScheduler }
+        if let refusal = scheduleRefusal(named: name, fromToken: fromToken, scheduler) { return refusal }
         return scheduler.delete(name: name)
             ? .success("deleted schedule \(StationName.sanitize(name)) and its run history")
             : .failure("no schedule named \(name)")
     }
 
-    public func scheduleRun(name: String) -> BridgeResult {
+    public func scheduleRun(name: String, fromToken: String? = nil) -> BridgeResult {
         guard let scheduler else { return Self.noScheduler }
+        if let refusal = scheduleRefusal(named: name, fromToken: fromToken, scheduler) { return refusal }
         switch scheduler.runNow(name: name) {
         case let .failure(problems):
             return .failure(problems.description)
@@ -94,6 +140,7 @@ extension BridgeCore {
         var parts = [run.id, schedule.name, run.status.rawValue, run.trigger.rawValue,
                      scheduler.format(run.startedAt) + (run.endedAt.map { " → " + scheduler.format($0) } ?? "")]
         if let callsign = run.callsign { parts.append("@\(callsign)") }
+        if let agent = run.agent { parts.append("on \(agent)") }
         if let sid = run.sessionID { parts.append("session \(sid)") }
         if let note = run.note { parts.append(note) }
         return parts.joined(separator: " · ")
