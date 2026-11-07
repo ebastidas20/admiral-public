@@ -625,7 +625,10 @@ final class SchedulerServiceTests: XCTestCase {
 /// submit), and a typed tab reads busy once, then idle.
 @MainActor
 final class FakeScheduleBackend: ScheduleBackend {
-    struct Opened { let name: String; let cwd: String; let scratch: Bool; let provider: String?; let model: String?; let effort: String?; let schema: JSONValue?; let sessionID: String }
+    struct Opened {
+        let name: String; let cwd: String; let scratch: Bool; let provider: String?; let model: String?
+        let effort: String?; let agent: String?; let schema: JSONValue?; let sessionID: String
+    }
 
     let dir: URL
     private(set) var opened: [Opened] = []
@@ -650,14 +653,19 @@ final class FakeScheduleBackend: ScheduleBackend {
         return tab
     }
 
-    func openRunTab(name: String, cwd: String, scratch: Bool, provider: String?, model: String?,
-                    effort: String?, outputSchema: JSONValue?) -> Result<ScheduleTab, ScheduleLaunchError> {
+    func openRunTab(name: String, cwd: String, scratch: Bool, target: ScheduleRunTarget,
+                    outputSchema: JSONValue?) -> Result<ScheduleTab, ScheduleLaunchError> {
         if let launchError { return .failure(ScheduleLaunchError(message: launchError)) }
         let tab = addTab(name: name, scratch: scratch)
         let sid = tab.sessionID!
+        var provider: String?, model: String?, effort: String?, agent: String?
+        switch target {
+        case let .claude(p, m, e): (provider, model, effort) = (p, m, e)
+        case let .agent(config): agent = config.name
+        }
         opened.append(Opened(name: name, cwd: cwd, scratch: scratch, provider: provider, model: model,
-                            effort: effort, schema: outputSchema, sessionID: sid))
-        paths[tab.id] = transcriptPath(sessionID: sid, cwd: cwd)
+                             effort: effort, agent: agent, schema: outputSchema, sessionID: sid))
+        paths[tab.id] = agent == nil ? transcriptPath(sessionID: sid, cwd: cwd) : mirrorPath(sessionID: sid)
         return .success(tab)
     }
 
@@ -671,6 +679,8 @@ final class FakeScheduleBackend: ScheduleBackend {
     func transcriptPath(sessionID: String, cwd: String) -> String {
         dir.appendingPathComponent("\(sessionID).jsonl").path
     }
+
+    func mirrorPath(sessionID: String) -> String { dir.appendingPathComponent("acp-\(sessionID).jsonl").path }
 
     func inject(tabID: UUID, text: String) -> InjectOutcome {
         typed.append(text)

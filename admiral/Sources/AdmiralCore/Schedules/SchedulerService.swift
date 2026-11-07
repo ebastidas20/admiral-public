@@ -22,16 +22,26 @@ public struct ScheduleLaunchError: Error, Equatable {
     public init(message: String) { self.message = message }
 }
 
+/// What a run's tab is, decided once per run (`SchedulerService.start`): claude in a PTY with its
+/// launch flags, or an ACP agent — which takes its own starting options and none of claude's flags.
+public enum ScheduleRunTarget: Sendable, Equatable {
+    case claude(provider: String?, model: String, effort: String?)
+    case agent(AcpAgentConfig)
+}
+
 /// What the scheduler needs from the app beyond running a prompt: open a run's tab, find and
 /// close tabs by name, and locate a session's transcript whether its tab is open or not.
 @MainActor
 public protocol ScheduleBackend: TabRunBackend {
-    /// Open a NEW tab named `name` in `cwd`, with `outputSchema` set before its first prompt.
-    func openRunTab(name: String, cwd: String, scratch: Bool, provider: String?, model: String?,
-                    effort: String?, outputSchema: JSONValue?) -> Result<ScheduleTab, ScheduleLaunchError>
+    /// Open a NEW tab named `name` in `cwd` on `target`, with `outputSchema` set before its first prompt.
+    func openRunTab(name: String, cwd: String, scratch: Bool, target: ScheduleRunTarget,
+                    outputSchema: JSONValue?) -> Result<ScheduleTab, ScheduleLaunchError>
     func tabs(named name: String) -> [ScheduleTab]
     func closeTab(_ id: UUID)
+    /// A claude session's transcript, whether its tab is open or not.
     func transcriptPath(sessionID: String, cwd: String) -> String
+    /// An agent session's transcript — the mirror Admiral writes for it — open tab or not.
+    func mirrorPath(sessionID: String) -> String
 }
 
 /// A create-or-update of a schedule, by name; anything left nil keeps its current value. An
@@ -185,8 +195,9 @@ public final class SchedulerService {
             return end(run, as: .failed, note: "the effort is not one of \(ScheduleEffort.spelling)", for: schedule)
         }
         switch backend.openRunTab(name: schedule.name, cwd: schedule.cwd, scratch: schedule.scratch,
-                                  provider: schedule.provider, model: model.rawValue,
-                                  effort: effort, outputSchema: schema) {
+                                  target: .claude(provider: schedule.provider, model: model.rawValue,
+                                                  effort: effort),
+                                  outputSchema: schema) {
         case let .failure(error):
             return end(run, as: .failed, note: error.message, for: schedule)
         case let .success(tab):

@@ -17,8 +17,9 @@ final class ScheduleBackendTests: XCTestCase {
     override func tearDown() async throws { try? FileManager.default.removeItem(at: base) }
 
     func testARunTabIsANewScratchTabNamedAfterTheSchedule() throws {
-        let tab = try manager.openRunTab(name: "nightly", cwd: base.path, scratch: true, provider: nil,
-                                         model: "opus", effort: nil, outputSchema: nil).get()
+        let tab = try manager.openRunTab(name: "nightly", cwd: base.path, scratch: true,
+                                         target: .claude(provider: nil, model: "opus", effort: nil),
+                                         outputSchema: nil).get()
         let session = try XCTUnwrap(manager.sessions.first { $0.id == tab.id })
         XCTAssertEqual(session.displayTitle, "nightly")
         XCTAssertTrue(session.scratch)
@@ -30,15 +31,17 @@ final class ScheduleBackendTests: XCTestCase {
     func testTheSchemaIsSetBeforeTheFirstPrompt() throws {
         let schema = JSONValue.object(["type": .string("object"), "properties": .object([:]),
                                        "required": .array([]), "additionalProperties": .bool(false)])
-        let tab = try manager.openRunTab(name: "nightly", cwd: base.path, scratch: true, provider: nil,
-                                         model: nil, effort: nil, outputSchema: schema).get()
+        let tab = try manager.openRunTab(name: "nightly", cwd: base.path, scratch: true,
+                                         target: .claude(provider: nil, model: "opus", effort: nil),
+                                         outputSchema: schema).get()
         XCTAssertEqual(OutputSchemaStore.schema(base: base, session: try XCTUnwrap(tab.sessionID)), schema)
     }
 
     func testAnUnknownProviderOpensNothing() {
         XCTAssertThrowsError(try manager.openRunTab(name: "nightly", cwd: base.path, scratch: true,
-                                                    provider: "no-such-provider-\(UUID())", model: nil,
-                                                    effort: nil, outputSchema: nil).get())
+                                                    target: .claude(provider: "no-such-provider-\(UUID())",
+                                                                    model: "opus", effort: nil),
+                                                    outputSchema: nil).get())
         XCTAssertEqual(manager.sessions.count, 0)
     }
 
@@ -48,8 +51,9 @@ final class ScheduleBackendTests: XCTestCase {
         let manager = SessionManager(host: host, claudeHome: base.appendingPathComponent("claude"),
                                      executablePath: "/bin/zsh",
                                      defaultAgentType: .claudeZshRecipe(options: LaunchOptions()))
-        _ = try manager.openRunTab(name: "nightly", cwd: base.path, scratch: true, provider: nil,
-                                   model: "haiku", effort: "high", outputSchema: nil).get()
+        _ = try manager.openRunTab(name: "nightly", cwd: base.path, scratch: true,
+                                   target: .claude(provider: nil, model: "haiku", effort: "high"),
+                                   outputSchema: nil).get()
         let line = try XCTUnwrap(host.spawned.first?.args.last)
         XCTAssertTrue(line.contains("--session-id"), line)
         XCTAssertTrue(line.contains("--model haiku"), line)
@@ -57,8 +61,9 @@ final class ScheduleBackendTests: XCTestCase {
     }
 
     func testClosingATabRemovesIt() throws {
-        let tab = try manager.openRunTab(name: "nightly", cwd: base.path, scratch: true, provider: nil,
-                                         model: nil, effort: nil, outputSchema: nil).get()
+        let tab = try manager.openRunTab(name: "nightly", cwd: base.path, scratch: true,
+                                         target: .claude(provider: nil, model: "opus", effort: nil),
+                                         outputSchema: nil).get()
         manager.closeTab(tab.id)
         XCTAssertEqual(manager.tabs(named: "nightly"), [])
     }
