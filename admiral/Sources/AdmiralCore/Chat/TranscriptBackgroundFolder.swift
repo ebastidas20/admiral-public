@@ -12,7 +12,7 @@ public struct TranscriptBackgroundFolder: Sendable {
     /// The session's subagent transcripts: `<transcript minus .jsonl>/subagents`.
     private let subagentsDir: String
     /// TaskStop calls waiting for their result: call id → the task it stops. Dropped on the result.
-    private var stops: [String: String] = [:]
+    private var stops: [(call: String, task: String)] = []
     /// Which file `offset` belongs to (its inode): a replaced file starts over.
     private var fileID: UInt64?
     /// Set by anything that changes a row; `fold` reports and clears it.
@@ -47,7 +47,10 @@ public struct TranscriptBackgroundFolder: Sendable {
         if skipPartial { start = size - Self.initialWindow }
         guard (try? handle.seek(toOffset: start)) != nil, var data = try? handle.readToEnd() else { return changed }
         if skipPartial {
-            guard let newline = data.firstIndex(of: 0x0A) else { return changed }
+            guard let newline = data.firstIndex(of: 0x0A) else {
+                offset = size  // nothing whole inside the window: the next read starts at the end
+                return changed
+            }
             start += UInt64(data.distance(from: data.startIndex, to: newline) + 1)
             data = data[data.index(after: newline)...]
         }
@@ -84,7 +87,7 @@ public struct TranscriptBackgroundFolder: Sendable {
     private mutating func reset() -> Bool {
         let had = !items.isEmpty
         items = []
-        stops = [:]
+        stops = []
         offset = 0
         return had
     }
@@ -147,8 +150,8 @@ public struct TranscriptBackgroundFolder: Sendable {
             append(item)
         case "TaskStop":
             if let task = input["task_id"] as? String ?? input["shell_id"] as? String {
-                if stops.count >= Self.maxStops { stops = [:] }
-                stops[id] = task
+                if stops.count >= Self.maxStops { stops.removeFirst() }
+                stops.append((id, task))
             }
         default:
             break
@@ -156,7 +159,8 @@ public struct TranscriptBackgroundFolder: Sendable {
     }
 
     private mutating func returned(_ id: String, result r: [String: Any], text: String, isError: Bool, at ts: Date) {
-        if let task = stops.removeValue(forKey: id) {
+        if let at = stops.firstIndex(where: { $0.call == id }) {
+            let task = stops.remove(at: at).task
             if !isError, let i = items.firstIndex(where: { $0.taskID == task && $0.endedAt == nil }) {
                 end(i, .stopped, at: ts)
             }
@@ -167,7 +171,7 @@ public struct TranscriptBackgroundFolder: Sendable {
         if isError { return end(i, .failed, at: ts) }
         switch items[i].kind {
         case .subagent:
-            if let agentID = r["agentId"] as? String {
+            if let agentID = (r["agentId"] as? String).flatMap({ SubagentTranscript.isValidID($0) ? $0 : nil }) {
                 items[i].taskID = agentID
                 items[i].activity = .sidechain(dir: subagentsDir, agentID: agentID)
             }
@@ -233,9 +237,16 @@ public struct TranscriptBackgroundFolder: Sendable {
 /// foreground subagent's id is not in the main transcript yet; its `.meta.json` names the
 /// `toolUseId` that started it.
 public enum SubagentTranscript {
+    /// An id read from a transcript becomes a file name: letters, digits, `_` and `-` only, so it
+    /// cannot leave `subagents/`. Decided here, once.
+    public static func isValidID(_ id: String) -> Bool {
+        !id.isEmpty && id.allSatisfy { $0.isASCII && ($0.isLetter || $0.isNumber || $0 == "_" || $0 == "-") }
+    }
+
     public static func path(in dir: String, agentID: String?, toolUseID: String) -> String? {
         let fm = FileManager.default
         if let agentID {
+            guard isValidID(agentID) else { return nil }
             let path = dir + "/agent-\(agentID).jsonl"
             return fm.fileExists(atPath: path) ? path : nil
         }

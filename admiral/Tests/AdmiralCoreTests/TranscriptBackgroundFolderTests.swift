@@ -185,4 +185,57 @@ final class TranscriptBackgroundFolderTests: XCTestCase {
         let size = (try FileManager.default.attributesOfItem(atPath: path))[.size] as? UInt64
         XCTAssertEqual(folder.offset, size)
     }
+
+    func testAnUnsafeSubagentIDIsNoPathAndNoSidechain() throws {
+        let subagents = dir.appendingPathComponent("s1/subagents")
+        try FileManager.default.createDirectory(at: subagents, withIntermediateDirectories: true)
+        try Data("{}\n".utf8).write(to: dir.appendingPathComponent("s1/x.jsonl"))
+        try Data("{}\n".utf8).write(to: subagents.appendingPathComponent("agent-a9.jsonl"))
+        for bad in ["../x", "a/b", "..", ""] {
+            XCTAssertNil(SubagentTranscript.path(in: subagents.path, agentID: bad, toolUseID: "t"), bad)
+        }
+        XCTAssertEqual(SubagentTranscript.path(in: subagents.path, agentID: "a9", toolUseID: "t"),
+                       subagents.appendingPathComponent("agent-a9.jsonl").path)
+        let folder = fold([
+            toolUse("toolu_A", "Agent", #"{"description":"d"}"#, at: "2026-11-05T10:00:00.000Z"),
+            result("toolu_A", #"{"status":"completed","agentId":"../x"}"#, at: "2026-11-05T10:00:01.000Z"),
+        ])
+        XCTAssertEqual(folder.items.first?.activity, .sidechain(dir: subagents.path, agentID: nil))
+        XCTAssertNil(folder.items.first?.taskID)
+    }
+
+    func testAppendingThroughASecondHandleContinuesFromTheOffset() throws {
+        let start = toolUse("toolu_A", "Agent", #"{"description":"Map"}"#, at: "2026-11-05T10:00:00.000Z")
+        let end = result("toolu_A", #"{"status":"completed","totalTokens":10}"#, at: "2026-11-05T10:00:05.000Z")
+        try Data((start + "\n" + end.prefix(20)).utf8).write(to: URL(fileURLWithPath: path))
+        var folder = TranscriptBackgroundFolder(transcriptPath: path)
+        folder.read(path: path)
+        let writer = try FileHandle(forWritingTo: URL(fileURLWithPath: path))
+        try writer.seekToEnd()
+        try writer.write(contentsOf: Data((end.dropFirst(20) + "\n").utf8))
+        try writer.close()
+        XCTAssertTrue(folder.read(path: path))
+        XCTAssertEqual(folder.items.first?.tokens, 10)
+        XCTAssertFalse(folder.read(path: path), "nothing new")
+    }
+
+    func testTheOldestPendingStopGoesAtTheCap() {
+        func stop(_ n: Int, _ task: String) -> String {
+            toolUse("toolu_S\(n)", "TaskStop", #"{"task_id":"\#(task)"}"#, at: "2026-11-05T10:00:01.000Z")
+        }
+        var lines = [toolUse("toolu_M", "Monitor", #"{"description":"w"}"#, at: "2026-11-05T10:00:00.000Z"),
+                     result("toolu_M", #"{"taskId":"m1"}"#, at: "2026-11-05T10:00:00.100Z"),
+                     stop(0, "zz"), stop(1, "m1")]
+        for n in 2...16 { lines.append(stop(n, "zz")) }
+        lines.append(result("toolu_S1", #"{}"#, at: "2026-11-05T10:00:04.000Z"))
+        XCTAssertEqual(fold(lines).items.first?.outcome, .stopped, "only the oldest stop was evicted")
+    }
+
+    func testAWindowWithNoNewlineAdvancesToTheEnd() throws {
+        let blob = String(repeating: "x", count: Int(TranscriptBackgroundFolder.initialWindow) + 10)
+        try Data(blob.utf8).write(to: URL(fileURLWithPath: path))
+        var folder = TranscriptBackgroundFolder(transcriptPath: path)
+        folder.read(path: path)
+        XCTAssertEqual(folder.offset, UInt64(blob.utf8.count))
+    }
 }
