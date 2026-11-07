@@ -8,7 +8,8 @@ import AdmiralCore
 /// don't reach the accessibility tree). Writes `<dir>/proof.txt`, exits 1 on any FAIL.
 ///
 /// It saves the configured agents and two schedules, so it refuses to run without an isolated
-/// `ADMIRAL_SUPPORT_DIR` and `ADMIRAL_PROFILE`; it puts the agents back and deletes only its own schedules.
+/// `ADMIRAL_SUPPORT_DIR` and a profile that resolved (`ADMIRAL_PROFILE` or `-admiralProfile`); it puts the agents
+/// back and deletes only its own schedules.
 extension AppModel {
     func runRunsUIProbe(dir: String) {
         Task { @MainActor [weak self] in
@@ -37,8 +38,7 @@ extension AppModel {
             try? FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true)
             let env = ProcessInfo.processInfo.environment
             func set(_ key: String) -> Bool { env[key].map { !$0.isEmpty } == true }
-            let hasProfile = set("ADMIRAL_PROFILE") || CommandLine.arguments.contains("-admiralProfile")
-            guard set("ADMIRAL_SUPPORT_DIR"), hasProfile else {
+            guard set("ADMIRAL_SUPPORT_DIR"), self.profile != nil else {
                 check("isolated", false,
                       "ADMIRAL_SUPPORT_DIR and ADMIRAL_PROFILE (or -admiralProfile) are required; refusing")
                 writeProof()

@@ -186,6 +186,26 @@ final class AcpBackgroundTrackerTests: XCTestCase {
     }
 
     /// The session going ends running foreground rows; background work is never ended for it (D8).
+    /// Background rows never end by themselves, so the row count is capped: the oldest ended row
+    /// goes first, then the oldest.
+    func testRowsAreCappedEndedFirstThenOldest() {
+        func launch(_ n: Int) {
+            feed(#"{"sessionUpdate":"tool_call","toolCallId":"b\#(n)","title":"Bash","status":"pending","rawInput":{"command":"sleep \#(n)","run_in_background":true},"_meta":{"claudeCode":{"toolName":"Bash"}}}"#, at: Double(n))
+        }
+        for n in 0..<AcpBackgroundTracker.maxItems { launch(n) }
+        XCTAssertEqual(tracker.items.count, AcpBackgroundTracker.maxItems)
+        feed(#"{"sessionUpdate":"tool_call_update","toolCallId":"b5","status":"failed","_meta":{"claudeCode":{"toolName":"Bash"}}}"#, at: 100)
+        launch(200)
+        XCTAssertEqual(tracker.items.count, AcpBackgroundTracker.maxItems)
+        XCTAssertNil(tracker.items.first { $0.id == "b5" }, "the ended row went first")
+        XCTAssertNotNil(tracker.items.first { $0.id == "b0" })
+        launch(201)
+        XCTAssertEqual(tracker.items.count, AcpBackgroundTracker.maxItems)
+        XCTAssertNil(tracker.items.first { $0.id == "b0" }, "then the oldest")
+        XCTAssertNotNil(tracker.items.first { $0.id == "b201" })
+        XCTAssertLessThanOrEqual(tracker.callCount, AcpBackgroundTracker.maxItems + 2, "the evicted rows' calls went too")
+    }
+
     func testAbortStopsForegroundRowsOnly() {
         agentCall("toolu_A", input: #"{"subagent_type":"Explore","description":"Map the API"}"#)
         feed(#"{"sessionUpdate":"tool_call","toolCallId":"toolu_D","name":"Bash","title":"Terminal","kind":"execute","status":"pending","rawInput":{"command":"swift test","run_in_background":true},"_meta":{"claudeCode":{"toolName":"Bash"}}}"#)

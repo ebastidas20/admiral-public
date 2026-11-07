@@ -83,6 +83,14 @@ public enum BackgroundWork {
     /// How long a finished row stays, showing how it ended.
     public static let linger: TimeInterval = 8
 
+    /// When a monitor started at `start` with `timeoutMs` stops by itself. A persistent monitor
+    /// never does — claude reports it as `timeoutMs: 0, persistent: true` — nor does one with no
+    /// positive timeout. Both producers decide this here.
+    public static func monitorExpiry(start: Date, timeoutMs: Double?, persistent: Bool?) -> Date? {
+        guard persistent != true, let ms = timeoutMs, ms > 0 else { return nil }
+        return start.addingTimeInterval(ms / 1000)
+    }
+
     /// The rows at `now`, in start order: running ones, and ones that ended under `linger` ago.
     /// An expired monitor and a dismissed row are gone.
     public static func visible(_ items: [BackgroundItem], dismissed: Set<String>, now: Date) -> [BackgroundItem] {

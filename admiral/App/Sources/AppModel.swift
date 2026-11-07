@@ -655,7 +655,8 @@ final class AppModel: ObservableObject {
     /// separate UserDefaults suite, and the bridge socket gets its own path — so a dev/test
     /// instance starts with no tabs and never touches the default instance's tabs. nil = the
     /// normal shared instance, byte-identical to before.
-    private let profile: String?
+    /// Internal so a probe can require a resolved profile (a junk `ADMIRAL_PROFILE` resolves to none).
+    let profile: String?
     /// This instance's bridge socket path (profile-aware). Used both to serve the bridge and,
     /// exported as `ADMIRAL_SOCKET`, to point each session's injected relay at the right
     /// instance. Read by Settings → Bridge & API for display.

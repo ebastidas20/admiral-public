@@ -159,7 +159,8 @@ public struct TranscriptBackgroundFolder: Sendable {
         case "Monitor":
             var item = BackgroundItem(id: id, kind: .monitor, title: description ?? "Monitor", detail: command,
                                       startedAt: ts, endReported: true, background: true)
-            if let ms = input["timeout_ms"] as? Double { item.expiresAt = ts.addingTimeInterval(ms / 1000) }
+            item.expiresAt = BackgroundWork.monitorExpiry(
+                start: ts, timeoutMs: input["timeout_ms"] as? Double, persistent: input["persistent"] as? Bool)
             append(item)
         case "TaskStop":
             if let task = input["task_id"] as? String ?? input["shell_id"] as? String {
@@ -200,9 +201,8 @@ public struct TranscriptBackgroundFolder: Sendable {
             if let file = BackgroundWork.outputFile(in: text) { items[i].activity = .macFile(file) }
         case .monitor:
             items[i].taskID = r["taskId"] as? String
-            if let ms = r["timeoutMs"] as? Double {
-                items[i].expiresAt = items[i].startedAt.addingTimeInterval(ms / 1000)
-            }
+            items[i].expiresAt = BackgroundWork.monitorExpiry(
+                start: items[i].startedAt, timeoutMs: r["timeoutMs"] as? Double, persistent: r["persistent"] as? Bool)
         }
     }
 

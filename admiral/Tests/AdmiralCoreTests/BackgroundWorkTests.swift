@@ -139,6 +139,15 @@ final class BackgroundWorkTests: XCTestCase {
         XCTAssertEqual(manager.sessions.first?.backgroundWork.first { $0.id == "toolu_new" }?.outcome, .stopped)
     }
 
+    /// claude reports a persistent monitor as `timeoutMs: 0, persistent: true`: it never expires.
+    func testAPersistentMonitorNeverExpires() {
+        XCTAssertNil(BackgroundWork.monitorExpiry(start: t0, timeoutMs: 0, persistent: true))
+        XCTAssertNil(BackgroundWork.monitorExpiry(start: t0, timeoutMs: 60_000, persistent: true))
+        XCTAssertNil(BackgroundWork.monitorExpiry(start: t0, timeoutMs: 0, persistent: false))
+        XCTAssertEqual(BackgroundWork.monitorExpiry(start: t0, timeoutMs: 60_000, persistent: false),
+                       t0.addingTimeInterval(60))
+    }
+
     func testTheClockRunsOnlyWhileARowRunsOrLingers() {
         var ended = item("ended")
         ended.endedAt = t0

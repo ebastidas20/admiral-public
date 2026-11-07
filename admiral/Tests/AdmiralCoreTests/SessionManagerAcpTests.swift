@@ -1180,6 +1180,15 @@ final class SessionManagerAcpTests: XCTestCase {
         XCTAssertEqual(manager.acpBackground[s.id]?.items ?? [], [], "the replay never reached the tracker")
     }
 
+    /// A tab closed while an update was in flight must not get a tracker back.
+    func testALateUpdateForAClosedTabLeavesNoTracker() async {
+        let s = await readyTab(ScriptedAgent())
+        manager.delete(s.id)
+        manager.acpUpdate(s.id, .toolCall(
+            id: "toolu_A", title: "Task", kind: nil, status: nil, rawInput: nil, locations: []))
+        XCTAssertNil(manager.acpBackground[s.id])
+    }
+
     /// The agent gone: nothing it started still runs.
     func testADeadAgentLeavesNoRunningWork() async {
         manager.acpLiveFlushScheduler = { work in MainActor.assumeIsolated { work() } }

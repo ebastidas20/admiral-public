@@ -7,6 +7,8 @@ import Foundation
 extension SessionManager {
     /// One ACP update into the tab's tracker.
     func acpTrackBackground(_ id: UUID, _ event: AcpUpdate) {
+        // A late update for a tab already closed must not bring its tracker back.
+        guard sessions.contains(where: { $0.id == id }) else { return }
         guard acpBackground[id, default: AcpBackgroundTracker()].apply(event) else { return }
         acpScheduleBackgroundPublish(id)
     }

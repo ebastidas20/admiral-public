@@ -18,6 +18,10 @@ public struct AcpBackgroundTracker: Sendable {
     /// Each subagent row's calls, oldest first, the last `childCap`.
     public private(set) var children: [String: [ActivityEntry]] = [:]
     static let childCap = 50
+    /// More rows than this drop the oldest ended one, else the oldest: an agent's background rows
+    /// never end by themselves, so only a cap keeps a long session's list bounded (a dismissed
+    /// row is already gone).
+    static let maxItems = 64
 
     /// What is known of each call still in play.
     private var calls: [String: Call] = [:]
@@ -80,11 +84,11 @@ public struct AcpBackgroundTracker: Sendable {
         remove(rows: [items[i].id])
     }
 
-    /// The session ended under its work (restarted, cancelled, the agent exited): every running
-    /// foreground row ends `stopped`, since its call can no longer complete. Background rows are
-    /// left as they are — their end was never reported and is not inferred now (D8); they go
-    /// when dismissed. Calls in flight are forgotten. Returns whether anything changed.
-    /// Called by `SessionManager` when an ACP tab's session goes (Task 8).
+    /// A turn ended under its work (it finished or was cancelled): every running foreground row
+    /// ends `stopped`, since its call can no longer complete. Background rows are left as they
+    /// are — their end was never reported and is not inferred now (D8); they go when dismissed.
+    /// Calls in flight are forgotten. Returns whether anything changed. Called by `SessionManager`
+    /// at every turn end; a restart or an exit drops the whole tracker instead (`reset`).
     public mutating func abort(now: Date) -> Bool {
         dirty = false
         for i in items.indices where items[i].endedAt == nil && !items[i].background {
@@ -171,7 +175,8 @@ public struct AcpBackgroundTracker: Sendable {
             edit(i) { item in
                 item.taskID = task
                 if case let .number(ms)? = response["timeoutMs"] {
-                    item.expiresAt = item.startedAt.addingTimeInterval(ms / 1000)
+                    item.expiresAt = BackgroundWork.monitorExpiry(
+                        start: item.startedAt, timeoutMs: ms, persistent: response["persistent"]?.boolValue)
                 }
             }
         }
@@ -320,6 +325,9 @@ public struct AcpBackgroundTracker: Sendable {
         if let i = index(id) { return i }
         items.append(make())
         dirty = true
+        if items.count > Self.maxItems {
+            remove(rows: [(items.first { $0.endedAt != nil } ?? items[0]).id])
+        }
         return items.count - 1
     }
 
