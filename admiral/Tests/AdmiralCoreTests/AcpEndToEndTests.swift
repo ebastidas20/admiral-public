@@ -507,6 +507,52 @@ final class AcpEndToEndTests: XCTestCase {
         }
         record("Retry reconnects", retryOK, retryDetail)
     }
+
+    /// D1 on the real agent: a schedule with a schema runs on it, delivered once; the agent answers
+    /// through the bridge tool; the run succeeds and its detail reads the output from the mirror.
+    func testScheduledRunOnTheRealAgent() async throws {
+        guard let port = startBridge(for: manager) else { return XCTFail("could not bind a bridge listener") }
+        let a = agent(cwd: "/workspace", callbackPort: port)
+        wire(manager, agent: a, bridgeRunning: true)
+        let store = ScheduleStore(base: base)
+        let scheduler = SchedulerService(
+            store: store, backend: manager, runConfig: TabRun.Config(turnTimeout: 300),
+            providers: { [] }, agents: { [a] })
+        let schema = #"{"type":"object","properties":{"answer":{"type":"string"}},"#
+            + #""required":["answer"],"additionalProperties":false}"#
+        _ = try scheduler.set(ScheduleSpec(
+            name: "e2e-agent-run", cron: "0 3 * * *", prompt: "Reply with the single word ready.",
+            outputSchema: schema, agent: a.name)).get()
+        let run = try scheduler.runNow(name: "e2e-agent-run").get()
+        for task in scheduler.tasks.values { await task.value }
+        let ended = try XCTUnwrap(store.runs(for: try XCTUnwrap(store.all().first).id).first { $0.id == run.id })
+        record("Agent schedule run succeeds", ended.status == .succeeded, "\(ended.status) \(ended.note ?? "")")
+        let detail = scheduler.detail(runID: run.id)
+        record("Agent run output read from the mirror", detail?.result?.output?.contains("answer") == true,
+               detail?.result?.output ?? "nil")
+    }
+
+    /// D2 on the real agent: a background command and a foreground subagent reach the tab's
+    /// background work with the fields F4 found.
+    func testBackgroundWorkFromTheRealAgent() async throws {
+        let a = agent(cwd: "/workspace")
+        wire(manager, agent: a, bridgeRunning: false)
+        let tab = manager.commissionACP(agent: a, callsign: "e2e-background")
+        _ = await until("handshake", timeout: 120) { session(tab.id)?.status == .idle }
+        _ = await turn(tab.id, "Use the Bash tool with run_in_background set to true to run `sleep 30`, "
+                       + "then reply with the single word started.")
+        let command = session(tab.id)?.backgroundWork.first { $0.kind == .command }
+        record("Background command tracked", command?.taskID != nil && command?.endReported == false,
+               String(describing: command))
+        if case .agentFile? = command?.activity {} else {
+            record("Background command output file", false, String(describing: command?.activity))
+        }
+        _ = await turn(tab.id, "Use the Agent tool (subagent_type general-purpose, not in the background) to "
+                       + "answer what 2+2 is, then reply with the answer.")
+        let subagent = session(tab.id)?.backgroundWork.first { $0.kind == .subagent }
+        record("Foreground subagent ended with its call", subagent?.outcome == .done, String(describing: subagent))
+        record("No tokens claimed for an ACP subagent", subagent?.tokens == nil, String(describing: subagent?.tokens))
+    }
 }
 
 /// A minimal HTTP listener on 127.0.0.1 for the session bridge route: one request per
