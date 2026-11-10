@@ -125,6 +125,8 @@ open -n -W --env ADMIRAL_SUPPORT_DIR=<tmp> --env ADMIRAL_PROFILE=<unique> App/bu
                                   # the question overlay, wide tables, an expanded message, Settings → Chat; fixtures to PNGs, dark+light, no agent
 open -n -W --env ADMIRAL_SUPPORT_DIR=<tmp> --env ADMIRAL_PROFILE=<unique> App/build/Build/Products/Debug/Admiral.app \
   --args -probeRunsUI <dir>       # agent schedule in the Schedules sheet, background strip + popover (PTY and ACP), dark+light
+open -n -W --env ADMIRAL_SUPPORT_DIR=<tmp> --env ADMIRAL_PROFILE=<unique> App/build/Build/Products/Debug/Admiral.app \
+  --args -probeChromeUI <dir>     # hold-⌘ numbers (pixels + the real monitor), accents, prominent-button labels, Appearance; dark+light
 ```
 
 `-probeTitlebar` guards a **silent** regression: the header looks right, its buttons work, and
@@ -135,9 +137,10 @@ default. So the header color is one non-hit-testable fill behind the panes (`Roo
 toolbar background stays hidden, pane fills use `paneBackground` (stops at the header), and the
 panes are clipped at the header so a scrolled chat can't show through it. The probe reads AppKit's
 own description of the region and asserts the empty header is in it, the buttons are not, the
-header keeps the pane color (in Chat too, with a transcript), and the sidebar/Footprint buttons
-still click. It opens, activates and clicks a real window, so run it isolated (`ADMIRAL_SUPPORT_DIR`
-+ a unique `ADMIRAL_PROFILE`). Mutation-test by restoring `.toolbarBackground(Theme.surface, …)` +
+header keeps the pane color (in Chat too, with a transcript), and the edge buttons still click.
+It runs in **both sidebar positions** and clicks each end's button, expecting the pane at that edge to
+toggle (`WindowLayout.leadingToggle` / `trailingToggle`). It opens, activates and clicks a real window,
+so run it isolated (`ADMIRAL_SUPPORT_DIR` + a unique `ADMIRAL_PROFILE`). Mutation-test by restoring `.toolbarBackground(Theme.surface, …)` +
 `.toolbarBackgroundVisibility(.visible, …)` (the region goes empty) or one pane's
 `.background(color)` (that pane's stretch of header stops dragging); the probe must FAIL.
 
@@ -414,7 +417,20 @@ exactly what `commission` injected, then remove it. Use a scratch dir under your
   changes; `RootView` (titlebar header + sidebar + detail), `SidebarView`, `DetailView`.
   `Theme` centralizes colors (one `surface` color for header/sidebar/content/terminal so
   the blacks match; dark = Warp `#181818`).
-- **Persistence** — appearance + open sessions + theme + collapse state → app `UserDefaults`.
+  Holding ⌘ alone ~0.5 s shows the ⌘1–⌘9 numbers: `CommandHold` (Core) is the state machine,
+  `CommandHoldMonitor` the local monitor, which only watches and returns every event. The number
+  comes from the full `sidebarItems` (`SidebarOrder.shortcutNumber`, `shortcutCount` = 9, shared with ⌘1–9).
+  Settings → Appearance "Sidebar position" (Left/Right) lays the window out from `WindowLayout`, decided
+  once: panes left to right, which pane each toolbar end toggles, which way popovers open.
+  The accent (default Violet; System and 8 fixed colours) is **one environment value**, `accentStyle`
+  (`AccentStyle`, applied with `.admiralAccent` at each window root and as `.tint`). Never a static: a view
+  that observes no model keeps a static colour after a change. `AccentTokens` (Core) derives the label
+  colour, chip and prompt tints, and pushes any colour to 4.5:1 text contrast in both themes; accent-filled
+  buttons use `AccentProminentButtonStyle` so their label takes the accent's on-colour. Avatars use
+  `Theme.avatarDefault`, not the accent; sidebar selection stays neutral.
+- **Persistence** — appearance + open sessions + theme + collapse state → app `UserDefaults`; sidebar
+  position and accent go to the profile-aware store (`admiral.appearance.sidebarPosition`,
+  `admiral.appearance.accent`).
 
 ## Conventions
 
@@ -432,6 +448,7 @@ exactly what `commission` injected, then remove it. Use a scratch dir under your
 - New governance rule = a new Python rule in `hookd` (`src/hookd/hooks/rules/`), not
   anything in this repo. Assert the **exact** message string in its test; it is shown in the
   Claude Code UI.
+- New accent use → read `@Environment(\.accentStyle)`; `Theme` has no accent.
 - Never add an external dependency to `AdmiralCore`. `admiral/Package.resolved` must not exist.
 - **Mutation-test anything guarding a silent failure** (the Stop tripwire's wire JSON, the
   atomic-append touched log). A golden that cannot fail is worse than no golden — and verify the

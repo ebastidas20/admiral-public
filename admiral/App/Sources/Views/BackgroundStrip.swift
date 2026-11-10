@@ -33,6 +33,7 @@ struct BackgroundStrip: View {
 
 private struct BackgroundRow: View {
     @EnvironmentObject var model: AppModel
+    @Environment(\.accentStyle) private var accentStyle
     let session: AgentSession
     let item: BackgroundItem
     let now: Date
@@ -43,7 +44,7 @@ private struct BackgroundRow: View {
             Button { open.toggle() } label: {
                 HStack(spacing: 8) {
                     Image(systemName: Self.symbol(item.kind))
-                        .font(.system(size: 11)).foregroundStyle(Theme.accent).frame(width: 14)
+                        .font(.system(size: 11)).foregroundStyle(accentStyle.color).frame(width: 14)
                     if item.endedAt == nil { PulseDot() }
                     Text(item.title)
                         .font(.system(size: 12, weight: .medium)).foregroundStyle(Theme.primaryText)
@@ -73,7 +74,7 @@ private struct BackgroundRow: View {
         }
         .padding(.horizontal, 10)
         .padding(.vertical, 6)
-        .background(RoundedRectangle(cornerRadius: 7, style: .continuous).fill(Theme.accent.opacity(0.10)))
+        .background(RoundedRectangle(cornerRadius: 7, style: .continuous).fill(accentStyle.color.opacity(0.10)))
     }
 
     static func symbol(_ kind: BackgroundItem.Kind) -> String {
