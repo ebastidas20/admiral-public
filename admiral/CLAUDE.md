@@ -121,7 +121,10 @@ open -n -W --env ADMIRAL_SUPPORT_DIR=<tmp> --env ADMIRAL_PROFILE=<unique> App/bu
   --args -probeSheets <dir>       # Schedules + Settings close from their Close button and from Esc on a real window, then PNGs
 open -n -W --env ADMIRAL_SUPPORT_DIR=<tmp> --env ADMIRAL_PROFILE=<unique> App/build/Build/Products/Debug/Admiral.app \
   --args -probeAgentsUI <dir>     # Settings → Agents (This Mac/Elsewhere, starting options, rename/delete blocked, API warning),
-                                  # ACP tabs, composer (chips, / menu, hint, @ list), tool cards + live output; fixtures to PNGs, dark+light, no agent
+                                  # ACP tabs, composer (chips, / menu, hint, @ list), tool cards + live output, folded tool calls, Activity,
+                                  # the question overlay, wide tables, an expanded message, Settings → Chat; fixtures to PNGs, dark+light, no agent
+open -n -W --env ADMIRAL_SUPPORT_DIR=<tmp> --env ADMIRAL_PROFILE=<unique> App/build/Build/Products/Debug/Admiral.app \
+  --args -probeRunsUI <dir>       # agent schedule in the Schedules sheet, background strip + popover (PTY and ACP), dark+light
 ```
 
 `-probeTitlebar` guards a **silent** regression: the header looks right, its buttons work, and
@@ -215,7 +218,10 @@ exactly what `commission` injected, then remove it. Use a scratch dir under your
   Python daemon registered globally in `~/.claude/settings.json`, so it covers every session
   rather than only the ones Admiral launched. Admiral injects a settings file carrying only the
   events its **own** features need, each with no other delivery path: `PostToolUse` (the
-  touched-repos log), `Stop` (the structured-output tripwire that drives
+  touched-repos log: file writes, and git-writing shell commands — PTY Bash, ACP `execute`,
+  and the transcript seed alike, real repos only, each starting from the shell's running
+  directory, since a `cd` lasts across calls; `TouchTargets`/`ShellTouch`), `Stop` (the
+  structured-output tripwire that drives
   `set_structured_output` — one file holding a **slot per `ArmType`** (`api`/`watchdog`/`goals`),
   each with its own schema and budget; a Stop block carries one reason, so the
   highest-priority armed slot wins the turn and only its blocks move; then, if nothing is
@@ -288,7 +294,28 @@ exactly what `commission` injected, then remove it. Use a scratch dir under your
   swaps, the status bar stays). Its timeline (`ChatHistory`) merges two sources. **The
   transcript** supplies the conversation: every prompt, every agent message (mid-turn
   narration as well as the answer), and notices for hook feedback, API errors, slash
-  commands and their output, interrupts, compactions, and task notifications. **The chat
+  commands and their output, interrupts, compactions, and task notifications. Hook feedback
+  and an ACP agent's hook notices (claude-agent-acp's informational `agent_message_chunk`,
+  mirrored as an `attachment` line marked `admiralNotice`, `ChatHistory.noticeField`; never
+  merged into the reply or the Stop text) are `ChatItem.hook`: activity, like tool calls.
+  Settings → Chat "Show tool calls in the conversation" (default on, profile-aware
+  `admiral.chat.showToolCalls`, decided only in `ChatRows`) folds each run into one "n tool
+  calls" row. The **Activity** panel (⇧⌘A, beside Footprint, tabs only) lists every call with
+  status, duration and output, plus every hook notice, for PTY and ACP tabs alike
+  (`ChatActivity` via `SessionManager.activity`, read only while open and when the transcript
+  changed). A question with several parts opens the one-at-a-time overlay (`AskOverlay`,
+  `AskDraft.usesOverlay`). Cancel replies `cancel` to the oldest ACP elicitation, or closes a
+  PTY card without typing. Answers are recorded on the card through a ledger `.answered`
+  written **before** the driver call. The **background strip** above the
+  composer (`BackgroundStrip`) lists the tab's subagents and background commands from
+  `AgentSession.backgroundWork`: a PTY tab's from its transcript (`TranscriptBackgroundFolder`:
+  first read the last 4 MB, then appended bytes, reset on shrink/replace; `refreshBackgroundWork`
+  on the tick), an ACP tab's from claude-agent-acp's `_meta.claudeCode` (`AcpUpdate.claudeTool`,
+  `AcpBackgroundTracker`). It shows only what was reported: tokens at a PTY subagent's end, never
+  on ACP; an ACP background task's end is never inferred (the wake turn's `runId` names no task),
+  so those rows say "started … ago" and can be dismissed (`backgroundDismissed`). Ended rows
+  linger 8 s (`BackgroundWork`, `needsClock`). A row opens its activity
+  (`SessionManager.backgroundActivity`). **The chat
   ledger**, `<base>/chat/<session_id>.jsonl`, adds only what the transcript can't say:
   AskUserQuestion-mirror questions, permission prompts, and which prompts Admiral typed. Its
   Stop replies are recorded but never shown, because the transcript holds them too (a test
@@ -316,7 +343,16 @@ exactly what `commission` injected, then remove it. Use a scratch dir under your
   index pointing at each run's claude session — what a run did is that session. Missed fires run
   once, late; a run still going makes the next skip. Only the instance holding
   `schedules/.lock` (`SchedulerLock`) runs them. Driven by the `schedule_*` bridge tools and the
-  Schedules sheet.
+  Schedules sheet. A schedule runs on Claude Code or on a configured ACP agent, kept by **id**
+  (`Schedule.agentID`), so a rename keeps it; Settings → Agents refuses to delete an agent a
+  schedule names. Each run's target is one `ScheduleRunTarget`, decided in `SchedulerService.start`:
+  claude with `--model`/`--effort`/custom model, or an agent (`commissionACP`, its starting
+  options; none of claude's flags). An agent schedule's folder is the agent's path, checked on the
+  Mac only for a This Mac agent; a schema run on an agent needs the session bridge. The run line
+  records `agent`; its transcript is then the mirror, not claude's, decided once in
+  `SchedulerService.transcriptPath(of:…)`. `schedule_set` takes `agent`; ACP tabs may call
+  `schedule_*`, but may only set/run/delete schedules on **their own** agent (the same-agent rule,
+  as for the bridge's ACP commission); list/history are unrestricted, PTY callers choose freely.
 - **ACP agents** — Settings → Agents (`AcpAgentStore`, `admiral.acpAgents.v1`) lists agents
   reached over the Agent Client Protocol: a launch command (`npx -y <agent-package>@<version>`,
   or one that enters another environment first) and **where it runs** (`AcpWorkspace`, "Runs
@@ -349,7 +385,7 @@ exactly what `commission` injected, then remove it. Use a scratch dir under your
   menu (`FileMentionPicker` over `SessionManager.acpFiles` — `git ls-files -z` through the tab's
   runner, cached 30 s), whose picks go out as `resource_link` blocks beside the typed text. So
   are **tool cards** (`ChatItem.tool`): a row per call that opens on its output (last lines,
-  bounded) or its diff (`LineDiff`); a PTY tab's Chat never shows them. A running command's
+  bounded) or its diff (`LineDiff`); a PTY tab's Chat never shows them (its calls are in Activity). A running command's
   output streams into `AgentSession.acpLiveOutput` (last 8 KB, published once per window) and
   its tail shows under Working…. A tab is found by its agent's **name**, so rename and delete
   are refused while a tab is open on it.
@@ -391,6 +427,8 @@ exactly what `commission` injected, then remove it. Use a scratch dir under your
   `CommandPalette.commands` so it shows in the ⌘/ palette (which doubles as the shortcuts
   cheat sheet). Forgetting the palette row is an easy miss.
 - When you change `SessionManager`/stores, add a fast unit test (they're ~ms).
+- A new background-work field: add it to `BackgroundItem` and to BOTH producers
+  (`TranscriptBackgroundFolder`, `AcpBackgroundTracker`).
 - New governance rule = a new Python rule in `hookd` (`src/hookd/hooks/rules/`), not
   anything in this repo. Assert the **exact** message string in its test; it is shown in the
   Claude Code UI.
