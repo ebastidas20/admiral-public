@@ -273,6 +273,15 @@ final class ScheduleToolsTests: XCTestCase {
         XCTAssertTrue(list.contains("agent Other") && list.contains("model opus"), list)
     }
 
+    /// The bridge's `delete_acp_agent` refuses an agent a schedule runs on, as Settings does.
+    func testDeletingAnAgentOverTheBridgeIsRefusedWhileASchedulesUsesIt() {
+        bridge.saveAcpAgents = { _ in XCTFail("an agent a schedule uses must not be deleted") }
+        XCTAssertFalse(set("on-other", ["agent": "Other"], token: "A").isError)
+        let refused = bridge.deleteAcpAgent(named: "Other")
+        XCTAssertFalse(refused.ok)
+        XCTAssertTrue(refused.message.contains("Schedules run on this agent: on-other"), refused.message)
+    }
+
     func testTheOperatorKeepsFullChoice() {
         XCTAssertTrue(bridge.scheduleSet(ScheduleSpec(name: "op-box", cron: "0 9 * * *", prompt: "go",
                                                        agent: "Other")).ok)

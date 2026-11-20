@@ -80,6 +80,29 @@ final class ScheduleAcpBackendTests: XCTestCase {
                        "bypassPermissions")
     }
 
+    /// An agent reached over a WebSocket (no launch command) runs a schedule the same way: the run
+    /// opens its tab through the agent's own transport, in the folder as the agent sees it.
+    func testAWebSocketAgentRunsAScheduleThroughItsOwnTransport() async throws {
+        let served = AcpAgentConfig(name: "Served", transport: .webSocket, launch: AcpCommand(command: ""),
+                                    url: "ws://agent.example:9000/acp", cwd: "/srv/work",
+                                    workspace: .elsewhere(exec: nil))
+        manager.acpAgents = { [served] }
+        var transports: [AcpTransportKind] = []
+        manager.acpTransportFactory = { [unowned self] config, _ in
+            transports.append(config.transport)
+            let agent = ScriptedAgent()
+            launched.append(agent)
+            return agent
+        }
+        let tab = try manager.openRunTab(name: "nightly", cwd: served.cwd, scratch: true, target: .agent(served),
+                                         outputSchema: nil).get()
+        let session = try XCTUnwrap(manager.sessions.first { $0.id == tab.id })
+        XCTAssertEqual(session.backend, .acp(agentName: "Served"))
+        XCTAssertEqual(session.cwd, "/srv/work")
+        XCTAssertEqual(transports, [.webSocket])
+        await until("handshake") { manager.sessions.first { $0.id == tab.id }?.status == .idle }
+    }
+
     /// An agent answers a schema only through the bridge tool: without the session bridge the
     /// run's tab is refused up front; with it, the schema is set before the first prompt.
     func testASchemaRunOnAnAgentNeedsTheSessionBridge() throws {

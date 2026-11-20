@@ -24,7 +24,8 @@ public struct AcpAgentChanges: Equatable, Sendable {
 
 /// Settings → Agents over the bridge: list, add, edit and delete the configured ACP agents.
 /// Saves go through the same checks as the Settings form (`validationErrors(among:openTabAgents:)`,
-/// `deletionError`), so a rename or delete with a tab open is refused here too.
+/// `deletionError`), so a rename or delete with a tab open, or a delete a schedule depends on, is
+/// refused here too.
 extension BridgeCore {
     /// Names of the agents open tabs run on (a rename or delete would orphan them).
     private var openTabAgentNames: [String] {
@@ -76,7 +77,10 @@ extension BridgeCore {
         guard let agent = agents.first(where: { AcpAgentConfig.sameName($0.name, name) }) else {
             return .failure("no ACP agent named \u{201C}\(name)\u{201D}")
         }
-        if let reason = agent.deletionError(openTabAgents: openTabAgentNames) { return .failure(reason) }
+        let schedules = scheduler?.scheduleNames(onAgent: agent.id) ?? []
+        if let reason = agent.deletionError(openTabAgents: openTabAgentNames, schedules: schedules) {
+            return .failure(reason)
+        }
         agents.removeAll { $0.id == agent.id }
         save(agents)
         return .success("deleted \(agent.name)")
