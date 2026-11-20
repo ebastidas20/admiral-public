@@ -1173,8 +1173,8 @@ final class SessionManagerAcpTests: XCTestCase {
         }
         scripted.append(agent)
         let record = OpenSessionRecord(cwd: agentCwd, sessionID: UUID().uuidString.lowercased(), callsign: "c",
-                                       acpAgentName: "PPT", acpSessionID: "acp-1")
-        let s = manager.restoreACP(record, agent: ppt, acpSessionID: "acp-1")
+                                       acpAgentName: "Sandbox", acpSessionID: "acp-1")
+        let s = manager.restoreACP(record, agent: sandbox, acpSessionID: "acp-1")
         await until("restored") { session(s.id)?.status == .idle }
         XCTAssertEqual(session(s.id)?.backgroundWork, [])
         XCTAssertEqual(manager.acpBackground[s.id]?.items ?? [], [], "the replay never reached the tracker")
