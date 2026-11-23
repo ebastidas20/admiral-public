@@ -113,20 +113,27 @@ public final class BridgeCore {
     /// close: most hails are a handoff or an FYI, and a standing "reply to me" turns every
     /// one of them into a round trip nobody wanted. When an answer IS wanted, saying so is
     /// what makes it happen — so the ask rides in the text, with the id to quote back.
-    /// An ordinary hail says so, too: bare "@SENDER: body" reads like a peer waiting on an
-    /// answer, and receivers kept hailing back when nobody wanted it.
+    /// An ordinary hail says so, too: a bare "from SENDER: body" reads like a peer waiting on
+    /// an answer, and receivers kept hailing back when nobody wanted it.
+    ///
+    /// The sender rides in a `[hail from SENDER]` header, never a leading `@SENDER`: Claude
+    /// Code reads a prompt's leading `@Name` that matches a local session as the user
+    /// @-mentioning that session, and tells the receiver to SendMessage it — so the worker
+    /// forwarded the brief back to its sender instead of running it (#12).
     ///
     /// A long body goes as one paste between the typed prefix and marker (`TerminalPrompt`):
     /// typed whole, a 36 KB hail arrived as its last 212 bytes. The ends stay typed, so the
     /// receiver still reads the sender and any reply request as the sender's own words.
     static func prompt(from sender: String, body: String, replyTo msgID: String? = nil) -> TerminalPrompt {
-        TerminalPrompt.framing(body, before: "@\(sender): ", after: " " + marker(from: sender, replyTo: msgID))
+        TerminalPrompt.framing(body, before: header(from: sender), after: " " + marker(from: sender, replyTo: msgID))
     }
 
     /// The hail as the receiver reads it.
     static func wire(from sender: String, body: String, replyTo msgID: String? = nil) -> String {
         prompt(from: sender, body: body, replyTo: msgID).text
     }
+
+    static func header(from sender: String) -> String { "[hail from \(sender)] " }
 
     private static func marker(from sender: String, replyTo msgID: String?) -> String {
         guard let msgID else { return noReplyMarker }
