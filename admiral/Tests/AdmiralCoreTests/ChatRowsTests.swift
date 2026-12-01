@@ -58,4 +58,14 @@ final class ChatRowsTests: XCTestCase {
         defaults.set(false, forKey: ChatRows.showToolCallsKey)
         XCTAssertFalse(ChatRows.showToolCalls(in: defaults))
     }
+
+    func testFullWidthDefaultsOff() throws {
+        let suite = "chatrows-\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        XCTAssertEqual(ChatRows.fullWidthKey, "admiral.chat.fullWidth")
+        XCTAssertFalse(ChatRows.fullWidth(in: defaults))
+        defaults.set(true, forKey: ChatRows.fullWidthKey)
+        XCTAssertTrue(ChatRows.fullWidth(in: defaults))
+    }
 }

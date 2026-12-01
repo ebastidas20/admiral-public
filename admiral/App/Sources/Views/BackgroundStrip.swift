@@ -22,7 +22,7 @@ struct BackgroundStrip: View {
             VStack(alignment: .leading, spacing: 4) {
                 ForEach(rows) { BackgroundRow(session: session, item: $0, now: now) }
             }
-            .frame(maxWidth: 760, alignment: .leading)
+            .chatColumnWidth(alignment: .leading)
             .frame(maxWidth: .infinity)
             .padding(.horizontal, 28)
             .padding(.bottom, 6)

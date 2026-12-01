@@ -535,6 +535,8 @@ extension AppModel {
 
         let savedShow = showToolCallsInChat
         defer { showToolCallsInChat = savedShow }
+        let savedFull = chatFullWidth
+        defer { chatFullWidth = savedFull }
         // Everything drawn is kept per mode, so a dark-only or light-only regression fails.
         var foldedText: [Bool: String] = [:], wideText: [Bool: String] = [:]
         var step2Text: [Bool: String] = [:], settingsText: [Bool: String] = [:], summaryText: [Bool: String] = [:]
@@ -551,6 +553,9 @@ extension AppModel {
             await draw("chat-tools-run-open",
                        AnyView(DetailView().environment(\.chatActivityRunsStartExpanded, true)),
                        NSSize(width: 900, height: 900), dark) { _ in }
+            chatFullWidth = true
+            await draw("chat-full-width", AnyView(DetailView()), NSSize(width: 900, height: 900), dark) { _ in }
+            chatFullWidth = false
             showToolCallsInChat = true
             await draw("chat-wide-table", AnyView(DetailView()), NSSize(width: 900, height: 900), dark) {
                 wide[dark] = Self.accessibilityIdentifiers($0)

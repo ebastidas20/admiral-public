@@ -102,6 +102,9 @@ extension EnvironmentValues {
     @Entry var toolCardsStartExpanded = false
     /// Probe only: every folded run of activity in Chat opens already expanded.
     @Entry var chatActivityRunsStartExpanded = false
+    /// Settings → Chat "Use the full window width", set once at the Chat view root. Default off,
+    /// so anything outside a Chat tab (the group window) keeps the 760 pt column.
+    @Entry var chatFullWidth = false
     /// Probe only: a reply's hover controls (Copy, Expand) show without a pointer over it.
     @Entry var chatControlsRevealed = false
 }

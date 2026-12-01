@@ -75,7 +75,7 @@ struct AskOverlay: View {
         .overlay(RoundedRectangle(cornerRadius: 12).stroke(Theme.bubbleBorder))
         .clipShape(RoundedRectangle(cornerRadius: 12))
         .shadow(color: .black.opacity(0.18), radius: 12, y: -2)
-        .frame(maxWidth: 760)
+        .chatColumnWidth()
         .padding(.horizontal, 28).padding(.bottom, 8)
         .accessibilityIdentifier("ask-overlay")
     }

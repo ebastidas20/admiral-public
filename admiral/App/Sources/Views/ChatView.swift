@@ -106,7 +106,7 @@ struct ChatView: View {
                         WorkingRow(session: session, since: chat.lastPromptTS, liveOutput: liveOutput)
                     }
                 }
-                .frame(maxWidth: 760, alignment: .leading)
+                .chatColumnWidth(alignment: .leading)
                 .frame(maxWidth: .infinity)
                 .padding(.vertical, 22)
                 .padding(.horizontal, 28)
@@ -1329,7 +1329,7 @@ extension View {
 
     /// Where the box sits: the timeline's reading width and margins.
     func composerColumn() -> some View {
-        frame(maxWidth: 760)
+        chatColumnWidth()
             .frame(maxWidth: .infinity)
             .padding(.horizontal, 28).padding(.top, 6).padding(.bottom, 10)
     }
@@ -1413,5 +1413,24 @@ struct DayDivider: View {
         .padding(.vertical, 4)
         .accessibilityElement(children: .combine)
         .accessibilityAddTraits(.isHeader)
+    }
+}
+
+/// The Chat column's width, decided once: 760 pt, or the whole pane when Settings → Chat asks.
+enum ChatColumn {
+    static func maxWidth(fullWidth: Bool) -> CGFloat { fullWidth ? .infinity : 760 }
+}
+
+private struct ChatColumnWidth: ViewModifier {
+    @Environment(\.chatFullWidth) private var fullWidth
+    let alignment: Alignment
+    func body(content: Content) -> some View {
+        content.frame(maxWidth: ChatColumn.maxWidth(fullWidth: fullWidth), alignment: alignment)
+    }
+}
+
+extension View {
+    func chatColumnWidth(alignment: Alignment = .center) -> some View {
+        modifier(ChatColumnWidth(alignment: alignment))
     }
 }

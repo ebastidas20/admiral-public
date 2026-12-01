@@ -12,7 +12,7 @@ struct AcpTabStrip: View {
             if let error = session.connectError { AcpConnectErrorRow(session: session, error: error) }
             if !session.acpQueued.isEmpty { queue }
         }
-        .frame(maxWidth: 760, alignment: .leading)
+        .chatColumnWidth(alignment: .leading)
         .frame(maxWidth: .infinity)
         .padding(.horizontal, 28)
         .padding(.bottom, session.connectError == nil && session.acpQueued.isEmpty ? 0 : 6)

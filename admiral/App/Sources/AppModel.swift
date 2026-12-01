@@ -188,6 +188,10 @@ final class AppModel: ObservableObject {
     @Published var showToolCallsInChat = true {
         didSet { chatDefaults.set(showToolCallsInChat, forKey: ChatRows.showToolCallsKey) }
     }
+    /// Settings → Chat: the Chat column spans the pane instead of the 760 pt reading column.
+    @Published var chatFullWidth = false {
+        didSet { chatDefaults.set(chatFullWidth, forKey: ChatRows.fullWidthKey) }
+    }
     private let chatDefaults: UserDefaults
     private var touchedPRFetch: [String: Date] = [:]   // repoRoot → last fetch
     private var touchedPRBranch: [String: String] = [:]  // repoRoot → branch-set signature last fetched for
@@ -755,6 +759,7 @@ final class AppModel: ObservableObject {
         self.chatDefaults = storeDefaults
         // Initial value, not an assignment: the didSet would store the default for a user who never chose.
         _showToolCallsInChat = Published(initialValue: ChatRows.showToolCalls(in: storeDefaults))
+        _chatFullWidth = Published(initialValue: ChatRows.fullWidth(in: storeDefaults))
         self.appearanceDefaults = storeDefaults
         _sidebarPosition = Published(initialValue: SidebarPosition.stored(in: storeDefaults))
         _accentChoice = Published(initialValue: AccentChoice.stored(in: storeDefaults))

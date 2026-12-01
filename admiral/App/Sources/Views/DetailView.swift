@@ -17,6 +17,7 @@ struct DetailView: View {
             VStack(spacing: 0) {
                 if model.viewMode(for: session) == .chat {
                     ChatView(session: session)
+                        .environment(\.chatFullWidth, model.chatFullWidth)
                         .id(session.id)   // fresh paging state per tab; switching frees the pages
                 } else {
                     terminal(for: session)
