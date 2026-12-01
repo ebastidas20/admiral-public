@@ -39,4 +39,12 @@ final class OpenSessionsOrderTests: XCTestCase {
         s.upsert(record("c"))   // e.g. an ACP tab re-saved after its handshake
         XCTAssertEqual(s.all().map(\.sessionID), ["c", "a", "b"])
     }
+
+    func testSettingARestoreCommandKeepsThePlace() {
+        let s = store()
+        for id in ["a", "b", "c"] { s.upsert(record(id)) }
+        s.setRestoreCommand(sessionID: "a", command: "k9s")
+        XCTAssertEqual(s.all().map(\.sessionID), ["a", "b", "c"])
+        XCTAssertEqual(s.all().first?.restoreCommand, "k9s")
+    }
 }

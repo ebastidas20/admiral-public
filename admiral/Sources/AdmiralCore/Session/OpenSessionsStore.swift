@@ -84,11 +84,10 @@ public final class OpenSessionsStore {
 
     /// Explicitly set or clear the bash TUI reopen command (including nil).
     public func setRestoreCommand(sessionID: String, command: String?) {
-        let existing = all()
-        guard var record = existing.first(where: { $0.sessionID == sessionID }) else { return }
-        record.restoreCommand = command
-        var list = existing.filter { $0.sessionID != sessionID }
-        list.append(record)
+        var list = all()
+        // In place, like upsert: snapping every bash tab at quit must not reorder them.
+        guard let index = list.firstIndex(where: { $0.sessionID == sessionID }) else { return }
+        list[index].restoreCommand = command
         save(list)
     }
 
