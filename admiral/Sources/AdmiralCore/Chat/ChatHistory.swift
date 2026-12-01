@@ -85,12 +85,14 @@ public enum ChatHistory {
             }
         }
         events += ledger.filter { [.ask, .needs, .resolved, .answered].contains($0.kind) }
-        return events.enumerated()
-            .sorted { lhs, rhs in
-                let l = date(lhs.element.ts) ?? .distantPast, r = date(rhs.element.ts) ?? .distantPast
-                return l == r ? lhs.offset < rhs.offset : l < r
-            }
-            .map(\.element)
+        // Each date parsed once, not per comparison (that was most of a live refresh's cost).
+        // A missing or unparseable time sorts first; ties keep their order.
+        let dated: [(offset: Int, at: Date, event: ChatEvent)] = events.enumerated().map { offset, event in
+            (offset, date(event.ts) ?? .distantPast, event)
+        }
+        return dated
+            .sorted { lhs, rhs in lhs.at == rhs.at ? lhs.offset < rhs.offset : lhs.at < rhs.at }
+            .map(\.event)
     }
 
     // MARK: - Reading a transcript
