@@ -559,6 +559,8 @@ private struct ChatTableView: View {
             Text(ChatText.attributed(text, cwd: cwd, accent: accentStyle))
                 .font(.system(size: fontSize - 1))
                 .fontWeight(bold ? .semibold : .regular)
+                // Each cell its own selection, as each paragraph is; Copy table takes the grid.
+                .textSelection(.enabled)
                 .fixedSize(horizontal: false, vertical: true)
         }
     }
@@ -950,31 +952,52 @@ private struct AskPendingRow: View {
     }
 }
 
+/// An answered (or closed) question: each question in full — wrapping, selectable — after its
+/// header as a small chip, then the answer. The header alone is a ≤12-character label, never
+/// the question.
 struct AskSummary: View {
     let questions: [AskQuestion]
     var answers: [String]? = nil
     var leading: CGFloat = 34
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 2) {
+        let answered = answers.flatMap { $0.count == questions.count ? $0 : nil }
+        VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 6) {
                 Image(systemName: "checkmark.circle.fill").foregroundStyle(Theme.checkGreen)
-                Text("Asked: " + questions.map { $0.header.isEmpty ? $0.question : $0.header }
-                    .joined(separator: " · "))
+                Text(questions.count > 1 ? "Asked \(questions.count) questions" : "Asked")
                     .foregroundStyle(Theme.secondaryText)
             }
-            if let answers, answers.count == questions.count {
-                ForEach(questions.indices, id: \.self) { i in
-                    let q = questions[i]
-                    let answer = answers[i].isEmpty ? "(no answer)" : answers[i]
-                    Text("\(q.header.isEmpty ? q.question : q.header) → \(answer)")
-                        .foregroundStyle(Theme.secondaryText)
-                        .textSelection(.enabled)
+            ForEach(questions.indices, id: \.self) { i in
+                let q = questions[i]
+                VStack(alignment: .leading, spacing: 2) {
+                    HStack(alignment: .firstTextBaseline, spacing: 6) {
+                        if !q.header.isEmpty {
+                            Text(q.header.uppercased())
+                                .font(.system(size: 9.5, weight: .semibold)).tracking(0.4)
+                                .foregroundStyle(Theme.secondaryText)
+                                .padding(.horizontal, 5).padding(.vertical, 2)
+                                .background(Rectangle().fill(Theme.chipBackground))
+                                .fixedSize()
+                        }
+                        Text(q.question)
+                            .foregroundStyle(Theme.primaryText)
+                            .textSelection(.enabled)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    if let answered {
+                        Text("→ " + (answered[i].isEmpty ? "(no answer)" : answered[i]))
+                            .foregroundStyle(Theme.secondaryText)
+                            .textSelection(.enabled)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
                 }
+                .padding(.leading, 20)
             }
         }
         .font(.system(size: 11.5))
         .padding(.leading, leading)
+        .accessibilityIdentifier("ask-summary")
     }
 }
 

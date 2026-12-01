@@ -127,6 +127,9 @@ open -n -W --env ADMIRAL_SUPPORT_DIR=<tmp> --env ADMIRAL_PROFILE=<unique> App/bu
   --args -probeRunsUI <dir>       # agent schedule in the Schedules sheet, background strip + popover (PTY and ACP), dark+light
 open -n -W --env ADMIRAL_SUPPORT_DIR=<tmp> --env ADMIRAL_PROFILE=<unique> App/build/Build/Products/Debug/Admiral.app \
   --args -probeChromeUI <dir>     # hold-⌘ numbers (pixels + the real monitor), accents, prominent-button labels, Appearance; dark+light
+open -n -W --env ADMIRAL_SUPPORT_DIR=<tmp> --env ADMIRAL_PROFILE=<unique> App/build/Build/Products/Debug/Admiral.app \
+  --args -probeChatSelection <dir> # drag-select a reply's paragraph/list/code/table cell, in Chat and Expand, through refreshes
+                                  # (needs the focus: a drag while another app is in front is SKIP → INCONCLUSIVE, exit 2)
 ```
 
 `-probeTitlebar` guards a **silent** regression: the header looks right, its buttons work, and

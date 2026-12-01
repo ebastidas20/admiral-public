@@ -536,7 +536,7 @@ extension AppModel {
         defer { showToolCallsInChat = savedShow }
         // Everything drawn is kept per mode, so a dark-only or light-only regression fails.
         var foldedText: [Bool: String] = [:], wideText: [Bool: String] = [:]
-        var step2Text: [Bool: String] = [:], settingsText: [Bool: String] = [:]
+        var step2Text: [Bool: String] = [:], settingsText: [Bool: String] = [:], summaryText: [Bool: String] = [:]
         var wide: [Bool: Set<String>] = [:], panel: [Bool: Set<String>] = [:]
         var plainBitmap: [Bool: NSBitmapImageRep] = [:], hoverBitmap: [Bool: NSBitmapImageRep] = [:]
         var advanced = AskDraft(questions: questions)
@@ -566,6 +566,13 @@ extension AppModel {
                 .frame(width: 820, height: 460).background(Theme.surface)
             await draw("ask-overlay-step2", AnyView(overlay), NSSize(width: 820, height: 460), dark) {
                 step2Text[dark] = Self.drawnText($0)
+            }
+            // An answered question keeps the whole question, not just its short header.
+            let summary = AskSummary(questions: Self.probeAnsweredQuestions,
+                                     answers: ["Staging", "Yes, then seed the demo data"])
+                .frame(width: 560, alignment: .leading).padding(16).background(Theme.contentBackground)
+            await draw("ask-summary", AnyView(summary), NSSize(width: 600, height: 220), dark) {
+                summaryText[dark] = Self.drawnText($0)
             }
             let expanded = ExpandedMessageView(
                 message: ExpandedMessage(text: message, cwd: "/path/to/project", title: "tidy-orders"))
@@ -631,10 +638,26 @@ extension AppModel {
             let shown = bands.map(String.init(describing:)) ?? "n/a"
             return (bands?.contains(2) == true, "marks per changed control row: \(shown)")
         }
+        eachMode("an answered question shows the whole question") {
+            let text = flat(summaryText[$0])
+            let words = ["TARGET", "frozen until Friday", "release window closes?", "Staging",
+                         "MIGRATIONS", "seed the demo data"]
+            return (words.allSatisfy(text.contains), text)
+        }
         eachMode("Settings → Chat has its switch") {
             ((settingsText[$0] ?? "").contains("Show tool calls in the conversation"), flat(settingsText[$0]))
         }
     }
+
+    /// Two answered questions whose text is far longer than their headers, so a summary that
+    /// shows only the header is caught.
+    static let probeAnsweredQuestions = [
+        AskQuestion(question: "Which environment should the migration run against first, given that "
+                        + "production is frozen until Friday when the release window closes?",
+                    header: "Target", options: [AskOption(label: "Staging"), AskOption(label: "Production")]),
+        AskQuestion(question: "Should the migrations run now?", header: "Migrations",
+                    options: [AskOption(label: "Yes"), AskOption(label: "No")]),
+    ]
 
     /// A record as a tab would hold it once `initialize` and the probes answered.
     static func probeRecord(fork: Bool, list: Bool, git: Bool?) -> AcpCapabilityRecord {
