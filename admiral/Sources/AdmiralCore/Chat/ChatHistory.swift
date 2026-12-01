@@ -33,10 +33,15 @@ public enum ChatHistory {
         public var hasMore: Bool
     }
 
-    /// The newest `limit` items — the live window the app refreshes every second.
+    /// The newest `limit` items — the live window the app refreshes every second. Reads only the
+    /// transcript's tail; `lineCount` (the caller's cache for this transcript) spares counting
+    /// the head's lines to number it.
     public static func live(base: URL, session: String, transcriptPath: String?,
-                            limit: Int = pageSize, tools: Bool = false) -> ChatTranscript {
-        let transcript = transcriptPath.map { transcriptEvents(path: $0, tail: liveTailLines, tools: tools) } ?? []
+                            limit: Int = pageSize, tools: Bool = false,
+                            lineCount: LineCount? = nil) -> ChatTranscript {
+        let transcript = transcriptPath.map {
+            transcriptEvents(path: $0, tail: liveTailLines, tools: tools, lineCount: lineCount)
+        } ?? []
         let events = timeline(sinceClear: transcript, ledger: ChatLedger.read(base: base, session: session))
         return ChatTranscript(items: Array(ChatFolder.fold(events).items.suffix(limit)))
     }
@@ -90,12 +95,17 @@ public enum ChatHistory {
 
     // MARK: - Reading a transcript
 
-    /// A transcript file (its last `tail` lines, or all of it) as chat events.
-    public static func transcriptEvents(path: String, tail: Int?, tools: Bool = false) -> [ChatEvent] {
+    /// A transcript file (its last `tail` lines, or all of it) as chat events. A tail is read
+    /// from the end (`tailLines`), never the whole file; `lineCount` is passed through to it.
+    public static func transcriptEvents(path: String, tail: Int?, tools: Bool = false,
+                                        lineCount: LineCount? = nil) -> [ChatEvent] {
+        if let tail {
+            guard let read = tailLines(path: path, count: tail, lineCount: lineCount) else { return [] }
+            return transcriptEvents(lines: read.lines, firstLine: read.firstLine, tools: tools)
+        }
         guard let raw = try? String(contentsOfFile: path, encoding: .utf8) else { return [] }
         let lines = raw.split(separator: "\n", omittingEmptySubsequences: false)
-        let start = tail.map { max(0, lines.count - $0) } ?? 0
-        return transcriptEvents(lines: lines[start...], firstLine: start + 1, tools: tools)
+        return transcriptEvents(lines: lines, firstLine: 1, tools: tools)
     }
 
     /// Transcript lines as chat events, each `id`'d by its (negated) line number so it keeps
