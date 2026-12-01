@@ -21,6 +21,8 @@ enum NewSessionMode { case claudeCode, bash }
 final class AppModel: ObservableObject {
     let host: SwiftTermHost
     let sessions: SessionManager
+    /// Unsent Chat composer text per tab. Not `@Published`: a keystroke must not re-render the app.
+    let composerDrafts = ComposerDrafts()
     let bridge: BridgeCore
     /// Prompts sent to new tabs on a cron; the `schedule_*` tools drive it too.
     let scheduler: SchedulerService
@@ -1915,6 +1917,7 @@ final class AppModel: ObservableObject {
         autoIcon.tick()
         if schedulerLock != nil { scheduler.tick() }
         if Date().timeIntervalSince(scheduleOverviewsAt) >= 5 { refreshScheduleOverviews() }
+        composerDrafts.retain(only: Set(sessions.sessions.map(\.id)))
         // Busy group members that went idle get the wake they were holding.
         if groupsEnabled {
             groupService.flushPending()
