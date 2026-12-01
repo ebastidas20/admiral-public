@@ -104,6 +104,8 @@ final class AcpSessionControllerTests: XCTestCase {
     private var started: (id: String, caps: AcpCapabilities)?
     private var optionChanges: [[AcpConfigOption]] = []
     private var logLines: [String] = []
+    /// The session id of every update handed on as a subagent's (`onChildUpdate`).
+    private var childSessions: [String] = []
 
     override func setUp() async throws {
         try await super.setUp()
@@ -119,6 +121,7 @@ final class AcpSessionControllerTests: XCTestCase {
         started = nil
         optionChanges = []
         logLines = []
+        childSessions = []
     }
 
     override func tearDown() { try? FileManager.default.removeItem(at: dir) }
@@ -150,6 +153,7 @@ final class AcpSessionControllerTests: XCTestCase {
             requestResolved: { [unowned self] in requestLog.append("resolved") },
             queueChanged: { [unowned self] in queues.append($0) },
             update: { _, _ in },
+            onChildUpdate: { [unowned self] sid, _ in childSessions.append(sid) },
             configOptionsChanged: { [unowned self] in optionChanges.append($0) },
             log: { [unowned self] in logLines.append($0) })
         return AcpSessionController(
@@ -399,6 +403,27 @@ final class AcpSessionControllerTests: XCTestCase {
         await make(neither).start(.restore(acpSessionID: "old"))
         XCTAssertEqual(phases.last, .failed("agent cannot restore sessions"))
         XCTAssertEqual(neither.methods, ["initialize"])
+    }
+
+    /// A `session/load` replay is history: a subagent's update in it is not handed on (its row would
+    /// show running work that ended long ago). Once the replay is done, one is.
+    func testChildUpdatesInALoadsReplayAreDropped() async {
+        let agent = ScriptedAgent(capabilities: .object(["loadSession": .bool(true)]))
+        let child: JSONValue = .object([
+            "sessionUpdate": .string("tool_call"), "toolCallId": .string("toolu_c"), "title": .string("ls"),
+            "status": .string("pending"),
+        ])
+        agent.on("session/load") { [agent] _ in
+            agent.notify(update: child, session: "sub_old")
+            return .result(.null)
+        }
+        let c = make(agent)
+        await c.start(.restore(acpSessionID: "old"))
+        XCTAssertEqual(phases.last, .ready)
+        agent.notify(update: child, session: "sub_live")
+        await until("the live child update is handed on") { childSessions.contains("sub_live") }
+        XCTAssertEqual(childSessions, ["sub_live"], "the replay's child update was handed on")
+        c.terminate()
     }
 
     func testForkRequiresCapability() async {

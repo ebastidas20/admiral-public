@@ -1176,6 +1176,29 @@ final class SessionManagerAcpTests: XCTestCase {
         XCTAssertFalse(mirror.contains("toolu_child"), "a subagent's call is not the tab's transcript")
     }
 
+    /// AIR: a background subagent's calls arrive on its own session, not the tab's. They are the tab
+    /// working all the same, so an idle-reaped scratch tab is kept while its subagent runs.
+    func testChildSessionTrafficKeepsAScratchTabFromTheReaper() async {
+        let keeper = await readyTab(callsign: "keeper")
+        let agent = ScriptedAgent()
+        scripted.append(agent)
+        let s = manager.commissionACP(agent: sandbox, callsign: "bg", scratch: true)
+        await until("handshake") { session(s.id)?.status == .idle }
+        manager.selectedID = keeper.id
+        let stale = Date().addingTimeInterval(-3600)
+        manager.update(s.id) {
+            $0.lastActivityAt = stale
+            $0.spawnedAt = stale
+        }
+        agent.notify(update: .object([
+            "sessionUpdate": .string("tool_call"), "toolCallId": .string("toolu_child"), "title": .string("ls"),
+            "status": .string("pending"),
+        ]), session: "sub1")
+        await until("the child update landed") { (session(s.id)?.lastActivityAt ?? stale) > stale }
+        manager.reapIdleScratchTabs()
+        XCTAssertNotNil(session(s.id), "a scratch tab whose subagent is working was reaped")
+    }
+
     /// A load's replay is history: nothing it shows is running once the session has started.
     func testALoadsReplayLeavesNoRunningWork() async throws {
         manager.acpLiveFlushScheduler = { work in MainActor.assumeIsolated { work() } }

@@ -13,10 +13,13 @@ extension SessionManager {
         acpScheduleBackgroundPublish(id)
     }
 
-    /// Updates on a subagent's own session (AIR): that subagent row's activity, and nothing else
-    /// on the tab — no timeline, mirror, live output or activity stamp.
+    /// Updates on a subagent's own session (AIR): that subagent row's activity, and the tab's
+    /// activity stamp — a subagent working is the tab working, so the idle reaper keeps a scratch
+    /// tab while one runs (before AIR its calls came on the tab's session and stamped it there).
+    /// Nothing else on the tab: no timeline, mirror or live output.
     func acpTrackChild(_ id: UUID, _ session: String, _ events: [AcpUpdate]) {
         guard sessions.contains(where: { $0.id == id }) else { return }
+        update(id) { $0.lastActivityAt = Date() }
         var changed = false
         for event in events {
             changed = acpBackground[id, default: AcpBackgroundTracker()].applyChild(session, event) || changed
