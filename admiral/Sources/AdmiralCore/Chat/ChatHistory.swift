@@ -33,17 +33,44 @@ public enum ChatHistory {
         public var hasMore: Bool
     }
 
-    /// The newest `limit` items — the live window the app refreshes every second. Reads only the
-    /// transcript's tail; `lineCount` (the caller's cache for this transcript) spares counting
-    /// the head's lines to number it.
+    /// The live window the app refreshes every second. Reads only the transcript's tail;
+    /// `lineCount` (the caller's cache for this transcript) spares counting the head's lines to
+    /// number it.
+    ///
+    /// Without an `anchor`: the newest `limit` items. With one (the newest loaded history item's
+    /// `ts`): every item from that time on, however many, so the window can never slide away from
+    /// the history above it. An item AT the anchor's time is kept (the history may hold it too:
+    /// `merged` shows it once), so an equal timestamp across the boundary loses nothing. A tail
+    /// that doesn't reach back past the anchor is re-read whole — correct, at a full read's cost.
     public static func live(base: URL, session: String, transcriptPath: String?,
                             limit: Int = pageSize, tools: Bool = false,
-                            lineCount: LineCount? = nil) -> ChatTranscript {
-        let transcript = transcriptPath.map {
+                            lineCount: LineCount? = nil, after anchor: String? = nil) -> ChatTranscript {
+        let cut = anchor.flatMap(date)
+        var transcript = transcriptPath.map {
             transcriptEvents(path: $0, tail: liveTailLines, tools: tools, lineCount: lineCount)
         } ?? []
-        let events = timeline(sinceClear: transcript, ledger: ChatLedger.read(base: base, session: session))
-        return ChatTranscript(items: Array(ChatFolder.fold(events).items.suffix(limit)))
+        var ledger = ChatLedger.read(base: base, session: session)
+        if let cut {
+            if let path = transcriptPath, !reaches(transcript, before: cut) {
+                transcript = transcriptEvents(path: path, tail: nil, tools: tools)
+            }
+            if !reaches(ledger, before: cut) { ledger = ChatLedger.read(base: base, session: session, tail: nil) }
+        }
+        let items = ChatFolder.fold(timeline(sinceClear: transcript, ledger: ledger)).items
+        guard let cut else { return ChatTranscript(items: Array(items.suffix(limit))) }
+        return ChatTranscript(items: items.filter { (date($0.ts) ?? .distantPast) >= cut })
+    }
+
+    /// The read holds an event older than `cut`, so nothing after `cut` lies before what was read.
+    private static func reaches(_ events: [ChatEvent], before cut: Date) -> Bool {
+        events.first.map { (date($0.ts) ?? .distantPast) < cut } ?? false
+    }
+
+    /// History, then the live window, with an item both hold shown once (the live copy: it is
+    /// the newer read).
+    public static func merged(history: [ChatItem], live: [ChatItem]) -> [ChatItem] {
+        let shown = Set(live.map(\.id))
+        return history.filter { !shown.contains($0.id) } + live
     }
 
     /// The `limit` items immediately older than `cursor` (all the newest when nil).

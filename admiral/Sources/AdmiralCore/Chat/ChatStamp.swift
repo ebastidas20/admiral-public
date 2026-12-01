@@ -5,6 +5,8 @@ import Foundation
 struct ChatStamp: Equatable, Sendable {
     var transcript: FileStamp?
     var ledger: FileStamp
+    /// The tab's chat anchor (`SessionManager.setChatAnchor`): a new one is a different window.
+    var anchor: String?
 }
 
 /// A file's path, size and modification time (nil for a file that isn't there).
@@ -28,4 +30,5 @@ struct LiveChatRead: Sendable {
     var transcriptPath: String?
     var tools: Bool
     var lineCount: ChatHistory.LineCount?
+    var anchor: String?
 }

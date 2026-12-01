@@ -66,11 +66,9 @@ struct ChatView: View {
         return nil
     }
 
-    /// History first, then the live window — without an item both happen to hold.
-    private var items: [ChatItem] {
-        let live = Set(chat.items.map(\.id))
-        return history.filter { !live.contains($0.id) } + chat.items
-    }
+    /// History first, then the live window — without an item both happen to hold. Once history
+    /// is loaded the live window is anchored to its newest item, so the two never part.
+    private var items: [ChatItem] { ChatHistory.merged(history: history, live: chat.items) }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -142,6 +140,8 @@ struct ChatView: View {
                 position.scrollTo(edge: .bottom)
                 fillIfShort()
             }
+            // The history goes with the view, so the live window goes back to the newest page.
+            .onDisappear { model.sessions.setChatAnchor(session.id, ts: nil) }
             .overlay(alignment: .bottom) { jumpToLatest }
             .environment(\.openURL, model.chatOpenURL)
             .accessibilityIdentifier("chat-content")
@@ -205,6 +205,8 @@ struct ChatView: View {
                     pendingPrepend = (viewportTop, contentHeight)
                     history = page.items + history
                 }
+                // The live window follows the history from here on: everything after its newest item.
+                model.sessions.setChatAnchor(session.id, ts: history.last?.ts)
             }
         }
     }
