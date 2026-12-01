@@ -106,7 +106,12 @@ final class AppModel: ObservableObject {
     private(set) lazy var goalsNudge = GoalsService(
         manager: sessions,
         goalsStore: goalsStore,
-        configProvider: { [goalsNudgeConfigStore] in goalsNudgeConfigStore.load() },
+        configProvider: { [goalsNudgeConfigStore, sessions] in
+            var config = goalsNudgeConfigStore.load()
+            // Goals off means no goals nudge either, whatever the nudge toggle says.
+            if !GoalsSwitch.isOn(base: sessions.supportDir) { config.enabled = false }
+            return config
+        },
         idle: idleClock,
         notify: { [weak self] id, title, body in
             self?.notifications.post(kind: .done, title: title, body: body, sessionID: id)
