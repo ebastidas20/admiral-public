@@ -1199,6 +1199,46 @@ final class SessionManagerAcpTests: XCTestCase {
         XCTAssertNotNil(session(s.id), "a scratch tab whose subagent is working was reaped")
     }
 
+    /// AIR rows end on the agent's word, which may never come (an end state it names otherwise, an
+    /// agent that died): a subagent's row and an async task's row can be hidden like any ACP row, and
+    /// a late update for one hidden does not bring it back.
+    func testAirRowsCanBeDismissed() async {
+        manager.acpLiveFlushScheduler = { work in MainActor.assumeIsolated { work() } }
+        let agent = ScriptedAgent()
+        let s = await readyTab(agent)
+        agent.notify(update: .object([
+            "sessionUpdate": .string("subagent_spawned"), "subagentSessionId": .string("sub1"),
+            "name": .string("Map the API"), "task": .string("Read the routes"),
+        ]))
+        agent.notify(update: .object([
+            "sessionUpdate": .string("async_task_spawned"), "asyncTaskId": .string("task1"),
+            "name": .string("Tail the log"), "taskType": .string("shell"),
+        ]))
+        await until("both rows") { session(s.id)?.backgroundWork.count == 2 }
+        let rows = session(s.id)!.backgroundWork
+        XCTAssertEqual(Set(rows.map(\.id)), ["sub1", "task1"])
+        XCTAssertTrue(rows.allSatisfy(\.endReported))
+        XCTAssertTrue(rows.allSatisfy { BackgroundWork.canDismiss($0) }, "an AIR row can be hidden while it runs")
+
+        for row in rows { manager.dismissBackgroundItem(s.id, id: row.id) }
+        XCTAssertEqual(session(s.id)?.backgroundWork, [])
+        agent.notify(update: .object([
+            "sessionUpdate": .string("subagent_state_update"), "subagentSessionId": .string("sub1"),
+            "state": .string("completed"),
+        ]))
+        agent.notify(update: .object([
+            "sessionUpdate": .string("async_task_state_update"), "asyncTaskId": .string("task1"),
+            "state": .string("completed"),
+        ]))
+        // A marker after them: once it shows, the two state updates were handled.
+        agent.notify(update: .object([
+            "sessionUpdate": .string("subagent_spawned"), "subagentSessionId": .string("marker"),
+            "name": .string("Marker"),
+        ]))
+        await until("the later updates were read") { session(s.id)?.backgroundWork.map(\.id) == ["marker"] }
+        XCTAssertEqual(session(s.id)?.backgroundWork.map(\.id), ["marker"], "a hidden row came back")
+    }
+
     /// A load's replay is history: nothing it shows is running once the session has started.
     func testALoadsReplayLeavesNoRunningWork() async throws {
         manager.acpLiveFlushScheduler = { work in MainActor.assumeIsolated { work() } }

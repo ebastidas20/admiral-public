@@ -55,9 +55,13 @@ public struct BackgroundItem: Identifiable, Hashable, Sendable {
     /// A monitor's expiry (its `timeoutMs` from its start).
     public var expiresAt: Date?
     public var activity: Activity
+    /// The user may hide it while it runs (`BackgroundWork.canDismiss`), decided by its producer:
+    /// every ACP row, since even an AIR end rests on the agent's word (an end state it names
+    /// otherwise, or an agent that died, leaves it running). Default: when its end is never reported.
+    public var dismissable: Bool
 
     public init(id: String, kind: Kind, title: String, detail: String? = nil, startedAt: Date,
-                endReported: Bool, background: Bool, activity: Activity = .none) {
+                endReported: Bool, background: Bool, activity: Activity = .none, dismissable: Bool? = nil) {
         self.id = id
         self.kind = kind
         self.title = title
@@ -66,6 +70,7 @@ public struct BackgroundItem: Identifiable, Hashable, Sendable {
         self.endReported = endReported
         self.background = background
         self.activity = activity
+        self.dismissable = dismissable ?? !endReported
     }
 }
 
@@ -101,6 +106,11 @@ public enum BackgroundWork {
             if let expires = item.expiresAt, now >= expires { return false }
             return true
         }
+    }
+
+    /// The strip offers to hide a row: one still running that its producer lets be hidden.
+    public static func canDismiss(_ item: BackgroundItem) -> Bool {
+        item.dismissable && item.endedAt == nil
     }
 
     /// Whether the strip must re-read the clock: some row is running (its elapsed time moves, a monitor

@@ -467,7 +467,9 @@ public struct AcpBackgroundTracker: Sendable {
     /// The row for `id`, made by `make` when there is none yet.
     private mutating func row(_ id: String, orMake make: () -> BackgroundItem) -> Int {
         if let i = index(id) { return i }
-        items.append(make())
+        var item = make()
+        item.dismissable = true   // see `BackgroundItem.dismissable`
+        items.append(item)
         dirty = true
         if items.count > Self.maxItems {
             remove(rows: [(items.first { $0.endedAt != nil } ?? items[0]).id])

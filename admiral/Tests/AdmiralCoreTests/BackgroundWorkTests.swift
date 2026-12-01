@@ -30,6 +30,25 @@ final class BackgroundWorkTests: XCTestCase {
         XCTAssertEqual(BackgroundWork.visible(rows, dismissed: [], now: t0.addingTimeInterval(61)).map(\.id), ["x"])
     }
 
+    /// Hidden only while it runs: a row whose end is never reported (ACP without AIR), or one its
+    /// producer says may be (every ACP row: AIR's end rests on the agent's word). A PTY row, whose
+    /// end the transcript always reports, cannot be.
+    func testWhichRowsCanBeDismissed() {
+        let now = Date()
+        let unreported = BackgroundItem(id: "a", kind: .command, title: "x", startedAt: now, endReported: false,
+                                        background: true)
+        XCTAssertTrue(unreported.dismissable)
+        XCTAssertTrue(BackgroundWork.canDismiss(unreported))
+        let pty = BackgroundItem(id: "b", kind: .subagent, title: "x", startedAt: now, endReported: true,
+                                 background: false)
+        XCTAssertFalse(BackgroundWork.canDismiss(pty))
+        var air = pty
+        air.dismissable = true
+        XCTAssertTrue(BackgroundWork.canDismiss(air))
+        air.endedAt = now
+        XCTAssertFalse(BackgroundWork.canDismiss(air), "an ended row goes by itself")
+    }
+
     func testElapsedAndTokenLabels() {
         XCTAssertEqual(BackgroundWork.elapsed(45.9), "45s")
         XCTAssertEqual(BackgroundWork.elapsed(72), "1m 12s")

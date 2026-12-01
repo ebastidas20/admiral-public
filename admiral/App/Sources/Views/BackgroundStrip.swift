@@ -3,8 +3,8 @@ import AdmiralCore
 
 /// Above the composer: the tab's subagents and background commands, one row each, like Claude
 /// Code's background rows — what it is, how long it has run, and its tokens once its source
-/// reports them (`BackgroundWork.status`). A row opens its activity; a row whose end its agent
-/// never reports (ACP background work) can be hidden.
+/// reports them (`BackgroundWork.status`). A row opens its activity; a running ACP row can be
+/// hidden (`BackgroundWork.canDismiss`).
 struct BackgroundStrip: View {
     let session: AgentSession
 
@@ -62,13 +62,15 @@ private struct BackgroundRow: View {
             .help(item.detail ?? item.title)
             .accessibilityIdentifier("background-row-\(item.id)")
             .popover(isPresented: $open, arrowEdge: .top) { BackgroundActivityView(session: session, item: item) }
-            if !item.endReported, item.endedAt == nil {
+            if BackgroundWork.canDismiss(item) {
                 Button { model.sessions.dismissBackgroundItem(session.id, id: item.id) } label: {
                     Image(systemName: "xmark").font(.system(size: 9, weight: .semibold))
                 }
                 .buttonStyle(.borderless)
                 .foregroundStyle(Theme.secondaryText)
-                .help("Hide this row. The agent does not report when background work ends.")
+                .help(item.endReported
+                      ? "Hide this row. Its end is up to the agent to report."
+                      : "Hide this row. The agent does not report when background work ends.")
                 .accessibilityIdentifier("background-dismiss-\(item.id)")
             }
         }
