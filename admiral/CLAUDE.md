@@ -330,11 +330,23 @@ exactly what `commission` injected, then remove it. Use a scratch dir under your
   AskUserQuestion-mirror questions, permission prompts, and which prompts Admiral typed. Its
   Stop replies are recorded but never shown, because the transcript holds them too (a test
   guards against double-showing). The ledger is keyed by claude's session id like goals,
-  because `ADMIRAL_SESSION` changes every launch. The live window is the newest page, parsed
-  from the transcript's tail each tick; older pages load on scroll-up. A message, once shown,
-  never changes. A code span that is exactly an http(s) URL is a link (`ChatLinks.codeSpanURL`),
-  wide tables scroll sideways (cells wrap at 360 pt), and any agent message expands into its own
-  window (`ExpandedMessage`). The composer **types** into the PTY (`SessionManager.sendTyped`): it never uses a
+  because `ADMIRAL_SESSION` changes every launch. The live window is the newest page, read
+  from the transcript's tail **by bytes** with exact line ids (`ChatHistory+Tail.swift`; a
+  per-path line-count cache, dropped when the file moves), and only when a `ChatStamp`
+  (transcript, ledger, anchor) changed since the last read; the timeline sorts on dates parsed
+  once per event. Older pages load on scroll-up. Once history is paged in, the live window is
+  **anchored** (`setChatAnchor`) to the loaded history so no message falls between them, and
+  `ChatHistory.merged(history:live:)` joins the two; when the reader is back at the bottom
+  `ChatHistory.shouldDropHistory` drops the paged-in history and the newest page is read
+  again. **Clear Chat** (⌘K) hides this tab's conversation without touching the agent: a
+  ledger `cleared` event, and Chat cuts at the later of it and the mirror's `/clear` marker.
+  A message, once shown, never changes. A code span that is exactly an http(s) URL is a link (`ChatLinks.codeSpanURL`),
+  wide tables scroll sideways (cells wrap at 360 pt; cells, like all agent text, are selectable —
+  `-probeChatSelection`), and any agent message expands into its own window (`ExpandedMessage`).
+  Settings → Chat "Use the full window width" (`admiral.chat.fullWidth`, environment
+  `\.chatFullWidth`) lifts the reading-column cap. An ACP elicitation's `message` is always the
+  question (asked once, even for a multi-field form); each field's description sits under it,
+  and an answered card shows the whole question. The composer **types** into the PTY (`SessionManager.sendTyped`): it never uses a
   bracketed paste, because claude wraps a paste in `<pasted_content>` and treats it as
   untrusted, and newlines go as LF (Ctrl+J). `\`+CR left a literal backslash in longer
   messages. **AskUserQuestion**: while the tab shows Chat
