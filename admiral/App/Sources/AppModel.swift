@@ -30,8 +30,20 @@ final class AppModel: ObservableObject {
     /// Held while this instance runs the support folder's schedules (`SchedulerLock`): a dev
     /// build beside the installed app must not open every run a second time.
     private var schedulerLock: SchedulerLock?
-    /// The Schedules sheet.
-    @Published var showSchedules = false
+    /// The Schedules sheet. Closing it (by any path, the system Close included) refreshes the
+    /// sidebar row at once.
+    @Published var showSchedules = false {
+        didSet { if oldValue && !showSchedules { refreshScheduleOverviews() } }
+    }
+    /// The sidebar Schedules row's line, refreshed on the tick (a per-view timer is rebuilt with
+    /// the sidebar every second and never fires).
+    @Published private(set) var scheduleOverviews: [SchedulerService.Overview] = []
+    private var scheduleOverviewsAt = Date.distantPast
+
+    func refreshScheduleOverviews() {
+        scheduleOverviews = scheduler.overview()
+        scheduleOverviewsAt = Date()
+    }
     /// Whether this instance runs the schedules (the probe reports it).
     var holdsSchedules: Bool { schedulerLock != nil }
     let mcp: MCPServer
@@ -1902,6 +1914,7 @@ final class AppModel: ObservableObject {
         prWatch.tick()
         autoIcon.tick()
         if schedulerLock != nil { scheduler.tick() }
+        if Date().timeIntervalSince(scheduleOverviewsAt) >= 5 { refreshScheduleOverviews() }
         // Busy group members that went idle get the wake they were holding.
         if groupsEnabled {
             groupService.flushPending()
