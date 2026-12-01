@@ -45,17 +45,23 @@ public enum ChatLedger {
     /// number so an item keeps its identity as the ledger grows. Unparseable lines are
     /// skipped, never fatal.
     public static func read(base: URL, session: String, tail: Int? = tailCount) -> [ChatEvent] {
+        readTail(base: base, session: session, tail: tail).events
+    }
+
+    /// `read`, saying whether it started at the first line (a missing ledger counts as whole).
+    static func readTail(base: URL, session: String, tail: Int? = tailCount) -> ChatHistory.EventsRead {
         guard let raw = try? String(contentsOf: url(base: base, session: session), encoding: .utf8)
-        else { return [] }
+        else { return ChatHistory.EventsRead(events: [], whole: true) }
         let decoder = JSONDecoder()
         let lines = raw.split(separator: "\n", omittingEmptySubsequences: false)
         let start = tail.map { max(0, lines.count - $0) } ?? 0
-        return lines[start...].enumerated().compactMap { offset, line in
+        let events: [ChatEvent] = lines[start...].enumerated().compactMap { offset, line in
             guard !line.isEmpty, var event = try? decoder.decode(ChatEvent.self, from: Data(line.utf8))
             else { return nil }
             event.id = start + offset
             return event
         }
+        return ChatHistory.EventsRead(events: events, whole: start == 0)
     }
 
     /// Timestamp of the ledger's first event — where transcript history hands over to it.

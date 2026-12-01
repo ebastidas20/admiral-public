@@ -22,8 +22,9 @@ struct ChatView: View {
     @Environment(\.chatActivityRunsStartExpanded) private var runsStartExpanded
 
     /// Older items paged in above the live window as the reader scrolls up (`ChatHistory`).
-    /// They stay while the tab is open; switching tabs frees them (the view is `.id`'d per
-    /// session). Dropping them on reaching the bottom made the scroll jumpy.
+    /// Switching tabs frees them (the view is `.id`'d per session), and so does settling back at
+    /// the bottom (`dropHistoryIfFollowing`): only after a second there, since dropping them the
+    /// moment the bottom was touched made the scroll jumpy.
     @State private var history: [ChatItem] = []
     @State private var historyExhausted = false
     @State private var loadingHistory = false
@@ -133,7 +134,14 @@ struct ChatView: View {
                 pendingPrepend = nil
                 position.scrollTo(y: pending.top + (height - pending.height))
             }
-            .onChange(of: chat.items.count) { followTail(); fillIfShort() }
+            .onChange(of: chat.items.count) { followTail(); fillIfShort(); dropHistoryIfFollowing() }
+            .onChange(of: isAtBottom) { _, atBottom in
+                guard atBottom else { return }
+                Task {
+                    try? await Task.sleep(for: .seconds(1))
+                    dropHistoryIfFollowing()   // re-checks: they may have scrolled away again
+                }
+            }
             .onChange(of: session.transcriptPath) { fillIfShort() }
             .onChange(of: isWorking) { followTail() }
             .onAppear {
@@ -207,8 +215,22 @@ struct ChatView: View {
                 }
                 // The live window follows the history from here on: everything after its newest item.
                 model.sessions.setChatAnchor(session.id, ts: history.last?.ts)
+                dropHistoryIfFollowing()
             }
         }
+    }
+
+    /// Back at the bottom, following the tail: the paged-in history goes, and the live window
+    /// returns to the newest page (an anchored one grows, and its reads get dearer, with every
+    /// message). Scrolling up pages it back in.
+    private func dropHistoryIfFollowing() {
+        guard ChatHistory.shouldDropHistory(historyCount: history.count, liveCount: chat.items.count,
+                                            atBottom: isAtBottom,
+                                            paging: loadingHistory || pendingPrepend != nil) else { return }
+        history = []
+        historyExhausted = false
+        model.sessions.setChatAnchor(session.id, ts: nil)
+        position.scrollTo(edge: .bottom)
     }
 
     @ViewBuilder private var historyHeader: some View {

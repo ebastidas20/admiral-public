@@ -47,23 +47,42 @@ public enum ChatHistory {
                             lineCount: LineCount? = nil, after anchor: String? = nil) -> ChatTranscript {
         let cut = anchor.flatMap(date)
         var transcript = transcriptPath.map {
-            transcriptEvents(path: $0, tail: liveTailLines, tools: tools, lineCount: lineCount)
-        } ?? []
-        var ledger = ChatLedger.read(base: base, session: session)
+            transcriptRead(path: $0, tail: liveTailLines, tools: tools, lineCount: lineCount)
+        } ?? EventsRead(events: [], whole: true)
+        var ledger = ChatLedger.readTail(base: base, session: session)
         if let cut {
-            if let path = transcriptPath, !reaches(transcript, before: cut) {
-                transcript = transcriptEvents(path: path, tail: nil, tools: tools)
+            if let path = transcriptPath, !transcript.reaches(before: cut) {
+                transcript = EventsRead(events: transcriptEvents(path: path, tail: nil, tools: tools), whole: true)
             }
-            if !reaches(ledger, before: cut) { ledger = ChatLedger.read(base: base, session: session, tail: nil) }
+            if !ledger.reaches(before: cut) {
+                ledger = EventsRead(events: ChatLedger.read(base: base, session: session, tail: nil), whole: true)
+            }
         }
-        let items = ChatFolder.fold(timeline(sinceClear: transcript, ledger: ledger)).items
+        let items = ChatFolder.fold(timeline(sinceClear: transcript.events, ledger: ledger.events)).items
         guard let cut else { return ChatTranscript(items: Array(items.suffix(limit))) }
         return ChatTranscript(items: items.filter { (date($0.ts) ?? .distantPast) >= cut })
     }
 
-    /// The read holds an event older than `cut`, so nothing after `cut` lies before what was read.
-    private static func reaches(_ events: [ChatEvent], before cut: Date) -> Bool {
-        events.first.map { (date($0.ts) ?? .distantPast) < cut } ?? false
+    /// A read of a file's events (its tail, or all of it), and whether it started at the first line.
+    struct EventsRead {
+        var events: [ChatEvent]
+        /// The read covered the whole file: reading it again whole would find nothing more.
+        var whole: Bool
+
+        /// Nothing after `cut` lies before what was read: it covered the whole file, or it holds an
+        /// event older than `cut`.
+        func reaches(before cut: Date) -> Bool {
+            whole || events.first.map { (ChatHistory.date($0.ts) ?? .distantPast) < cut } ?? false
+        }
+    }
+
+    /// The Chat view should drop its paged-in history, and with it the live window's anchor, so
+    /// the live read goes back to the cheap newest page: there is history, no page is loading or
+    /// being laid out, the reader is at the bottom, and the live window alone fills a page (so
+    /// nothing above it would be missed, and the short-window top-up won't load it right back).
+    public static func shouldDropHistory(historyCount: Int, liveCount: Int, atBottom: Bool,
+                                         paging: Bool) -> Bool {
+        historyCount > 0 && !paging && atBottom && liveCount >= pageSize
     }
 
     /// History, then the live window, with an item both hold shown once (the live copy: it is
@@ -128,13 +147,24 @@ public enum ChatHistory {
     /// from the end (`tailLines`), never the whole file; `lineCount` is passed through to it.
     public static func transcriptEvents(path: String, tail: Int?, tools: Bool = false,
                                         lineCount: LineCount? = nil) -> [ChatEvent] {
+        transcriptRead(path: path, tail: tail, tools: tools, lineCount: lineCount).events
+    }
+
+    /// `transcriptEvents`, saying whether the read started at line 1 (a missing file counts as whole).
+    static func transcriptRead(path: String, tail: Int?, tools: Bool = false,
+                               lineCount: LineCount? = nil) -> EventsRead {
         if let tail {
-            guard let read = tailLines(path: path, count: tail, lineCount: lineCount) else { return [] }
-            return transcriptEvents(lines: read.lines, firstLine: read.firstLine, tools: tools)
+            guard let read = tailLines(path: path, count: tail, lineCount: lineCount) else {
+                return EventsRead(events: [], whole: true)
+            }
+            return EventsRead(events: transcriptEvents(lines: read.lines, firstLine: read.firstLine, tools: tools),
+                              whole: read.firstLine == 1)
         }
-        guard let raw = try? String(contentsOfFile: path, encoding: .utf8) else { return [] }
+        guard let raw = try? String(contentsOfFile: path, encoding: .utf8) else {
+            return EventsRead(events: [], whole: true)
+        }
         let lines = raw.split(separator: "\n", omittingEmptySubsequences: false)
-        return transcriptEvents(lines: lines, firstLine: 1, tools: tools)
+        return EventsRead(events: transcriptEvents(lines: lines, firstLine: 1, tools: tools), whole: true)
     }
 
     /// Transcript lines as chat events, each `id`'d by its (negated) line number so it keeps

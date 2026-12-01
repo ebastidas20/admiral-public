@@ -111,14 +111,12 @@ final class SessionChatAnchorTests: XCTestCase {
         try await settle(manager, s.id)
 
         // Files unchanged; the anchor alone forces the read.
-        manager.setChatAnchor(s.id, ts: "2026-09-21T10:00:50.000Z")
-        manager.refreshChat(s.id)
+        manager.setChatAnchor(s.id, ts: "2026-09-21T10:00:50.000Z")   // reads by itself
         try await waitUntil { manager.chats[s.id]?.items.count == 51 }
         XCTAssertEqual(manager.chats[s.id]?.items.first?.id, -50)
         try await settle(manager, s.id)
 
-        manager.setChatAnchor(s.id, ts: nil)
-        manager.refreshChat(s.id)
+        manager.setChatAnchor(s.id, ts: nil)   // reads by itself
         try await waitUntil { manager.chats[s.id]?.items.count == 30 }
         XCTAssertEqual(manager.chats[s.id]?.items.first?.id, -71)
         try await settle(manager, s.id)
@@ -135,5 +133,51 @@ final class SessionChatAnchorTests: XCTestCase {
     private func waitUntil(_ cond: @escaping () -> Bool) async throws {
         for _ in 0..<200 where !cond() { try await Task.sleep(nanoseconds: 10_000_000) }
         XCTAssertTrue(cond(), "condition not met in time")
+    }
+}
+
+/// When the Chat view drops its paged-in history, and the anchor with it.
+final class ChatHistoryDropTests: XCTestCase {
+    private let full = ChatHistory.pageSize
+
+    func testDropsOnlyWhenFollowingAFullLiveWindowWithNothingPaging() {
+        XCTAssertTrue(ChatHistory.shouldDropHistory(historyCount: 30, liveCount: full, atBottom: true, paging: false))
+        XCTAssertFalse(ChatHistory.shouldDropHistory(historyCount: 0, liveCount: full, atBottom: true, paging: false),
+                       "nothing to drop")
+        XCTAssertFalse(ChatHistory.shouldDropHistory(historyCount: 30, liveCount: full, atBottom: false, paging: false),
+                       "the reader is up in the history")
+        XCTAssertFalse(ChatHistory.shouldDropHistory(historyCount: 30, liveCount: full, atBottom: true, paging: true),
+                       "a page is loading or being laid out")
+        XCTAssertFalse(ChatHistory.shouldDropHistory(historyCount: 30, liveCount: full - 1, atBottom: true,
+                                                     paging: false),
+                       "a short live window was just topped up on open; dropping would undo it")
+    }
+}
+
+/// A read that already covered the whole file is not read again whole.
+final class ChatHistoryWholeReadTests: XCTestCase {
+    func testATailCoveringTheWholeFileSaysSo() throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("whole-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let path = dir.appendingPathComponent("t.jsonl").path
+        let line = #"{"type":"user","timestamp":"2026-09-21T10:00:00.000Z","message":{"role":"user","content":"hi"}}"#
+        try (Array(repeating: line, count: 10).joined(separator: "\n") + "\n")
+            .write(toFile: path, atomically: true, encoding: .utf8)
+        let cut = try XCTUnwrap(ChatHistory.date("2026-09-21T09:00:00.000Z"))
+
+        let short = ChatHistory.transcriptRead(path: path, tail: 800)
+        XCTAssertTrue(short.whole)
+        XCTAssertTrue(short.reaches(before: cut), "nothing older exists: no full re-read")
+        let partial = ChatHistory.transcriptRead(path: path, tail: 5)
+        XCTAssertFalse(partial.whole)
+        XCTAssertFalse(partial.reaches(before: cut), "older lines exist: re-read whole")
+
+        for n in 0..<3 {
+            ChatLedger.append(ChatEvent(ts: "2026-09-21T10:0\(n):00.000Z", kind: .resolved), base: dir, session: "s")
+        }
+        XCTAssertTrue(ChatLedger.readTail(base: dir, session: "s").whole)
+        XCTAssertFalse(ChatLedger.readTail(base: dir, session: "s", tail: 2).whole)
+        XCTAssertTrue(ChatLedger.readTail(base: dir, session: "none").whole, "a missing ledger has nothing to re-read")
     }
 }
