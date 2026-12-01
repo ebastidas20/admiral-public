@@ -51,7 +51,7 @@ public struct OpenSessionRecord: Codable, Equatable, Sendable {
 }
 
 /// UserDefaults-backed list of the sessions Admiral has open, so a relaunch can
-/// re-open them. Ordered (most-recently-added last). Keyed by sessionID for upsert.
+/// re-open them. Ordered by the saved sidebar order (new records append). Keyed by sessionID for upsert.
 public final class OpenSessionsStore {
     private let defaults: UserDefaults
     private let key = "admiral.openSessions.v1"
