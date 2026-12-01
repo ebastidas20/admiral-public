@@ -625,6 +625,41 @@ final class AcpSessionControllerTests: XCTestCase {
         XCTAssertEqual(agent.reply(to: "p1")?["result"]?["outcome"]?["outcome"]?.stringValue, "cancelled")
     }
 
+    /// The elicitation's top-level message is what the agent asked: it is the question, and a
+    /// field's description is kept as secondary text, never in its place. With no message, the
+    /// description is the question.
+    func testElicitationMessageIsTheQuestionAndDescriptionIsKept() throws {
+        func form(message: String?) throws -> AcpElicitationForm {
+            var params: [String: JSONValue] = [
+                "mode": .string("form"),
+                "requestedSchema": .object([
+                    "type": .string("object"),
+                    "properties": .object([
+                        "env": .object([
+                            "type": .string("string"), "title": .string("Target"),
+                            "description": .string("Production is frozen until Friday."),
+                            "enum": .array([.string("staging"), .string("production")]),
+                        ]),
+                    ]),
+                ]),
+            ]
+            if let message { params["message"] = .string(message) }
+            return try XCTUnwrap(AcpElicitationForm(params: .object(params)))
+        }
+        let both = try form(message: "Which environment should the migration run against first?")
+        XCTAssertEqual(both.questions.map(\.question), ["Which environment should the migration run against first?"])
+        XCTAssertEqual(both.questions.map(\.detail), ["Production is frozen until Friday."])
+        XCTAssertEqual(both.questions.map(\.header), ["Target"])
+
+        let none = try form(message: nil)
+        XCTAssertEqual(none.questions.map(\.question), ["Production is frozen until Friday."])
+        XCTAssertEqual(none.questions.map(\.detail), [nil])
+
+        // The detail survives the ledger round trip the card is drawn from.
+        let decoded = try JSONDecoder().decode(AskQuestion.self, from: JSONEncoder().encode(both.questions[0]))
+        XCTAssertEqual(decoded, both.questions[0])
+    }
+
     func testElicitationAnsweredWithFormContent() async {
         let agent = ScriptedAgent()
         let c = await ready(agent)
@@ -658,7 +693,9 @@ final class AcpSessionControllerTests: XCTestCase {
         await until("question surfaced") { questions.count == 1 }
         let asked = questions[0]
         XCTAssertEqual(asked.map(\.header), ["DB", "Checks", "Force", "Notes"])
-        XCTAssertEqual(asked[0].question, "Which DB?")
+        // The message is the question on every field; a description rides under it.
+        XCTAssertEqual(asked.map(\.question), Array(repeating: "Pick a database", count: 4))
+        XCTAssertEqual(asked.map(\.detail), ["Which DB?", nil, nil, nil])
         XCTAssertEqual(asked[0].options.map(\.label), ["Postgres", "MySQL"])
         XCTAssertTrue(asked[1].multiSelect)
         XCTAssertEqual(asked[2].options.map(\.label), ["Yes", "No"])

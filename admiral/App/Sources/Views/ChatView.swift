@@ -891,7 +891,14 @@ struct AskQuestionView: View {
                     Text("Pick any").font(.system(size: 11)).foregroundStyle(Theme.secondaryText)
                 }
             }
-            Text(question.question).font(.system(size: 14, weight: .medium)).fixedSize(horizontal: false, vertical: true)
+            Text(question.question).font(.system(size: 14, weight: .medium))
+                .textSelection(.enabled)
+                .fixedSize(horizontal: false, vertical: true)
+            if let detail = question.detail, !detail.isEmpty {
+                Text(detail).font(.system(size: 12.5)).foregroundStyle(Theme.secondaryText)
+                    .textSelection(.enabled)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
             ForEach(question.options.indices, id: \.self) { o in
                 option(q, o, question.options[o], multi: question.multiSelect)
             }
@@ -982,6 +989,12 @@ struct AskSummary: View {
                         }
                         Text(q.question)
                             .foregroundStyle(Theme.primaryText)
+                            .textSelection(.enabled)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    if let detail = q.detail, !detail.isEmpty {
+                        Text(detail)
+                            .foregroundStyle(Theme.secondaryText)
                             .textSelection(.enabled)
                             .fixedSize(horizontal: false, vertical: true)
                     }

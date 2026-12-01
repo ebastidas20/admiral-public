@@ -515,7 +515,8 @@ extension AppModel {
         mirror.endTurn()
         let questions = [
             AskQuestion(question: "Which environment?", header: "Target", options: [
-                AskOption(label: "Staging"), AskOption(label: "Production")]),
+                AskOption(label: "Staging"), AskOption(label: "Production")],
+                detail: "Staging mirrors last night's data."),
             AskQuestion(question: "Run migrations?", header: "Migrations", options: [
                 AskOption(label: "Yes"), AskOption(label: "No")]),
             AskQuestion(question: "Anything else?", header: "Notes", options: []),
@@ -617,7 +618,8 @@ extension AppModel {
             let text = wideText[$0] ?? ""
             let asked = text.components(separatedBy: "Which environment?").count - 1
             return (AskDraft.usesOverlay(questions) && (wide[$0] ?? []).contains("ask-overlay")
-                        && text.contains("3 questions") && text.contains("Question 1 of 3") && asked == 1,
+                        && text.contains("3 questions") && text.contains("Question 1 of 3") && asked == 1
+                        && text.contains("mirrors last night"),   // a question's detail, under it
                     "question drawn \(asked)x | " + (wide[$0] ?? []).sorted().joined(separator: " "))
         }
         eachMode("step 2 shows Back and Next") {
@@ -640,7 +642,7 @@ extension AppModel {
         }
         eachMode("an answered question shows the whole question") {
             let text = flat(summaryText[$0])
-            let words = ["TARGET", "frozen until Friday", "release window closes?", "Staging",
+            let words = ["TARGET", "frozen until Friday", "release window closes?", "mirrors last night", "Staging",
                          "MIGRATIONS", "seed the demo data"]
             return (words.allSatisfy(text.contains), text)
         }
@@ -654,7 +656,8 @@ extension AppModel {
     static let probeAnsweredQuestions = [
         AskQuestion(question: "Which environment should the migration run against first, given that "
                         + "production is frozen until Friday when the release window closes?",
-                    header: "Target", options: [AskOption(label: "Staging"), AskOption(label: "Production")]),
+                    header: "Target", options: [AskOption(label: "Staging"), AskOption(label: "Production")],
+                    detail: "Staging mirrors last night's data."),
         AskQuestion(question: "Should the migrations run now?", header: "Migrations",
                     options: [AskOption(label: "Yes"), AskOption(label: "No")]),
     ]

@@ -842,11 +842,17 @@ struct AcpElicitationForm {
             if companions.contains(key + "_custom") { field.other = key + "_custom" }
             fields.append(field)
             let title = schema["title"]?.stringValue
+            let description = schema["description"]?.stringValue.flatMap { $0.isEmpty ? nil : $0 }
+            // The elicitation's message is what the agent asked: always the question. A field's
+            // description is secondary text under it, never instead of it; it is the question only
+            // when there is no message.
+            let question = message.isEmpty ? (description ?? title ?? key) : message
             questions.append(AskQuestion(
-                question: schema["description"]?.stringValue ?? title ?? message,
+                question: question,
                 header: title ?? key,
                 multiSelect: field.kind == .multi,
-                options: field.choices.map { AskOption(label: $0.label) }))
+                options: field.choices.map { AskOption(label: $0.label) },
+                detail: description == question ? nil : description))
         }
         self.fields = fields
         self.questions = questions
