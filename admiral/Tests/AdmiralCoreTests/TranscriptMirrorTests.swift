@@ -169,6 +169,42 @@ final class TranscriptMirrorTests: XCTestCase {
         XCTAssertEqual(tool.detail, .output("file\n"))
     }
 
+    /// AIR hides a subagent's `Agent` call; the mirror writes one from its lifecycle, so Chat has
+    /// its card and Activity its entry, as before AIR. A failed subagent's result is an error.
+    func testAnAirSubagentIsAnAgentCardAndAnActivityEntry() {
+        let (m, url) = make()
+        m.userPrompt("go")
+        m.apply(.subagentStarted(id: "sub1", name: "Map the API", task: "Read the routes"))
+        m.apply(.subagentState(id: "sub1", state: "running"))
+        let running = ChatHistory.live(base: dir, session: "s1", transcriptPath: url.path, tools: true).items
+        guard case let .tool(_, open, _)? = running.last else { return XCTFail("\(running)") }
+        XCTAssertEqual(open.name, "Agent")
+        XCTAssertEqual(open.title, "Map the API", "the card reads as the subagent's name")
+        XCTAssertEqual(open.status, .running, "a state that ends nothing writes no result")
+
+        m.apply(.subagentStarted(id: "sub1:generation:2", name: "Map the API", task: "<task-notification>"))
+        m.apply(.subagentState(id: "sub1:generation:2", state: "failed"))
+        m.endTurn()
+        let items = ChatHistory.live(base: dir, session: "s1", transcriptPath: url.path, tools: true).items
+        XCTAssertEqual(items.filter { if case .tool = $0 { true } else { false } }.count, 1, "a re-wake is no new card")
+        guard case let .tool(_, tool, _)? = items.last else { return XCTFail("\(items)") }
+        XCTAssertEqual(tool.status, .failed)
+        let activity = ChatActivity.read(transcriptPath: url.path)
+        XCTAssertEqual(activity.map(\.id), ["sub1"])
+        guard case let .tool(entry)? = activity.first?.kind else { return XCTFail("\(activity)") }
+        XCTAssertEqual(entry.name, "Agent")
+        XCTAssertEqual(entry.status, .failed)
+    }
+
+    /// A state for a subagent the mirror never saw start (a restart in between) writes nothing.
+    func testAnUnseenSubagentsEndWritesNothing() {
+        let (m, url) = make()
+        m.apply(.subagentState(id: "ghost", state: "completed"))
+        m.apply(.subagentStarted(id: "ghost:generation:3", name: "x", task: "<task-notification>"))
+        m.endTurn()
+        XCTAssertEqual(lines(url), [])
+    }
+
     func testFailedToolCallIsError() {
         let (m, url) = make()
         m.apply(.toolCall(id: "t1", title: "Run", kind: "execute", status: nil, rawInput: nil, locations: []))

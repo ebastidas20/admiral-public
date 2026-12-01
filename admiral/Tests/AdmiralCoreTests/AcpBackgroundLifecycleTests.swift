@@ -298,6 +298,52 @@ final class AcpBackgroundLifecycleTests: XCTestCase {
         XCTAssertEqual(replay.stops, 1, "a subagent's turn ending is not the tab's Stop")
     }
 
+    /// The mirror's blocks for one tool id: each `tool_use` (name, input) and each `tool_result`'s
+    /// `is_error`, in file order.
+    private static func blocks(_ mirror: String, id: String) -> (uses: [(String, [String: Any])], errors: [Bool]) {
+        var uses: [(String, [String: Any])] = []
+        var errors: [Bool] = []
+        for line in mirror.split(separator: "\n") {
+            guard let obj = try? JSONSerialization.jsonObject(with: Data(line.utf8)) as? [String: Any],
+                  let content = (obj["message"] as? [String: Any])?["content"] as? [[String: Any]] else { continue }
+            for block in content {
+                if block["type"] as? String == "tool_use", block["id"] as? String == id {
+                    uses.append((block["name"] as? String ?? "", block["input"] as? [String: Any] ?? [:]))
+                }
+                if block["type"] as? String == "tool_result", block["tool_use_id"] as? String == id {
+                    errors.append(block["is_error"] as? Bool ?? false)
+                }
+            }
+        }
+        return (uses, errors)
+    }
+
+    /// AIR hides the `Agent` call, so the mirror writes one from the lifecycle: a `tool_use` when the
+    /// subagent spawns and its result when it ends. A re-wake (`:generation:N`) is the same call, and
+    /// writes no second one.
+    func testTheMirrorKeepsAnAgentCallPerAirSubagent() async {
+        for (log, session, agents) in [
+            (AcpProbeLogs.air, Self.airSession, [Self.airBackgroundAgent, Self.airForegroundAgent]),
+            (AcpProbeLogs.admiral, "69b809d1-daf5-4d01-97c3-b2245703af42", ["a96ae506fd95c631d", "abb14181e602b100c"]),
+        ] {
+            let replay = await replay(log, session: session)
+            for id in agents {
+                let found = Self.blocks(replay.mirror, id: id)
+                XCTAssertEqual(found.uses.count, 1, "\(id): one Agent call, re-wake or not")
+                XCTAssertEqual(found.uses.first?.0, "Agent")
+                XCTAssertNotNil(found.uses.first?.1["description"] as? String, id)
+                XCTAssertNotNil(found.uses.first?.1["prompt"] as? String, id)
+                XCTAssertEqual(found.errors, [false], "\(id): one result, not an error")
+            }
+            XCTAssertFalse(replay.mirror.contains(":generation:"), "a re-wake's id is never a call")
+        }
+        let air = await replay(AcpProbeLogs.air, session: Self.airSession)
+        let pong = Self.blocks(air.mirror, id: Self.airBackgroundAgent).uses.first?.1
+        XCTAssertEqual(pong?["description"] as? String, "Sleep then PONG")
+        XCTAssertEqual(pong?["prompt"] as? String, "Run `sleep 25` with the Bash tool, then reply with the word PONG."
+                       + " Do nothing else; do not edit or create any files.")
+    }
+
     /// Admiral's own initialize capabilities: every row ends, and no `turn` task is a row.
     func testAnAdmiralSessionsRowsAllEnd() async {
         let replay = await replay(AcpProbeLogs.admiral, session: "69b809d1-daf5-4d01-97c3-b2245703af42")

@@ -27,6 +27,13 @@ import Foundation
 /// clear marker (`ChatHistory.clearedField`): Chat shows nothing older than it. A compaction
 /// that completed writes claude's compact-summary line; one that failed, its error.
 ///
+/// An AIR subagent (`nativeSubagentSessions`) hides its `Agent` call, so the mirror writes one from
+/// the lifecycle: a `tool_use` named `Agent` (id = the subagent session id, input `description` =
+/// its name, `prompt` = its task) at `subagent_spawned`, and its `tool_result` when a
+/// `subagent_state_update` ends it (`is_error` unless it completed). A re-wake (`:generation:N`) is
+/// the same call and writes nothing. The subagent's own calls are not mirrored (they are its
+/// background row's activity).
+///
 /// An informational notice (a hook's `systemMessage`) is an `attachment` line marked
 /// `ChatHistory.noticeField`. Chat shows it as a hook notice, and every other reader skips it.
 ///
@@ -48,6 +55,8 @@ public final class TranscriptMirror {
     private var terminalCalls: Set<String> = []
     private var terminalOutput: [String: String] = [:]
     static let terminalOutputCap = 64 * 1024
+    /// The tool an AIR subagent is mirrored as (see the type's note).
+    static let subagentTool = "Agent"
     /// Tool calls waiting for their input, in arrival order (see the type's note).
     private var heldTools: [(id: String, name: String, input: JSONValue)] = []
     /// The command the open turn runs (`clear` for "/clear"); nil for a plain prompt.
@@ -155,9 +164,23 @@ public final class TranscriptMirror {
                 ]),
             ])
         case .queryFinished: flush()
+        case let .subagentStarted(id, name, task):
+            // A re-wake (`<id>:generation:N`) is the same call running again: no second tool_use,
+            // and none for a subagent this mirror never saw start.
+            guard !id.isEmpty, AcpBackgroundTracker.subagentRow(id) == id, toolNames[id] == nil else { break }
+            flush()
+            toolNames[id] = Self.subagentTool
+            var input: [String: JSONValue] = [:]
+            if let name { input["description"] = .string(name) }
+            if let task { input["prompt"] = .string(task) }
+            writeAssistant([toolUse(id: id, name: Self.subagentTool, input: .object(input))])
+        case let .subagentState(id, state):
+            let call = AcpBackgroundTracker.subagentRow(id)
+            guard toolNames[call] == Self.subagentTool, let outcome = AcpBackgroundTracker.outcome(state) else { break }
+            finish(id: call, status: outcome == .done ? "completed" : "failed")
         case .terminalExit, .claudeTool, .availableCommands, .currentMode, .configOptions, .unknown,
-             .subagentStarted, .subagentState, .asyncTaskStarted, .asyncTaskState:
-            break  // lifecycle rows are consumed by the background tracker, not mirrored
+             .asyncTaskStarted, .asyncTaskState:
+            break  // async tasks are rows of the background tracker, not mirrored
         }
     }
 
