@@ -30,10 +30,10 @@ public final class SessionManager: ObservableObject {
     /// The transcript's size and mtime at the last activity read: unchanged means nothing to parse.
     private var activityStamps: [UUID: [String]] = [:]
     /// What each tab's live chat was read from last (`refreshChat`): unchanged means nothing to read.
-    private var chatStamps: [UUID: ChatStamp] = [:]
+    private(set) var chatStamps: [UUID: ChatStamp] = [:]
     /// Each transcript's newline count at its last chat read, advanced over appended bytes only,
     /// so the tail read numbers its lines as a full read would.
-    private var transcriptLineCounts: [String: ChatHistory.LineCount] = [:]
+    private(set) var transcriptLineCounts: [String: ChatHistory.LineCount] = [:]
     /// Reads a tab's live chat window. A seam, so a test can count the reads `refreshChat` skips.
     var liveChatRead: @Sendable (LiveChatRead) -> ChatTranscript = { read in
         ChatHistory.live(base: read.base, session: read.session, transcriptPath: read.transcriptPath,
@@ -1089,6 +1089,8 @@ public final class SessionManager: ObservableObject {
             await MainActor.run {
                 guard let self else { return }
                 self.chatRefreshingIDs.remove(id)
+                // Deleted meanwhile: what was read belongs to nothing, so nothing is kept.
+                guard self.sessions.contains(where: { $0.id == id }) else { return }
                 self.chatStamps[id] = stamp
                 if let transcript { self.transcriptLineCounts[transcript] = lineCount }
                 if self.chats[id] != chat { self.chats[id] = chat }
@@ -1191,7 +1193,9 @@ public final class SessionManager: ObservableObject {
                 guard let self else { return }
                 self.resolvingIDs.remove(id)
                 guard let path,
-                      self.sessions.first(where: { $0.id == id })?.transcriptPath != path else { return }
+                      let old = self.sessions.first(where: { $0.id == id }), old.transcriptPath != path
+                else { return }
+                if let stale = old.transcriptPath { self.transcriptLineCounts[stale] = nil }
                 self.update(id) { $0.transcriptPath = path }
                 self.refreshConversation(id)
             }

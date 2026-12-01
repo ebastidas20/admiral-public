@@ -183,6 +183,66 @@ final class SessionChatRefreshTests: XCTestCase {
         XCTAssertEqual(reads.value, 3)
     }
 
+    /// A tab deleted while its read is in flight keeps nothing from that read.
+    func testAReadLandingAfterTheTabWasDeletedIsDropped() async throws {
+        let fm = FileManager.default
+        let support = fm.temporaryDirectory.appendingPathComponent("chatdel-\(UUID().uuidString)")
+        try fm.createDirectory(at: support, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: support) }
+        let transcript = support.appendingPathComponent("t.jsonl")
+        try (#"{"type":"user","timestamp":"2026-09-21T10:00:00.000Z","message":{"role":"user","content":"hi"}}"#
+            + "\n").write(to: transcript, atomically: true, encoding: .utf8)
+        let manager = SessionManager(host: FakeTerminalHost(), claudeHome: support,
+                                     executablePath: "/bin/echo", supportDir: support)
+        let gate = DispatchSemaphore(value: 0)
+        let real = manager.liveChatRead
+        manager.liveChatRead = { request in
+            gate.wait()
+            return real(request)
+        }
+        let s = AgentSession(callsign: "a", cwd: "/tmp", claudeSessionID: "sid-d",
+                             transcriptPath: transcript.path, status: .idle)
+        manager.register(s)
+
+        manager.refreshChat(s.id)
+        XCTAssertTrue(manager.isRefreshingChat(s.id))
+        manager.delete(s.id)
+        gate.signal()
+        try await settle(manager, s.id)
+        XCTAssertNil(manager.chats[s.id])
+        XCTAssertNil(manager.chatStamps[s.id])
+        XCTAssertNil(manager.transcriptLineCounts[transcript.path])
+    }
+
+    /// A tab whose transcript moves to another file forgets the old file's line count.
+    func testAMovedTranscriptForgetsTheOldLineCount() async throws {
+        let fm = FileManager.default
+        let support = fm.temporaryDirectory.appendingPathComponent("chatmove-\(UUID().uuidString)")
+        let cwd = support.appendingPathComponent("work")
+        try fm.createDirectory(at: cwd, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: support) }
+        let line = #"{"type":"user","timestamp":"2026-09-21T10:00:00.000Z","message":{"role":"user","content":"hi"}}"#
+        let fallback = support.appendingPathComponent("fallback.jsonl")
+        try (line + "\n").write(to: fallback, atomically: true, encoding: .utf8)
+        let manager = SessionManager(host: FakeTerminalHost(), claudeHome: support,
+                                     executablePath: "/bin/echo", supportDir: support)
+        let s = AgentSession(callsign: "a", cwd: cwd.path, claudeSessionID: "sid-m", spawnedAt: Date(),
+                             transcriptPath: fallback.path, status: .idle)
+        manager.register(s)
+        manager.refreshChat(s.id)
+        try await settle(manager, s.id)
+        XCTAssertNotNil(manager.transcriptLineCounts[fallback.path])
+
+        let projectDir = support.appendingPathComponent("projects")
+            .appendingPathComponent(TranscriptLocator.encodeProjectDir(cwd.path))
+        try fm.createDirectory(at: projectDir, withIntermediateDirectories: true)
+        let exact = projectDir.appendingPathComponent("sid-m.jsonl")
+        try (line + "\n").write(to: exact, atomically: true, encoding: .utf8)
+        manager.resolveTranscript(for: s.id)
+        try await waitUntil { manager.sessions.first?.transcriptPath != fallback.path }
+        XCTAssertNil(manager.transcriptLineCounts[fallback.path])
+    }
+
     /// Waits for any in-flight refresh to land.
     private func settle(_ manager: SessionManager, _ id: UUID) async throws {
         try await waitUntil { !manager.isRefreshingChat(id) }
