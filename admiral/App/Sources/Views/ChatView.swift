@@ -26,7 +26,8 @@ struct ChatView: View {
     /// the bottom (`dropHistoryIfFollowing`): only after a second there, since dropping them the
     /// moment the bottom was touched made the scroll jumpy.
     @State private var history: [ChatItem] = []
-    @State private var historyExhausted = false
+    /// Where paging found nothing older, kept against the item it paged before (`PagingEnd`).
+    @State private var pagingEnd = ChatHistory.PagingEnd()
     @State private var loadingHistory = false
     /// Bumped by a clear: a page read before it must not land after it.
     @State private var clearEpoch = 0
@@ -150,7 +151,9 @@ struct ChatView: View {
             .onChange(of: model.sessions.chatClearCounts[session.id]) {
                 clearEpoch += 1
                 history = []
-                historyExhausted = true
+                // Not an end: past 30 post-clear items the first ones leave the live window and are
+                // paged back (`page` itself never goes past the cut).
+                pagingEnd.reset()
                 loadingHistory = false
                 pendingPrepend = nil
                 position.scrollTo(edge: .bottom)
@@ -207,7 +210,9 @@ struct ChatView: View {
         guard !loadingHistory, !historyExhausted, let sid = session.claudeSessionID else { return }
         loadingHistory = true
         let epoch = clearEpoch
-        let cursor = (history.first ?? chat.items.first)?.ts
+        let first = history.first ?? chat.items.first
+        let cursor = first?.ts
+        let cursorID = first?.id
         let base = model.sessions.supportDir
         let transcript = session.transcriptPath
         let tools = session.backend.isACP
@@ -218,7 +223,11 @@ struct ChatView: View {
                 guard epoch == clearEpoch else { return }   // cleared meanwhile: this page is from before the cut
                 loadingHistory = false
                 // No transcript yet (claude hasn't written it): not the end, just not ready.
-                historyExhausted = !page.hasMore && transcript != nil
+                if !page.hasMore, transcript != nil {
+                    pagingEnd.reached(before: page.items.first?.id ?? cursorID)
+                } else {
+                    pagingEnd.reset()
+                }
                 guard !page.items.isEmpty else { return }
                 if opening {
                     history = page.items + history
@@ -242,9 +251,15 @@ struct ChatView: View {
                                             atBottom: isAtBottom,
                                             paging: loadingHistory || pendingPrepend != nil) else { return }
         history = []
-        historyExhausted = false
+        pagingEnd.reset()
         model.sessions.setChatAnchor(session.id, ts: nil)
         position.scrollTo(edge: .bottom)
+    }
+
+    /// Nothing older than what is shown now. Against the CURRENT first item: while no history is
+    /// loaded that is the live window's, which slides as the agent writes.
+    private var historyExhausted: Bool {
+        pagingEnd.isReached(cursor: (history.first ?? chat.items.first)?.id)
     }
 
     /// The first thing shown is a clear notice: it is the beginning, and says so itself.

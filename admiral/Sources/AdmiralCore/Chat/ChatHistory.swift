@@ -87,6 +87,20 @@ public enum ChatHistory {
         historyCount > 0 && !paging && atBottom && liveCount >= pageSize
     }
 
+    /// Where paging found nothing older. That end belongs to the item it paged before (the
+    /// history's first item, or the live window's while no history is loaded): a short live window
+    /// slides once the agent writes more than a page, and what slides off its top is older than the
+    /// new first item, so it can be paged back in.
+    public struct PagingEnd: Equatable, Sendable {
+        /// Outer nil: no end found. `.some(nil)`: found before nothing (no item yet).
+        private var before: Int??
+        public init() {}
+        public mutating func reached(before cursor: Int?) { before = .some(cursor) }
+        public mutating func reset() { before = nil }
+        /// Nothing older than `cursor` (the item the next page would be read before).
+        public func isReached(cursor: Int?) -> Bool { before == .some(cursor) }
+    }
+
     /// History, then the live window, with an item both hold shown once (the live copy: it is
     /// the newer read).
     public static func merged(history: [ChatItem], live: [ChatItem]) -> [ChatItem] {

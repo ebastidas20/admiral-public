@@ -60,6 +60,40 @@ final class ChatHistoryAnchorTests: XCTestCase {
         XCTAssertEqual(shown.map(\.id), ids(11...140), "each event exactly once, in order")
     }
 
+    /// A tab opened short: paging before its first item finds nothing, and that end belongs to that
+    /// item. Once the live window slides past it, the items that left it can be paged back.
+    func testAnEmptyFirstPageEndsOnlyBeforeThatFirstItem() throws {
+        write(1...10)
+        var end = ChatHistory.PagingEnd()
+        let opening = live(after: nil).items
+        let first = try XCTUnwrap(opening.first)
+        let empty = ChatHistory.page(base: dir, session: session, transcriptPath: path, before: first.ts)
+        XCTAssertTrue(empty.items.isEmpty)
+        XCTAssertFalse(empty.hasMore)
+        end.reached(before: first.id)
+        XCTAssertTrue(end.isReached(cursor: first.id))
+
+        append((11...100).map { line($0) }.joined(separator: "\n") + "\n")
+        let slid = live(after: nil).items
+        XCTAssertEqual(slid.map(\.id), ids(71...100))
+        let cursor = try XCTUnwrap(slid.first)
+        XCTAssertFalse(end.isReached(cursor: cursor.id), "the end was before item 1, not before item 71")
+        let older = ChatHistory.page(base: dir, session: session, transcriptPath: path, before: cursor.ts)
+        XCTAssertEqual(older.items.map(\.id), ids(41...70))
+
+        end.reset()
+        XCTAssertFalse(end.isReached(cursor: first.id))
+    }
+
+    /// Nothing at all yet: the end found before nothing is not an end once an item arrives.
+    func testAnEndBeforeNothingIsNotAnEndBeforeTheFirstItem() {
+        var end = ChatHistory.PagingEnd()
+        XCTAssertFalse(end.isReached(cursor: nil))
+        end.reached(before: nil)
+        XCTAssertTrue(end.isReached(cursor: nil))
+        XCTAssertFalse(end.isReached(cursor: -1))
+    }
+
     func testNoAnchorIsTheNewest30() {
         write(1...140)
         XCTAssertEqual(live(after: nil).items.map(\.id), ids(111...140))
