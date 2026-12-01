@@ -124,6 +124,9 @@ struct AdmiralCommands: Commands {
             }
             .keyboardShortcut("a", modifiers: [.command, .shift])
             .disabled(model.selectedGroup != nil)
+            Button("Clear Chat") { model.clearSelectedChat() }
+                .keyboardShortcut("k", modifiers: .command)
+                .disabled(!model.selectedShowsChat)
             Divider()
             Button("Delete Selected…") { model.deleteKeyCommand() }
                 .keyboardShortcut(.delete, modifiers: .command)

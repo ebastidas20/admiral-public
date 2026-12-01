@@ -24,6 +24,8 @@ public enum ChatHistory {
     /// writes it as an `attachment`, which no other reader takes for a message).
     public static let noticeField = "admiralNotice"
     public static let clearedNotice = "Conversation cleared"
+    /// What Chat shows for the user's own Clear Chat (a ledger `.cleared`).
+    public static let chatClearedNotice = "Chat cleared"
     /// How much of the transcript the live window parses each refresh.
     public static let liveTailLines = 800
 
@@ -107,13 +109,23 @@ public enum ChatHistory {
         return Page(items: Array(older.suffix(limit)), hasMore: older.count > limit)
     }
 
-    /// `timeline` of what follows the transcript's last clear marker (itself kept, as the notice):
-    /// older transcript events and ledger events from before it are dropped.
+    /// `timeline` of what follows the last clear: the transcript's marker (an ACP `/clear`; kept, as
+    /// the notice) or the user's Clear Chat in the ledger (a notice stands in for it), whichever is
+    /// later. Older transcript events and ledger events are dropped.
     static func timeline(sinceClear transcript: [ChatEvent], ledger: [ChatEvent]) -> [ChatEvent] {
-        guard let i = transcript.lastIndex(where: { $0.kind == .notice && $0.cleared }),
-              let cut = date(transcript[i].ts) else { return timeline(transcript: transcript, ledger: ledger) }
-        return timeline(transcript: Array(transcript[i...]),
-                        ledger: ledger.filter { (date($0.ts) ?? .distantPast) >= cut })
+        let marker = transcript.lastIndex(where: { $0.kind == .notice && $0.cleared })
+        let markerAt = marker.flatMap { date(transcript[$0].ts) }
+        let userClear = ledger.last(where: { $0.kind == .cleared })
+        let userAt = userClear.flatMap { date($0.ts) }
+        if let userClear, let userAt, markerAt.map({ userAt > $0 }) ?? true {
+            var notice = ChatEvent(ts: userClear.ts, kind: .notice, text: chatClearedNotice, id: userClear.id)
+            notice.cleared = true
+            func later(_ event: ChatEvent) -> Bool { (date(event.ts) ?? .distantPast) > userAt }
+            return timeline(transcript: [notice] + transcript.filter(later), ledger: ledger.filter(later))
+        }
+        guard let marker, let markerAt else { return timeline(transcript: transcript, ledger: ledger) }
+        return timeline(transcript: Array(transcript[marker...]),
+                        ledger: ledger.filter { (date($0.ts) ?? .distantPast) >= markerAt })
     }
 
     /// Merge the two sources into one time-ordered stream (see the type's comment for who

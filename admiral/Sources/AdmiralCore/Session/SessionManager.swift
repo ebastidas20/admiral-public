@@ -18,6 +18,9 @@ public final class SessionManager: ObservableObject {
     @Published public private(set) var conversations: [UUID: Conversation] = [:]
     /// Each session's chat (its ledger, folded) — what the Chat view draws.
     @Published public private(set) var chats: [UUID: ChatTranscript] = [:]
+    /// How many times each tab's chat was cleared this run (`clearChat`): its Chat view watches
+    /// this to drop the history it had paged in.
+    @Published public private(set) var chatClearCounts: [UUID: Int] = [:]
     /// The selected tab's Activity panel (`ChatActivity`), newest first. Read only while the
     /// panel is open (`refreshActivity`).
     @Published public private(set) var activity: [UUID: [ActivityEntry]] = [:]
@@ -1110,6 +1113,19 @@ public final class SessionManager: ObservableObject {
     public func setChatAnchor(_ tab: UUID, ts: String?) {
         guard chatAnchors[tab] != ts, sessions.contains(where: { $0.id == tab }) else { return }
         chatAnchors[tab] = ts
+        refreshChat(tab)
+    }
+
+    /// Clear Chat: hide everything in this tab's Chat window. A `.cleared` line appended to the
+    /// ledger is the whole record (it survives a relaunch); nothing is sent to the agent and the
+    /// transcript is not touched. The tab's live chat and anchor are dropped so the next refresh
+    /// redraws from the cut.
+    public func clearChat(_ tab: UUID) {
+        guard let sid = sessions.first(where: { $0.id == tab })?.claudeSessionID else { return }
+        ChatLedger.append(ChatEvent(ts: Self.acpChatTimestamp(), kind: .cleared), base: supportDir, session: sid)
+        chats[tab] = nil
+        chatAnchors[tab] = nil
+        chatClearCounts[tab, default: 0] += 1
         refreshChat(tab)
     }
 

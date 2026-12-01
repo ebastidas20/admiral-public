@@ -155,6 +155,8 @@ struct CommandPalette: View {
             .init(title: model.showActivityPanel ? "Hide Activity" : "Show Activity",
                   shortcut: Shortcuts.toggleActivity,
                   icon: "list.bullet.rectangle") { model.showActivityPanel.toggle() },
+            .init(title: "Clear Chat", shortcut: Shortcuts.clearChat, icon: "eraser",
+                  disabled: !model.selectedShowsChat) { model.clearSelectedChat() },
             .init(title: "Cycle Appearance", shortcut: Shortcuts.cycleAppearance,
                   icon: "circle.lefthalf.filled") { model.cycleTheme() },
             .init(title: "Settings", shortcut: Shortcuts.settings, icon: "gearshape") { model.openSettings() },

@@ -1731,6 +1731,16 @@ final class AppModel: ObservableObject {
         viewModeCache[sid] = mode
     }
 
+    /// Chat is what the selected tab is showing, so Clear Chat has a window to clear.
+    var selectedShowsChat: Bool { selectedHasChat && selectedViewMode == .chat }
+
+    /// ⌘K: hide everything in the selected tab's Chat window. The agent is not told and the
+    /// transcript is not touched (`SessionManager.clearChat`).
+    func clearSelectedChat() {
+        guard selectedShowsChat, let id = sessions.selectedID else { return }
+        sessions.clearChat(id)
+    }
+
     func toggleViewMode() {
         guard let session = sessions.selectedSession, selectedCanToggleView else { return }
         setViewMode(viewMode(for: session) == .chat ? .terminal : .chat, for: session)

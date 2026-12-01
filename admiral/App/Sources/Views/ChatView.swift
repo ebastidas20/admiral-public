@@ -28,6 +28,8 @@ struct ChatView: View {
     @State private var history: [ChatItem] = []
     @State private var historyExhausted = false
     @State private var loadingHistory = false
+    /// Bumped by a clear: a page read before it must not land after it.
+    @State private var clearEpoch = 0
     /// The latest scroll geometry: where the reader is, and how tall the content is.
     @State private var viewportTop: CGFloat = 0
     @State private var contentHeight: CGFloat = 0
@@ -143,6 +145,16 @@ struct ChatView: View {
                 }
             }
             .onChange(of: session.transcriptPath) { fillIfShort() }
+            // Clear Chat: the history paged in is from before the cut, and paging can't go past it.
+            // (`clearChat` already reset the anchor.)
+            .onChange(of: model.sessions.chatClearCounts[session.id]) {
+                clearEpoch += 1
+                history = []
+                historyExhausted = true
+                loadingHistory = false
+                pendingPrepend = nil
+                position.scrollTo(edge: .bottom)
+            }
             .onChange(of: isWorking) { followTail() }
             .onAppear {
                 position.scrollTo(edge: .bottom)
@@ -194,6 +206,7 @@ struct ChatView: View {
     private func loadOlder(opening: Bool = false) {
         guard !loadingHistory, !historyExhausted, let sid = session.claudeSessionID else { return }
         loadingHistory = true
+        let epoch = clearEpoch
         let cursor = (history.first ?? chat.items.first)?.ts
         let base = model.sessions.supportDir
         let transcript = session.transcriptPath
@@ -202,6 +215,7 @@ struct ChatView: View {
             let page = ChatHistory.page(
                 base: base, session: sid, transcriptPath: transcript, before: cursor, tools: tools)
             await MainActor.run {
+                guard epoch == clearEpoch else { return }   // cleared meanwhile: this page is from before the cut
                 loadingHistory = false
                 // No transcript yet (claude hasn't written it): not the end, just not ready.
                 historyExhausted = !page.hasMore && transcript != nil
@@ -233,10 +247,16 @@ struct ChatView: View {
         position.scrollTo(edge: .bottom)
     }
 
+    /// The first thing shown is a clear notice: it is the beginning, and says so itself.
+    private var startsAtClear: Bool {
+        guard case let .notice(_, text, _)? = items.first else { return false }
+        return text == ChatHistory.chatClearedNotice || text == ChatHistory.clearedNotice
+    }
+
     @ViewBuilder private var historyHeader: some View {
         if loadingHistory {
             HStack { Spacer(); ProgressView().controlSize(.small); Spacer() }
-        } else if historyExhausted, !items.isEmpty {
+        } else if historyExhausted, !items.isEmpty, !startsAtClear {
             Text("Beginning of conversation")
                 .font(.system(size: 11)).foregroundStyle(Theme.secondaryText)
                 .frame(maxWidth: .infinity)

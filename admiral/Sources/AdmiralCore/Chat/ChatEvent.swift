@@ -34,6 +34,9 @@ public struct ChatEvent: Codable, Equatable, Sendable {
         /// A tool call and, once it ended, its result — read from an ACP tab's transcript
         /// (`ChatHistory`'s `tools`), never written to the ledger. Carries `tool`.
         case tool
+        /// The user cleared this tab's Chat window (`SessionManager.clearChat`): nothing older is
+        /// shown. Hides only; the agent and the transcript are untouched.
+        case cleared
     }
 
     public var ts: String
