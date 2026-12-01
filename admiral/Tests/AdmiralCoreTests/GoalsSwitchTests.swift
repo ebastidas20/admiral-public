@@ -63,4 +63,13 @@ final class GoalsSwitchTests: XCTestCase {
         let off = await stop()
         XCTAssertNil(off, off ?? "")
     }
+
+    func testOffAnotherFeaturesPromptContextStillGoesOut() throws {
+        GoalsSwitch.set(false, base: base)
+        let payload = Data(#"{"hook_event_name":"UserPromptSubmit","session_id":"\#(sid)","prompt":"go"}"#.utf8)
+        let out = try XCTUnwrap(GoalsReminder.promptJSON(payload: payload, base: base, prepending: "GROUP CONTEXT"))
+        XCTAssertTrue(out.contains("GROUP CONTEXT"), out)
+        XCTAssertFalse(out.contains("ADMIRAL GOALS"), out)
+        XCTAssertFalse(out.contains("systemMessage"), out)
+    }
 }

@@ -1026,7 +1026,8 @@ struct ChatComposer: View {
         }
         .onAppear {
             let saved = model.composerDrafts.draft(for: session.id)
-            text = saved.text.isEmpty ? initialText : saved.text
+            // A non-empty initialText is probe-only and wins over a saved draft.
+            text = initialText.isEmpty ? saved.text : initialText
             attachments = saved.attachments
             focused = true
         }
