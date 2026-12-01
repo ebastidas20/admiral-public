@@ -796,8 +796,10 @@ public final class AcpSessionController: SessionDriver {
 /// mapped back into the form's `content`.
 ///
 /// Fields: the schema's `required` keys in their listed order, then the rest by name (a JSON
-/// object has no order). Each field is one question: header = `title` ?? key, question =
-/// `description` ?? `title` ?? the form's `message`.
+/// object has no order). Each field is one question: header = `title` ?? key. The form's
+/// `message` (trimmed; blank = none) is the first field's question, asked once; every other
+/// question is its field's `description` ?? `title` ?? key. A field's `description`, when it is not
+/// already the question, is the question's `detail` (secondary text under it).
 /// - `oneOf`/`anyOf` `{const,title}` → options labelled by title, answered with the const.
 /// - `enum` (+ optional `enumNames`) → options, answered with the enum value.
 /// - `array` → multi-select over `items`' choices; the card joins picks with ", ", split back.

@@ -306,10 +306,13 @@ exactly what `commission` injected, then remove it. Use a scratch dir under your
   merged into the reply or the Stop text) are `ChatItem.hook`: activity, like tool calls.
   Settings → Chat "Show tool calls in the conversation" (default on, profile-aware
   `admiral.chat.showToolCalls`, decided only in `ChatRows`) folds each run into one "n tool
-  calls" row. The **Activity** panel (⇧⌘A, beside Footprint, tabs only) lists every call with
-  status, duration and output, plus every hook notice, for PTY and ACP tabs alike
+  calls" row. The **Activity** panel (⇧⌘A, beside Footprint, tabs only) lists every call in the
+  transcript with status, duration and output, plus every hook notice, for PTY and ACP tabs alike
   (`ChatActivity` via `SessionManager.activity`, read only while open and when the transcript
-  changed). A question with several parts opens the one-at-a-time overlay (`AskOverlay`,
+  changed). On an ACP tab with AIR a subagent is one synthetic `Agent` call there (and a Chat tool
+  card), which the mirror writes from `subagent_spawned` / `subagent_state_update`; the subagent's
+  own calls are not in the mirror, so not in Activity or Chat — they are its background row's
+  activity, gone when the row goes. A question with several parts opens the one-at-a-time overlay (`AskOverlay`,
   `AskDraft.usesOverlay`). Cancel replies `cancel` to the oldest ACP elicitation, or closes a
   PTY card without typing. Answers are recorded on the card through a ledger `.answered`
   written **before** the driver call. The **background strip** above the
@@ -319,11 +322,14 @@ exactly what `commission` injected, then remove it. Use a scratch dir under your
   on the tick), an ACP tab's from claude-agent-acp's `_meta.claudeCode` (`AcpUpdate.claudeTool`,
   `AcpBackgroundTracker`), plus the AIR lifecycle updates Admiral asks for at initialize:
   `subagent_*` / `async_task_*` start and end rows, and a subagent's own session id carries its
-  calls (`onChildUpdate` → `applyChild`: its activity, never the mirror or timeline; its edits and
-  git writes still reach PostToolUse through `onChildToolCall`, never a turn hook).
+  calls (`onChildUpdate` → `applyChild`: its activity and the tab's `lastActivityAt`, so the idle
+  reaper keeps a scratch tab while it works; never the mirror or timeline; its edits and git writes
+  still reach PostToolUse through `onChildToolCall`, never a turn hook; a `session/load` replay's
+  child updates are dropped).
   It shows only what was reported: tokens at a PTY subagent's end, never on ACP; an ACP
   background task's end is never inferred (the wake turn's `runId` names no task), so without
-  AIR those rows say "started … ago" and can be dismissed (`backgroundDismissed`). Ended rows
+  AIR those rows say "started … ago". Every running ACP row, AIR's included, can be dismissed
+  (`BackgroundItem.dismissable`, `BackgroundWork.canDismiss`, `backgroundDismissed`). Ended rows
   linger 8 s (`BackgroundWork`, `needsClock`). A row opens its activity
   (`SessionManager.backgroundActivity`). **The chat
   ledger**, `<base>/chat/<session_id>.jsonl`, adds only what the transcript can't say:

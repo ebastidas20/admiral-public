@@ -51,6 +51,11 @@ public enum ChatHistory {
         var transcript = transcriptPath.map {
             transcriptRead(path: $0, tail: liveTailLines, tools: tools, lineCount: lineCount)
         } ?? EventsRead(events: [], whole: true)
+        // Only the ledger's tail, even for the clear cut: a Clear Chat (`.cleared`) that has fallen
+        // out of it is followed by more ledger lines than the tail holds (400), and each ledger line
+        // (a typed prompt, a Stop reply, a question, a permission prompt) comes with transcript lines
+        // of its own, so the transcript's tail has moved past the clear as well: nothing older than
+        // the clear is in this read to be hidden.
         var ledger = ChatLedger.readTail(base: base, session: session)
         if let cut {
             if let path = transcriptPath, !transcript.reaches(before: cut) {

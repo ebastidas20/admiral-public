@@ -8,8 +8,10 @@ public enum AcpClient {
     /// `_meta.jetbrains.air` opts in to claude-agent-acp's AIR extension, the only way it reports
     /// background work ending: `subagent_spawned` / `subagent_state_update` (`nativeSubagentSessions`)
     /// and `async_task_spawned` / `async_task_state_update` (`asyncTasks`). Without it a background
-    /// subagent or command never signals its end (probe4-air-both.log vs probe1.log, 0.100.0). An agent
-    /// that does not know the key ignores it.
+    /// subagent or command never signals its end: probed on claude-agent-acp 0.100.0, the same prompt
+    /// ran without the key (no end for either) and with it (both ended); the replays are
+    /// `AcpProbeLogs.plain` and `AcpProbeLogs.air` in the tests. An agent that does not know the key
+    /// ignores it.
     public static func initializeParams() -> JSONValue {
         .object([
             "protocolVersion": .number(1),
