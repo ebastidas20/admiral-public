@@ -8,7 +8,7 @@ import AdmiralCore
 /// events, waits through several refreshes of the kind the app's 1 s tick makes, and asks the
 /// window for `copy:` — what lands on the pasteboard is what was selected. Then the same in an
 /// Expand window (`ExpandedMessageView`, the same renderer). The pasteboard is
-/// restored afterwards. Writes `<dir>/proof.txt` and exits 1 on any FAIL. Run it isolated
+/// restored before exit, on every path. Writes `<dir>/proof.txt` and exits 1 on any FAIL. Run it isolated
 /// (`ADMIRAL_SUPPORT_DIR` + a unique `ADMIRAL_PROFILE`), launched with `open -n` so it starts
 /// frontmost: drags only reach an active app's key window. A drag made while another app holds
 /// the focus is a SKIP, and the run is then INCONCLUSIVE (exit 2), never a PASS.
@@ -19,7 +19,20 @@ extension AppModel {
             func check(_ name: String, _ ok: Bool, _ detail: String) {
                 lines.append("\(ok ? "PASS" : "FAIL")  \(name) — \(detail)")
             }
+            // The probe copies through the real general pasteboard (no isolation reaches it): keep
+            // everything on it now, every type of every item, and put it back in `finish` — every
+            // path ends in `exit`, which runs no `defer`.
+            let board = NSPasteboard.general
+            let saved: [NSPasteboardItem] = (board.pasteboardItems ?? []).map { item in
+                let copy = NSPasteboardItem()
+                for type in item.types {
+                    if let data = item.data(forType: type) { copy.setData(data, forType: type) }
+                }
+                return copy
+            }
             func finish() -> Never {
+                board.clearContents()
+                if !saved.isEmpty { board.writeObjects(saved) }
                 let failed = lines.contains { $0.hasPrefix("FAIL") }
                 let skipped = lines.contains { $0.hasPrefix("SKIP") }
                 lines.insert("chat-selection: \(failed ? "FAIL" : skipped ? "INCONCLUSIVE" : "PASS")", at: 0)
@@ -63,12 +76,6 @@ extension AppModel {
                 objectWillChange.send()
             }
 
-            let board = NSPasteboard.general
-            let saved = board.string(forType: .string)
-            defer {
-                board.clearContents()
-                if let saved { board.setString(saved, forType: .string) }
-            }
             /// `copy:` up the responder chain of `window` — of that window even when another app is
             /// in front (macOS may refuse this one activation then).
             @MainActor func copied(_ window: NSWindow) -> String {
@@ -178,7 +185,8 @@ extension AppModel {
                     }
                     let now = copied(window)
                     check("\(name) selects by dragging", now.contains(block.expect),
-                          "copied \"\(now.prefix(80))\" from \(NSStringFromRect(rect)), key \(window.isKeyWindow && NSApp.isActive)")
+                          "copied \"\(now.prefix(80))\" from \(NSStringFromRect(rect)), "
+                              + "key \(window.isKeyWindow && NSApp.isActive)")
                     for _ in 0..<3 {
                         refreshLikeTick()
                         try? await Task.sleep(for: .milliseconds(1000))
@@ -196,8 +204,12 @@ extension AppModel {
                 if let from = frame(of: "Alpha paragraph"), let to = frame(of: "charlie") {
                     drag(from: NSPoint(x: from.minX + 2, y: from.maxY - 8), to: NSPoint(x: to.maxX - 2, y: to.midY))
                     try? await Task.sleep(for: .milliseconds(400))
-                    lines.append("info  \(place): paragraph → code block drag copied \""
-                        + copied(window).prefix(120).replacingOccurrences(of: "\n", with: "⏎") + "\"")
+                    if NSApp.isActive, window.isKeyWindow {
+                        lines.append("info  \(place): paragraph → code block drag copied \""
+                            + copied(window).prefix(120).replacingOccurrences(of: "\n", with: "⏎") + "\"")
+                    } else {
+                        lines.append("info  \(place): cross-block drag not made — the window is not key")
+                    }
                 }
                 if let view = window.contentView,
                    let rep = view.bitmapImageRepForCachingDisplay(in: view.bounds) {

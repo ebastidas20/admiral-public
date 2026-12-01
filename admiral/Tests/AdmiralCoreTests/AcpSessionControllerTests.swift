@@ -629,18 +629,26 @@ final class AcpSessionControllerTests: XCTestCase {
     /// field's description is kept as secondary text, never in its place. With no message, the
     /// description is the question.
     func testElicitationMessageIsTheQuestionAndDescriptionIsKept() throws {
-        func form(message: String?) throws -> AcpElicitationForm {
+        func form(message: String?, extraField: Bool = false) throws -> AcpElicitationForm {
+            var properties: [String: JSONValue] = [
+                "env": .object([
+                    "type": .string("string"), "title": .string("Target"),
+                    "description": .string("Production is frozen until Friday."),
+                    "enum": .array([.string("staging"), .string("production")]),
+                ]),
+            ]
+            if extraField {
+                properties["seed"] = .object([
+                    "type": .string("boolean"), "title": .string("Seed"),
+                    "description": .string("Load the demo data afterwards?"),
+                ])
+            }
             var params: [String: JSONValue] = [
                 "mode": .string("form"),
                 "requestedSchema": .object([
                     "type": .string("object"),
-                    "properties": .object([
-                        "env": .object([
-                            "type": .string("string"), "title": .string("Target"),
-                            "description": .string("Production is frozen until Friday."),
-                            "enum": .array([.string("staging"), .string("production")]),
-                        ]),
-                    ]),
+                    "properties": .object(properties),
+                    "required": .array([.string("env")]),
                 ]),
             ]
             if let message { params["message"] = .string(message) }
@@ -654,6 +662,18 @@ final class AcpSessionControllerTests: XCTestCase {
         let none = try form(message: nil)
         XCTAssertEqual(none.questions.map(\.question), ["Production is frozen until Friday."])
         XCTAssertEqual(none.questions.map(\.detail), [nil])
+        // Whitespace alone is no message.
+        let blank = try form(message: "  \n\t ")
+        XCTAssertEqual(blank.questions.map(\.question), ["Production is frozen until Friday."])
+        XCTAssertEqual(blank.questions.map(\.detail), [nil])
+
+        // Several fields: the message once, as the first field's question; each later field asks
+        // with its own description — the message is not repeated on every step.
+        let two = try form(message: "Which environment should the migration run against first?", extraField: true)
+        XCTAssertEqual(two.questions.map(\.question), [
+            "Which environment should the migration run against first?", "Load the demo data afterwards?"])
+        XCTAssertEqual(two.questions.map(\.detail), ["Production is frozen until Friday.", nil])
+        XCTAssertEqual(two.questions.map(\.header), ["Target", "Seed"])
 
         // The detail survives the ledger round trip the card is drawn from.
         let decoded = try JSONDecoder().decode(AskQuestion.self, from: JSONEncoder().encode(both.questions[0]))
@@ -693,8 +713,9 @@ final class AcpSessionControllerTests: XCTestCase {
         await until("question surfaced") { questions.count == 1 }
         let asked = questions[0]
         XCTAssertEqual(asked.map(\.header), ["DB", "Checks", "Force", "Notes"])
-        // The message is the question on every field; a description rides under it.
-        XCTAssertEqual(asked.map(\.question), Array(repeating: "Pick a database", count: 4))
+        // The message is asked once, by the first field (its description under it); the others
+        // ask with their own title.
+        XCTAssertEqual(asked.map(\.question), ["Pick a database", "Checks", "Force", "Notes"])
         XCTAssertEqual(asked.map(\.detail), ["Which DB?", nil, nil, nil])
         XCTAssertEqual(asked[0].options.map(\.label), ["Postgres", "MySQL"])
         XCTAssertTrue(asked[1].multiSelect)
