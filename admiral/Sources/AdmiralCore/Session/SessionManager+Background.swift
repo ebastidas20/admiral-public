@@ -18,8 +18,8 @@ extension SessionManager {
     func acpTrackChild(_ id: UUID, _ session: String, _ events: [AcpUpdate]) {
         guard sessions.contains(where: { $0.id == id }) else { return }
         var changed = false
-        for event in events where acpBackground[id, default: AcpBackgroundTracker()].applyChild(session, event) {
-            changed = true
+        for event in events {
+            changed = acpBackground[id, default: AcpBackgroundTracker()].applyChild(session, event) || changed
         }
         if changed { acpScheduleBackgroundPublish(id) }
     }

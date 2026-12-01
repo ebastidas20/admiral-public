@@ -12,6 +12,7 @@ import Foundation
 /// | `end_turn` | `Stop` → a block's `reason` is the follow-up prompt |
 /// | an `edit` tool call completed, with locations | `PostToolUse` (`Edit`, per path) |
 /// | an `execute` tool call completed | `PostToolUse` (`Bash`, its command) |
+/// | either, on a subagent's own session (AIR) | `PostToolUse`, as above (`onChildToolCall`) |
 /// | `compaction_update` | `SessionStart` `source: "compact"` |
 ///
 /// `session_id` is the tab's local `claudeSessionID` (what goals and the reminder marker key
@@ -25,6 +26,9 @@ public struct AcpHookAdapter: AcpTurnHooks {
     private let runner: CommandRunner?
     private let transcriptPath: String?
     private let edits: EditTracker
+    /// Each subagent's calls, by its session id (a re-wake's `:generation:N` dropped): its own
+    /// shell, so its `cd`s never move the tab's.
+    private let childEdits: ChildEdits
 
     public init(base: URL, token: String, sessionID: String, cwd: String, runner: CommandRunner?,
                 transcriptPath: String? = nil) {
@@ -35,6 +39,7 @@ public struct AcpHookAdapter: AcpTurnHooks {
         self.runner = runner
         self.transcriptPath = transcriptPath
         self.edits = EditTracker(tabCwd: cwd)
+        self.childEdits = ChildEdits(tabCwd: cwd)
     }
 
     /// UserPromptSubmit: returns the prompt text to send (additionalContext prepended, separated by "\n\n").
@@ -61,6 +66,15 @@ public struct AcpHookAdapter: AcpTurnHooks {
     /// The agent's shell keeps its `cd` between calls, so an `execute` starts where the last
     /// completed one left it — that is the payload's `cwd`.
     public func onToolCall(_ update: AcpUpdate) async {
+        await record(update, in: edits)
+    }
+
+    /// A subagent's call (AIR: on its own session): the same PostToolUse, in its own shell.
+    public func onChildToolCall(_ session: String, _ update: AcpUpdate) async {
+        await record(update, in: childEdits.tracker(AcpBackgroundTracker.subagentRow(session)))
+    }
+
+    private func record(_ update: AcpUpdate, in edits: EditTracker) async {
         guard let runner else { return }
         let records: [EditTracker.Record]
         switch update {
@@ -107,6 +121,24 @@ public struct AcpHookAdapter: AcpTurnHooks {
 
     private static func object(_ json: String?) -> [String: Any]? {
         json.flatMap { (try? JSONSerialization.jsonObject(with: Data($0.utf8))) as? [String: Any] }
+    }
+}
+
+/// One `EditTracker` per subagent session, each starting in the tab folder.
+private final class ChildEdits: @unchecked Sendable {
+    private let lock = NSLock()
+    private var trackers: [String: EditTracker] = [:]
+    private let tabCwd: String
+
+    init(tabCwd: String) { self.tabCwd = tabCwd }
+
+    func tracker(_ session: String) -> EditTracker {
+        lock.withLock {
+            if let known = trackers[session] { return known }
+            let made = EditTracker(tabCwd: tabCwd)
+            trackers[session] = made
+            return made
+        }
     }
 }
 

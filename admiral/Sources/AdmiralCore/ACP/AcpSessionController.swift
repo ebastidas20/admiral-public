@@ -8,7 +8,14 @@ public protocol AcpTurnHooks: Sendable {
     /// Called on `end_turn` with the turn's accumulated reply; non-nil is sent as the next prompt.
     func afterTurn(lastAssistantMessage: String) async -> String?
     func onToolCall(_ update: AcpUpdate) async
+    /// A tool call on a subagent's own session (AIR `nativeSubagentSessions`): the PostToolUse
+    /// arm only, as `onToolCall` is for the tab's calls. `session`: the subagent's session id.
+    func onChildToolCall(_ session: String, _ update: AcpUpdate) async
     func onCompaction() async
+}
+
+public extension AcpTurnHooks {
+    func onChildToolCall(_ session: String, _ update: AcpUpdate) async {}
 }
 
 /// Drives one ACP tab: the handshake, the turn, the client-side queue / steering, and the
@@ -60,7 +67,8 @@ public final class AcpSessionController: SessionDriver {
         var update: (_ event: AcpUpdate, _ replayed: Bool) -> Void
         /// Live updates on another session id: a subagent's own session (AIR
         /// `nativeSubagentSessions`), whose calls are that subagent's activity. They never reach
-        /// the tab's mirror, timeline, config options or hooks. A replay's are dropped.
+        /// the tab's mirror, timeline or config options; of the hooks, only their tool calls go
+        /// to `onChildToolCall` (PostToolUse). A replay's are dropped.
         var onChildUpdate: (_ sessionID: String, _ updates: [AcpUpdate]) -> Void
         /// The agent's config options changed: fired right after `sessionStarted`, after every
         /// `setConfigOption`, and on `config_option_update` / `current_mode_update`.
@@ -561,7 +569,18 @@ public final class AcpSessionController: SessionDriver {
     private func notification(_ method: String, _ params: JSONValue) {
         guard method == "session/update", let decoded = AcpUpdate.decode(params), let own = acpSessionID else { return }
         guard decoded.sessionID == own else {
-            if !replaying { events.onChildUpdate(decoded.sessionID, decoded.updates) }
+            guard !replaying else { return }
+            events.onChildUpdate(decoded.sessionID, decoded.updates)
+            // A subagent's edits and git writes are the tab's touched repos, as before AIR
+            // moved its calls to its own session — that arm only, never a turn hook.
+            guard let hooks else { return }
+            let session = decoded.sessionID
+            for update in decoded.updates {
+                switch update {
+                case .toolCall, .toolCallUpdate: Task { await hooks.onChildToolCall(session, update) }
+                default: break
+                }
+            }
             return
         }
         // One notification can carry several updates (a tool call's terminal output rides on its `_meta`).

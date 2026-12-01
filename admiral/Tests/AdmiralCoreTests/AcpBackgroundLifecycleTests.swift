@@ -1,22 +1,41 @@
 import XCTest
 @testable import AdmiralCore
 
-/// Records the tool call ids `onToolCall` sees.
+/// Records what each hook sees: the tool call ids of `onToolCall` and `onChildToolCall`, and
+/// how many prompts and turn ends went through.
 private final class ToolCallHooks: AcpTurnHooks, @unchecked Sendable {
     private let lock = NSLock()
     private var _ids: [String] = []
+    private var _childIDs: [String] = []
+    private var _prompts = 0
+    private var _stops = 0
     var ids: [String] { lock.withLock { _ids } }
+    var childIDs: [String] { lock.withLock { _childIDs } }
+    var prompts: Int { lock.withLock { _prompts } }
+    var stops: Int { lock.withLock { _stops } }
 
-    func beforePrompt(_ text: String) async -> String { text }
-    func afterTurn(lastAssistantMessage: String) async -> String? { nil }
+    func beforePrompt(_ text: String) async -> String {
+        lock.withLock { _prompts += 1 }
+        return text
+    }
+    func afterTurn(lastAssistantMessage: String) async -> String? {
+        lock.withLock { _stops += 1 }
+        return nil
+    }
     func onToolCall(_ update: AcpUpdate) async {
-        switch update {
-        case let .toolCall(id, _, _, _, _, _), let .toolCallUpdate(id, _, _, _, _, _):
-            lock.withLock { _ids.append(id) }
-        default: break
-        }
+        if let id = Self.id(update) { lock.withLock { _ids.append(id) } }
+    }
+    func onChildToolCall(_ session: String, _ update: AcpUpdate) async {
+        if let id = Self.id(update) { lock.withLock { _childIDs.append(id) } }
     }
     func onCompaction() async {}
+
+    private static func id(_ update: AcpUpdate) -> String? {
+        switch update {
+        case let .toolCall(id, _, _, _, _, _), let .toolCallUpdate(id, _, _, _, _, _): id
+        default: nil
+        }
+    }
 }
 
 /// Real claude-agent-acp sessions (`AcpProbeLogs`) replayed through `AcpUpdate.decode`, the
@@ -48,6 +67,9 @@ final class AcpBackgroundLifecycleTests: XCTestCase {
         var steps: [Step]
         var mirror: String
         var hookIDs: [String]
+        var childHookIDs: [String]
+        var prompts: Int
+        var stops: Int
     }
 
     private static func date(_ t: Double) -> Date { Date(timeIntervalSince1970: 1_000_000 + t) }
@@ -100,9 +122,30 @@ final class AcpBackgroundLifecycleTests: XCTestCase {
                 await until("the update at \(t) is handed on") { steps.count > before }
             }
         }
+        // Each hook call runs in its own Task: let them land before reading.
+        await until("the hooks saw the calls") { hooks.ids.count + hooks.childIDs.count >= toolUpdates(steps) }
         controller.terminate()
         let text = (try? String(contentsOf: mirrorURL, encoding: .utf8)) ?? ""
-        return Replay(steps: steps, mirror: text, hookIDs: hooks.ids)
+        return Replay(steps: steps, mirror: text, hookIDs: hooks.ids, childHookIDs: hooks.childIDs,
+                      prompts: hooks.prompts, stops: hooks.stops)
+    }
+
+    /// How many tool call updates the controller handed on, the tab's and its subagents'.
+    private func toolUpdates(_ steps: [Step]) -> Int {
+        steps.reduce(0) { n, step in
+            switch step.routed {
+            case let .own(update): n + (Self.isToolCall(update) ? 1 : 0)
+            case let .child(_, updates): n + updates.filter(Self.isToolCall).count
+            case .status: n
+            }
+        }
+    }
+
+    private static func isToolCall(_ update: AcpUpdate) -> Bool {
+        switch update {
+        case .toolCall, .toolCallUpdate: true
+        default: false
+        }
     }
 
     private struct Snapshot {
@@ -248,6 +291,79 @@ final class AcpBackgroundLifecycleTests: XCTestCase {
             }, "\(id) is handed on as a subagent's, not the tab's")
         }
         XCTAssertTrue(replay.hookIDs.contains(Self.airCommand))
+
+        // ... but their calls reach the PostToolUse arm, and only that: one prompt, one Stop.
+        XCTAssertEqual(Set(replay.childHookIDs), Set(Self.airChildCalls))
+        XCTAssertEqual(replay.prompts, 1)
+        XCTAssertEqual(replay.stops, 1, "a subagent's turn ending is not the tab's Stop")
+    }
+
+    /// Admiral's own initialize capabilities: every row ends, and no `turn` task is a row.
+    func testAnAdmiralSessionsRowsAllEnd() async {
+        let replay = await replay(AcpProbeLogs.admiral, session: "69b809d1-daf5-4d01-97c3-b2245703af42")
+        let (snaps, titles) = fold(replay.steps, at: [12, 50])
+        let at12 = snaps[12]!
+        XCTAssertEqual(at12.item("toolu_019HWcn4vQfyfbqvTSi16xGk")?.taskID, "bkdwupp1d")
+        XCTAssertEqual(at12.item("a96ae506fd95c631d")?.outcome, .done)
+        XCTAssertEqual(at12.childIDs("a96ae506fd95c631d"),
+                       ["toolu_01V8mrr6e4gKcLG5gdMJkgnp", "toolu_01NQBr4j3Z656irKK95JJDzy"])
+        let at50 = snaps[50]!
+        XCTAssertFalse(at50.items.isEmpty)
+        XCTAssertTrue(at50.items.allSatisfy { $0.endedAt != nil }, at50.items.map(\.id).description)
+        XCTAssertFalse(titles.contains("Claude is working"), "a turn task is no row")
+        XCTAssertEqual(replay.stops, 1)
+    }
+
+    /// A subagent's completed edit and `git commit`, on its own session, land in the tab's
+    /// touched-repos log through the real adapter; the tab's Stop runs once, for its own turn.
+    func testASubagentsWritesAreTheTabsTouchedRepos() async throws {
+        let base = dir.appendingPathComponent("support")
+        try FileManager.default.createDirectory(at: base, withIntermediateDirectories: true)
+        let adapter = AcpHookAdapter(base: base, token: "tok", sessionID: "adm", cwd: "/workspace",
+                                     runner: RepoRunner())
+        let agent = ScriptedAgent()
+        let controller = AcpSessionController(
+            config: AcpAgentConfig(name: "Probe", launch: AcpCommand(command: "npx"), cwd: "/workspace"),
+            connection: JSONRPCConnection(transport: agent, log: { _ in }),
+            mirror: TranscriptMirror(url: TranscriptMirror.url(base: dir, session: "adm"), sessionID: "adm",
+                                     cwd: "/workspace"),
+            mcpServer: nil, hooks: adapter, events: AcpSessionController.Events())
+        await controller.start(.new)
+        agent.notify(update: .object([
+            "sessionUpdate": .string("subagent_spawned"), "subagentSessionId": .string("sub1"),
+            "name": .string("Fixer"), "task": .string("Fix it"),
+        ]))
+        agent.notify(update: .object([
+            "sessionUpdate": .string("tool_call"), "toolCallId": .string("toolu_edit"), "title": .string("Edit"),
+            "kind": .string("edit"), "status": .string("completed"),
+            "locations": .array([.object(["path": .string("/workspace/repo/a.swift")])]),
+        ]), session: "sub1")
+        agent.notify(update: .object([
+            "sessionUpdate": .string("tool_call"), "toolCallId": .string("toolu_git"), "title": .string("git"),
+            "kind": .string("execute"), "status": .string("completed"),
+            "rawInput": .object(["command": .string("cd /workspace/repo && git commit -m x")]),
+        ]), session: "sub1:generation:2")
+        let logURL = AdmiralPaths.touchedLog(base: base, token: "tok")
+        await until("the subagent's writes are recorded") {
+            ((try? String(contentsOf: logURL, encoding: .utf8)) ?? "").split(separator: "\n").count == 2
+        }
+        let log = try String(contentsOf: logURL, encoding: .utf8)
+        XCTAssertEqual(TouchedReposReader.read(base: base, token: "tok").map(\.root), ["/workspace/repo"])
+        XCTAssertEqual(log.split(separator: "\n").count, 2, log)
+        XCTAssertTrue(log.contains("\"Edit\"") && log.contains("\"Bash\""), log)
+        controller.terminate()
+    }
+}
+
+/// Answers git like a repo at `/workspace/repo` on `main`, and nothing else is a repo.
+private final class RepoRunner: CommandRunner, @unchecked Sendable {
+    func run(_ argv: [String], cwd: String?, timeout: TimeInterval) -> (code: Int32, stdout: String)? {
+        if let i = argv.firstIndex(of: "-C"), i + 1 < argv.count, !argv[i + 1].hasPrefix("/workspace/repo") {
+            return (128, "")
+        }
+        if argv.contains("rev-parse") { return (0, "/workspace/repo\n") }
+        if argv.contains("symbolic-ref") { return (0, "main\n") }
+        return (1, "")
     }
 }
 

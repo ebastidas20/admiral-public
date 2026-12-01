@@ -316,7 +316,8 @@ exactly what `commission` injected, then remove it. Use a scratch dir under your
   on the tick), an ACP tab's from claude-agent-acp's `_meta.claudeCode` (`AcpUpdate.claudeTool`,
   `AcpBackgroundTracker`), plus the AIR lifecycle updates Admiral asks for at initialize:
   `subagent_*` / `async_task_*` start and end rows, and a subagent's own session id carries its
-  calls (`onChildUpdate` → `applyChild`: its activity only, never the mirror, timeline or hooks).
+  calls (`onChildUpdate` → `applyChild`: its activity, never the mirror or timeline; its edits and
+  git writes still reach PostToolUse through `onChildToolCall`, never a turn hook).
   It shows only what was reported: tokens at a PTY subagent's end, never on ACP; an ACP
   background task's end is never inferred (the wake turn's `runId` names no task), so without
   AIR those rows say "started … ago" and can be dismissed (`backgroundDismissed`). Ended rows
