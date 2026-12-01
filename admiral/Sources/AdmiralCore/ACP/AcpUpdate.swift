@@ -75,6 +75,14 @@ public enum AcpUpdate: Sendable, Equatable {
     /// speaking, not the agent. claude-agent-acp sends a hook's `systemMessage` this way
     /// ("**Notice:** PreToolUse:Bash says: …", level `notice`). `text` has the bold label dropped.
     case informational(text: String, level: String?)
+    /// AIR `subagent_spawned` (needs `nativeSubagentSessions` at initialize).
+    case subagentStarted(id: String, name: String?, task: String?)
+    /// AIR `subagent_state_update`: `state` is e.g. `completed`.
+    case subagentState(id: String, state: String)
+    /// AIR `async_task_spawned` (needs `asyncTasks`): a background command; `taskType` e.g. `shell`.
+    case asyncTaskStarted(id: String, name: String?, taskType: String, toolCallID: String?)
+    /// AIR `async_task_state_update`.
+    case asyncTaskState(id: String, state: String)
     case unknown(String)
 
     /// The notification's updates: what claude-agent-acp says about the call first (`.claudeTool`),
@@ -185,6 +193,23 @@ public enum AcpUpdate: Sendable, Equatable {
         case "compaction_update":
             return .compaction(status: u["status"]?.stringValue, error: u["error"]?.stringValue)
         case "usage_update" where u["cost"] != nil: return .queryFinished
+        case "subagent_spawned":
+            return .subagentStarted(
+                id: u["subagentSessionId"]?.stringValue ?? "",
+                name: u["name"]?.stringValue,
+                task: u["task"]?.stringValue)
+        case "subagent_state_update":
+            return .subagentState(
+                id: u["subagentSessionId"]?.stringValue ?? "", state: u["state"]?.stringValue ?? "")
+        case "async_task_spawned":
+            return .asyncTaskStarted(
+                id: u["asyncTaskId"]?.stringValue ?? "",
+                name: u["name"]?.stringValue,
+                taskType: u["taskType"]?.stringValue ?? "",
+                toolCallID: u["toolCallId"]?.stringValue)
+        case "async_task_state_update":
+            return .asyncTaskState(
+                id: u["asyncTaskId"]?.stringValue ?? "", state: u["state"]?.stringValue ?? "")
         default: return .unknown(kind)
         }
     }

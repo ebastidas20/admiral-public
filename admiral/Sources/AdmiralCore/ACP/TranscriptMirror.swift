@@ -155,8 +155,9 @@ public final class TranscriptMirror {
                 ]),
             ])
         case .queryFinished: flush()
-        case .terminalExit, .claudeTool, .availableCommands, .currentMode, .configOptions, .unknown:
-            break
+        case .terminalExit, .claudeTool, .availableCommands, .currentMode, .configOptions, .unknown,
+             .subagentStarted, .subagentState, .asyncTaskStarted, .asyncTaskState:
+            break  // lifecycle rows are consumed by the background tracker, not mirrored
         }
     }
 

@@ -16,7 +16,7 @@ final class AcpMessagesTests: XCTestCase {
         XCTAssertNil(caps["terminal"])
         XCTAssertEqual(
             p["clientCapabilities"],
-            json(#"{"elicitation":{"form":{}},"session":{"compaction":{}},"_meta":{"terminal_output":true}}"#))
+            json(#"{"elicitation":{"form":{}},"session":{"compaction":{}},"_meta":{"terminal_output":true,"jetbrains":{"air":{"version":1,"capabilities":["asyncTasks","nativeSubagentSessions"]}}}}"#))
     }
 
     func testCapabilitiesFromClaudeAgentAcpInitialize() {

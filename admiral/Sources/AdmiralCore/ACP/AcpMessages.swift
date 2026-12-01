@@ -4,13 +4,25 @@ import Foundation
 public enum AcpClient {
     /// Advertises exactly elicitation, compaction and terminal_output. Never `fs` or `terminal`:
     /// Admiral implements neither client-side, so claiming them would make the agent call into nothing.
+    ///
+    /// `_meta.jetbrains.air` opts in to claude-agent-acp's AIR extension, the only way it reports
+    /// background work ending: `subagent_spawned` / `subagent_state_update` (`nativeSubagentSessions`)
+    /// and `async_task_spawned` / `async_task_state_update` (`asyncTasks`). Without it a background
+    /// subagent or command never signals its end (probe4-air-both.log vs probe1.log, 0.100.0). An agent
+    /// that does not know the key ignores it.
     public static func initializeParams() -> JSONValue {
         .object([
             "protocolVersion": .number(1),
             "clientCapabilities": .object([
                 "elicitation": .object(["form": .object([:])]),
                 "session": .object(["compaction": .object([:])]),
-                "_meta": .object(["terminal_output": .bool(true)]),
+                "_meta": .object([
+                    "terminal_output": .bool(true),
+                    "jetbrains": .object(["air": .object([
+                        "version": .number(1),
+                        "capabilities": .array([.string("asyncTasks"), .string("nativeSubagentSessions")]),
+                    ])]),
+                ]),
             ]),
             "clientInfo": .object(["name": .string("Admiral")]),
         ])
