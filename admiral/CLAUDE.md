@@ -314,9 +314,12 @@ exactly what `commission` injected, then remove it. Use a scratch dir under your
   `AgentSession.backgroundWork`: a PTY tab's from its transcript (`TranscriptBackgroundFolder`:
   first read the last 4 MB, then appended bytes, reset on shrink/replace; `refreshBackgroundWork`
   on the tick), an ACP tab's from claude-agent-acp's `_meta.claudeCode` (`AcpUpdate.claudeTool`,
-  `AcpBackgroundTracker`). It shows only what was reported: tokens at a PTY subagent's end, never
-  on ACP; an ACP background task's end is never inferred (the wake turn's `runId` names no task),
-  so those rows say "started … ago" and can be dismissed (`backgroundDismissed`). Ended rows
+  `AcpBackgroundTracker`), plus the AIR lifecycle updates Admiral asks for at initialize:
+  `subagent_*` / `async_task_*` start and end rows, and a subagent's own session id carries its
+  calls (`onChildUpdate` → `applyChild`: its activity only, never the mirror, timeline or hooks).
+  It shows only what was reported: tokens at a PTY subagent's end, never on ACP; an ACP
+  background task's end is never inferred (the wake turn's `runId` names no task), so without
+  AIR those rows say "started … ago" and can be dismissed (`backgroundDismissed`). Ended rows
   linger 8 s (`BackgroundWork`, `needsClock`). A row opens its activity
   (`SessionManager.backgroundActivity`). **The chat
   ledger**, `<base>/chat/<session_id>.jsonl`, adds only what the transcript can't say:

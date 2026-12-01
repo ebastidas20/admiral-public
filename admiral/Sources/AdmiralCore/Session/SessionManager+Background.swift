@@ -13,6 +13,17 @@ extension SessionManager {
         acpScheduleBackgroundPublish(id)
     }
 
+    /// Updates on a subagent's own session (AIR): that subagent row's activity, and nothing else
+    /// on the tab — no timeline, mirror, live output or activity stamp.
+    func acpTrackChild(_ id: UUID, _ session: String, _ events: [AcpUpdate]) {
+        guard sessions.contains(where: { $0.id == id }) else { return }
+        var changed = false
+        for event in events where acpBackground[id, default: AcpBackgroundTracker()].applyChild(session, event) {
+            changed = true
+        }
+        if changed { acpScheduleBackgroundPublish(id) }
+    }
+
     /// The turn ended (a cancel included) under the tab's foreground subagents: they end `stopped`.
     func acpAbortBackground(_ id: UUID) {
         guard acpBackground[id]?.abort(now: Date()) == true else { return }

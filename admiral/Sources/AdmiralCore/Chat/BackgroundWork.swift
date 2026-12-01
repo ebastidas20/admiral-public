@@ -7,7 +7,8 @@ import Foundation
 /// Each source says only so much (Batch D findings F4/F5): a claude transcript (PTY tab) reports
 /// every start and end, and a subagent's tokens at its end; claude-agent-acp (ACP tab) reports a
 /// foreground subagent's start, calls and end but never its tokens, and only the LAUNCH of
-/// background work — its end is never known (`endReported == false`).
+/// background work — its end is never known (`endReported == false`) unless the agent speaks AIR
+/// lifecycle updates (`AcpBackgroundTracker`).
 public struct BackgroundItem: Identifiable, Hashable, Sendable {
     public enum Kind: String, Hashable, Sendable { case subagent, command, monitor }
     public enum Outcome: String, Hashable, Sendable { case done, failed, stopped }

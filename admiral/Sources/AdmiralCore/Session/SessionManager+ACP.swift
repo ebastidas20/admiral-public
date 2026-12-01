@@ -140,6 +140,7 @@ extension SessionManager {
             requestResolved: { [weak self] in self?.acpRequestsResolved(id) },
             queueChanged: { [weak self] queued in self?.update(id) { $0.acpQueued = queued } },
             update: { [weak self] event, replayed in self?.acpUpdate(id, event, replayed: replayed) },
+            onChildUpdate: { [weak self] session, events in self?.acpTrackChild(id, session, events) },
             configOptionsChanged: { [weak self] options in self?.update(id) { $0.acpConfigOptions = options } },
             log: { AcpLog.append($0, to: logURL) })
     }

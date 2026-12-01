@@ -58,6 +58,10 @@ public final class AcpSessionController: SessionDriver {
         var queueChanged: ([String]) -> Void
         /// An agent update; `replayed` for one a `session/load` replays (history, not news).
         var update: (_ event: AcpUpdate, _ replayed: Bool) -> Void
+        /// Live updates on another session id: a subagent's own session (AIR
+        /// `nativeSubagentSessions`), whose calls are that subagent's activity. They never reach
+        /// the tab's mirror, timeline, config options or hooks. A replay's are dropped.
+        var onChildUpdate: (_ sessionID: String, _ updates: [AcpUpdate]) -> Void
         /// The agent's config options changed: fired right after `sessionStarted`, after every
         /// `setConfigOption`, and on `config_option_update` / `current_mode_update`.
         var configOptionsChanged: ([AcpConfigOption]) -> Void
@@ -76,6 +80,7 @@ public final class AcpSessionController: SessionDriver {
             requestResolved: @escaping () -> Void = {},
             queueChanged: @escaping ([String]) -> Void = { _ in },
             update: @escaping (AcpUpdate, Bool) -> Void = { _, _ in },
+            onChildUpdate: @escaping (String, [AcpUpdate]) -> Void = { _, _ in },
             configOptionsChanged: @escaping ([AcpConfigOption]) -> Void = { _ in },
             log: @escaping (String) -> Void = { _ in }
         ) {
@@ -90,6 +95,7 @@ public final class AcpSessionController: SessionDriver {
             self.requestResolved = requestResolved
             self.queueChanged = queueChanged
             self.update = update
+            self.onChildUpdate = onChildUpdate
             self.configOptionsChanged = configOptionsChanged
             self.log = log
         }
@@ -553,8 +559,11 @@ public final class AcpSessionController: SessionDriver {
     }
 
     private func notification(_ method: String, _ params: JSONValue) {
-        guard method == "session/update", let decoded = AcpUpdate.decode(params),
-              decoded.sessionID == acpSessionID else { return }
+        guard method == "session/update", let decoded = AcpUpdate.decode(params), let own = acpSessionID else { return }
+        guard decoded.sessionID == own else {
+            if !replaying { events.onChildUpdate(decoded.sessionID, decoded.updates) }
+            return
+        }
         // One notification can carry several updates (a tool call's terminal output rides on its `_meta`).
         for update in decoded.updates { apply(update) }
     }

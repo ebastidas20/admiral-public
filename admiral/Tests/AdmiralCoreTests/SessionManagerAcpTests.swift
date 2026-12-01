@@ -1143,6 +1143,39 @@ final class SessionManagerAcpTests: XCTestCase {
         XCTAssertEqual(session(s.id)?.backgroundWork.first?.outcome, .done)
     }
 
+    /// AIR: a subagent's row starts and ends on the agent's word, and a call on the subagent's
+    /// own session is that row's activity — it opens on it, and nothing else on the tab sees it.
+    func testASubagentsOwnSessionIsItsRowsActivity() async {
+        manager.acpLiveFlushScheduler = { work in MainActor.assumeIsolated { work() } }
+        let agent = ScriptedAgent()
+        let s = await readyTab(agent)
+        agent.notify(update: .object([
+            "sessionUpdate": .string("subagent_spawned"), "subagentSessionId": .string("sub1"),
+            "name": .string("Map the API"), "task": .string("Read the routes"),
+        ]))
+        agent.notify(update: .object([
+            "sessionUpdate": .string("tool_call"), "toolCallId": .string("toolu_child"), "title": .string("ls"),
+            "status": .string("pending"),
+            "_meta": .object(["claudeCode": .object([
+                "toolName": .string("Bash"), "parentToolUseId": .string("toolu_never_sent"),
+            ])]),
+        ]), session: "sub1")
+        agent.notify(update: .object([
+            "sessionUpdate": .string("subagent_state_update"), "subagentSessionId": .string("sub1"),
+            "state": .string("completed"),
+        ]))
+        await until("the subagent ended") { session(s.id)?.backgroundWork.first?.outcome == .done }
+        let row = session(s.id)!.backgroundWork[0]
+        XCTAssertEqual(row.id, "sub1")
+        XCTAssertEqual(row.title, "Map the API")
+        let activity = await manager.backgroundActivity(s.id, item: row)
+        guard case let .calls(entries) = activity else { return XCTFail("\(activity)") }
+        XCTAssertEqual(entries.map(\.id), ["toolu_child"])
+        XCTAssertFalse(session(s.id)?.acpLiveOutput.keys.contains("toolu_child") == true)
+        let mirror = (try? String(contentsOfFile: s.transcriptPath ?? "", encoding: .utf8)) ?? ""
+        XCTAssertFalse(mirror.contains("toolu_child"), "a subagent's call is not the tab's transcript")
+    }
+
     /// A load's replay is history: nothing it shows is running once the session has started.
     func testALoadsReplayLeavesNoRunningWork() async throws {
         manager.acpLiveFlushScheduler = { work in MainActor.assumeIsolated { work() } }

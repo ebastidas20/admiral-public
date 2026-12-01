@@ -5,10 +5,15 @@ import Foundation
 /// subagent's own calls — and subagents it starts — are its activity (`children`). `apply`
 /// returns whether a row or its activity changed.
 ///
-/// What ends a row: a foreground subagent's call completing or failing, and a `TaskStop` naming
-/// a row's task. Nothing else: the turn a finished background task wakes names no task (F4), so
-/// an async subagent, a background command or a monitor stays "started … ago" until stopped,
-/// expired (a monitor), dismissed, or the tab's session starts over (`SessionManager`).
+/// What ends a row: a foreground subagent's call completing or failing, a `TaskStop` naming
+/// a row's task, and — from an agent speaking AIR (`asyncTasks`, `nativeSubagentSessions`) — the
+/// agent's own word: `subagent_state_update` / `async_task_state_update`. Without AIR nothing else
+/// does: the turn a finished background task wakes names no task (F4), so an async subagent, a
+/// background command or a monitor stays "started … ago" until stopped, expired (a monitor),
+/// dismissed, or the tab's session starts over (`SessionManager`).
+///
+/// In AIR mode a subagent is no `Agent` call: it is `subagent_spawned`, its row keyed by its
+/// session id, and its own calls arrive on that session id (`applyChild`).
 ///
 /// Bounded: a row is dropped `BackgroundWork.linger` after it ended (or when dismissed, or when a
 /// monitor expires), with its activity; a call is forgotten once it ended unless a row or a
@@ -35,6 +40,13 @@ public struct AcpBackgroundTracker: Sendable {
     private static let inputKeys: Set<String> = [
         "description", "subagent_type", "run_in_background", "command", "task_id", "shell_id",
     ]
+    /// The background tasks a subagent started (AIR `async_task_spawned` on its session): its
+    /// activity, not rows. Task id → its row and its entry there, until the task ends or the row goes.
+    private var childTasks: [String: ChildTask] = [:]
+    private struct ChildTask: Sendable {
+        var row: String
+        var entry: String
+    }
     /// Whether the current `apply` changed `items` or `children`.
     private var dirty = false
 
@@ -49,29 +61,52 @@ public struct AcpBackgroundTracker: Sendable {
         dirty = false
         dropEnded(now: now)
         switch update {
-        case let .claudeTool(meta):
-            var call = calls[meta.toolCallID] ?? Call()
-            if let name = meta.toolName { call.toolName = name }
-            if let parent = meta.parentToolUseID { call.parent = parent }
-            calls[meta.toolCallID] = call
-            if let response = meta.response { respond(meta.toolCallID, response, now: now) }
-        case let .toolCall(id, title, _, status, rawInput, _):
-            var call = calls[id] ?? Call()
-            call.title = title
-            Self.merge(rawInput, into: &call)
-            calls[id] = call
-            upsert(id, now: now)
-            if let status { close(id, status: status, now: now) }
-        case let .toolCallUpdate(id, status, _, _, rawInput, _):
-            guard var call = calls[id] else { break }
-            Self.merge(rawInput, into: &call)
-            calls[id] = call
-            upsert(id, now: now)
-            if let status { close(id, status: status, now: now) }
+        case .claudeTool, .toolCall, .toolCallUpdate:
+            call(update, under: nil, now: now)
         case let .terminalOutput(id, data):
             guard let i = index(id), items[i].kind == .command, case .none = items[i].activity,
                   let file = BackgroundWork.outputFile(in: data) else { break }
             edit(i) { $0.activity = .agentFile(file) }
+        case let .subagentStarted(id, name, task):
+            subagentStarted(id, name: name, task: task, now: now)
+        case let .subagentState(id, state):
+            guard let outcome = Self.outcome(state), let i = index(Self.subagentRow(id)),
+                  items[i].endedAt == nil else { break }
+            end(i, outcome, at: now)
+        case let .asyncTaskStarted(id, name, taskType, toolCallID):
+            guard !id.isEmpty, let kind = Self.taskKind(taskType) else { break }
+            if let toolCallID, let root = root(of: toolCallID) {
+                childTaskStarted(id, row: root, name: name, taskType: taskType, call: toolCallID, now: now)
+            } else {
+                taskStarted(id, kind: kind, name: name, call: toolCallID, now: now)
+            }
+        case let .asyncTaskState(id, state):
+            taskEnded(id, state: state, now: now)
+        default:
+            break
+        }
+        return dirty
+    }
+
+    /// An update on a subagent's own session (AIR `nativeSubagentSessions`): its calls and the
+    /// background tasks it starts are its row's activity, never rows. Ignored unless that
+    /// subagent has a row. Returns whether a row or its activity changed.
+    public mutating func applyChild(_ sessionID: String, _ update: AcpUpdate, now: Date = Date()) -> Bool {
+        dirty = false
+        dropEnded(now: now)
+        if case let .asyncTaskState(id, state) = update {
+            // Its row may already have ended; the task's entry is found by its id alone.
+            taskEnded(id, state: state, now: now)
+            return dirty
+        }
+        let row = Self.subagentRow(sessionID)
+        guard !row.isEmpty, let i = index(row), items[i].kind == .subagent else { return dirty }
+        switch update {
+        case .claudeTool, .toolCall, .toolCallUpdate:
+            call(update, under: row, now: now)
+        case let .asyncTaskStarted(id, name, taskType, toolCallID):
+            guard !id.isEmpty, Self.taskKind(taskType) != nil else { break }
+            childTaskStarted(id, row: row, name: name, taskType: taskType, call: toolCallID, now: now)
         default:
             break
         }
@@ -100,6 +135,112 @@ public struct AcpBackgroundTracker: Sendable {
     }
 
     // MARK: - Folding
+
+    /// A tool call's update. `parent`: the subagent row it runs under, when it arrived on that
+    /// subagent's session — it wins over `parentToolUseId`, which names an `Agent` call AIR never sends.
+    private mutating func call(_ update: AcpUpdate, under parent: String?, now: Date) {
+        switch update {
+        case let .claudeTool(meta):
+            var call = calls[meta.toolCallID] ?? Call()
+            if let name = meta.toolName { call.toolName = name }
+            if let parent = parent ?? meta.parentToolUseID { call.parent = parent }
+            calls[meta.toolCallID] = call
+            if let response = meta.response { respond(meta.toolCallID, response, now: now) }
+        case let .toolCall(id, title, _, status, rawInput, _):
+            var call = calls[id] ?? Call()
+            call.title = title
+            if let parent { call.parent = parent }
+            Self.merge(rawInput, into: &call)
+            calls[id] = call
+            upsert(id, now: now)
+            if let status { close(id, status: status, now: now) }
+        case let .toolCallUpdate(id, status, _, _, rawInput, _):
+            guard var call = calls[id] else { break }
+            if let parent { call.parent = parent }
+            Self.merge(rawInput, into: &call)
+            calls[id] = call
+            upsert(id, now: now)
+            if let status { close(id, status: status, now: now) }
+        default:
+            break
+        }
+    }
+
+    /// AIR `subagent_spawned`: a row keyed by the subagent's session id. A re-wake
+    /// (`<id>:generation:N`, its task a `<task-notification>`) is the same row running again.
+    private mutating func subagentStarted(_ session: String, name: String?, task: String?, now: Date) {
+        let id = Self.subagentRow(session)
+        guard !id.isEmpty else { return }
+        let rewake = id != session
+        let detail = rewake ? nil : task?.split(separator: "\n", maxSplits: 1).first.map(String.init)
+        let i = row(id, orMake: {
+            BackgroundItem(id: id, kind: .subagent, title: name ?? "Subagent", detail: detail, startedAt: now,
+                           endReported: true, background: true, activity: .agentCalls)
+        })
+        edit(i) { item in
+            item.endedAt = nil
+            item.outcome = nil
+        }
+    }
+
+    /// AIR `async_task_spawned` on the tab's own session: the row of the call that launched it
+    /// (today's Bash / Monitor row, keyed by its tool_use id) — never a second one — else a new
+    /// row keyed by the task id. Either way the agent will report its end.
+    private mutating func taskStarted(_ task: String, kind: BackgroundItem.Kind, name: String?, call: String?,
+                                      now: Date) {
+        let id = call ?? task
+        let i = row(id, orMake: {
+            BackgroundItem(id: id, kind: kind, title: name ?? (kind == .monitor ? "Monitor" : "Background command"),
+                           startedAt: now, endReported: true, background: true)
+        })
+        edit(i) { item in
+            item.taskID = task
+            item.endReported = true
+            item.background = true
+        }
+    }
+
+    /// AIR `async_task_state_update`: ends the row running task `task`, else the subagent's
+    /// activity entry for it. A state that is no end (running, idle) changes nothing.
+    private mutating func taskEnded(_ task: String, state: String, now: Date) {
+        guard !task.isEmpty, let outcome = Self.outcome(state) else { return }
+        if let i = items.firstIndex(where: { $0.taskID == task || $0.id == task }) {
+            if items[i].endedAt == nil { end(i, outcome, at: now) }
+            return
+        }
+        guard let owner = childTasks.removeValue(forKey: task), var list = children[owner.row],
+              let j = list.firstIndex(where: { $0.id == owner.entry }),
+              case let .tool(old) = list[j].kind else { return }
+        var tool = old
+        tool.status = outcome == .done ? .completed : .failed
+        tool.endedTS = SessionManager.acpChatTimestamp(now)
+        list[j].kind = .tool(tool)
+        setChildren(owner.row, list)
+    }
+
+    /// A background task a subagent started: its launching call's entry (else a new one) runs
+    /// until the task's end is reported, whatever the call itself returned.
+    private mutating func childTaskStarted(_ task: String, row: String, name: String?, taskType: String, call: String?,
+                                           now: Date) {
+        guard let i = index(row) else { return }
+        let entry = call ?? task
+        childTasks[task] = ChildTask(row: row, entry: entry)
+        var list = children[row] ?? []
+        if let j = list.firstIndex(where: { $0.id == entry }) {
+            guard case let .tool(old) = list[j].kind, old.status == .completed else { return }
+            var tool = old
+            tool.status = .running
+            tool.endedTS = nil
+            list[j].kind = .tool(tool)
+        } else {
+            let tool = taskType == "monitor" ? "Monitor" : "Bash"
+            list.append(ActivityEntry(id: entry, ts: SessionManager.acpChatTimestamp(now), kind: .tool(ChatTool(
+                id: entry, name: tool, title: name ?? tool))))
+            edit(i) { $0.toolUses += 1 }
+            if list.count > Self.childCap { list.removeFirst(list.count - Self.childCap) }
+        }
+        setChildren(row, list)
+    }
 
     /// Creates or refreshes the row for a top-level call that is background work, or records a
     /// subagent's call as its activity.
@@ -235,6 +376,8 @@ public struct AcpBackgroundTracker: Sendable {
     }
 
     private mutating func finishChild(_ id: String, failed: Bool, now: Date) {
+        // The call that sent a task to the background returning is not the task ending.
+        if !failed, childTasks.values.contains(where: { $0.entry == id }) { return }
         guard let root = root(of: id), var list = children[root],
               let j = list.firstIndex(where: { $0.id == id }), case let .tool(old) = list[j].kind else { return }
         var tool = old
@@ -301,6 +444,7 @@ public struct AcpBackgroundTracker: Sendable {
         let owned = Set(calls.keys.filter { ids.contains($0) || root(of: $0).map(ids.contains) == true })
         items.removeAll { ids.contains($0.id) }
         for id in ids { children[id] = nil }
+        childTasks = childTasks.filter { !ids.contains($0.value.row) }
         calls = calls.filter { !owned.contains($0.key) }
         dirty = true
     }
@@ -329,6 +473,30 @@ public struct AcpBackgroundTracker: Sendable {
             remove(rows: [(items.first { $0.endedAt != nil } ?? items[0]).id])
         }
         return items.count - 1
+    }
+
+    /// A subagent's row id: its session id without a re-wake's `:generation:N`.
+    static func subagentRow(_ session: String) -> String {
+        session.range(of: ":generation:").map { String(session[..<$0.lowerBound]) } ?? session
+    }
+
+    /// An AIR task or subagent state that ends it; nil for one that does not (running, idle).
+    static func outcome(_ state: String) -> BackgroundItem.Outcome? {
+        switch state {
+        case "completed": .done
+        case "failed": .failed
+        case "cancelled", "stopped", "killed": .stopped
+        default: nil
+        }
+    }
+
+    /// The row kind of an AIR task; nil for one that is no row (`turn`: "Claude is working").
+    static func taskKind(_ taskType: String) -> BackgroundItem.Kind? {
+        switch taskType {
+        case "shell": .command
+        case "monitor": .monitor
+        default: nil
+        }
     }
 
     /// Keeps only `inputKeys` of a call's input.
