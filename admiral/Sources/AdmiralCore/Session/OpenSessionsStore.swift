@@ -68,16 +68,17 @@ public final class OpenSessionsStore {
     }
 
     public func upsert(_ record: OpenSessionRecord) {
-        let existing = all()
-        let previous = existing.first { $0.sessionID == record.sessionID }
+        var list = all()
         var record = record
+        let index = list.firstIndex { $0.sessionID == record.sessionID }
         // Structural upserts (rename/team/commission) omit restoreCommand — keep the
         // last snapped TUI so a mid-session rename doesn't forget k9s was running.
-        if record.restoreCommand == nil {
-            record.restoreCommand = previous?.restoreCommand
+        if record.restoreCommand == nil, let index {
+            record.restoreCommand = list[index].restoreCommand
         }
-        var list = existing.filter { $0.sessionID != record.sessionID }
-        list.append(record)
+        // In place: the saved order is the sidebar's, and re-saving a tab (a rename, a team
+        // change, an ACP tab naming its session) must not move it to the end.
+        if let index { list[index] = record } else { list.append(record) }
         save(list)
     }
 
