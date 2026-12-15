@@ -179,9 +179,11 @@ final class AcpMessagesTests: XCTestCase {
             decode(#"{"sessionUpdate":"compaction_update","compactionId":"c1","status":"failed","error":"Too short."}"#),
             .compaction(status: "failed", error: "Too short."))
         XCTAssertEqual(
-            decode(#"{"sessionUpdate":"usage_update","used":1,"size":2,"cost":{"amount":0.1,"currency":"USD"}}"#),
-            .queryFinished)
-        XCTAssertEqual(decode(#"{"sessionUpdate":"usage_update","used":1,"size":2}"#), .unknown("usage_update"))
+            decodeAll(#"{"sessionUpdate":"usage_update","used":1,"size":2,"cost":{"amount":0.1,"currency":"USD"}}"#),
+            [.usage(context: ContextUsage(used: 1, size: 2, model: nil), weekly: nil), .queryFinished])
+        XCTAssertEqual(
+            decode(#"{"sessionUpdate":"usage_update","used":1,"size":2}"#),
+            .usage(context: ContextUsage(used: 1, size: 2, model: nil), weekly: nil))
         // claude-agent-acp sends a hook's systemMessage as a message chunk marked informational.
         XCTAssertEqual(
             decode(#"{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"**Notice:** PreToolUse:Bash says: Hook: bounded jest."},"_meta":{"claudeCode":{"kind":"informational","level":"notice"}}}"#),

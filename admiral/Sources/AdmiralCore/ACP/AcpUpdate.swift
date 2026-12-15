@@ -71,6 +71,10 @@ public enum AcpUpdate: Sendable, Equatable {
     /// marker of a turn the agent started itself (a background task finished), which has no
     /// prompt in flight and so no `stopReason`.
     case queryFinished
+    /// A `usage_update`: the tab's context now (`used` drops after a compaction) and, when the
+    /// agent passed on a rate-limit event, its account's weekly window. Decoded from every
+    /// `usage_update`, before `.queryFinished` when that one carries `cost`.
+    case usage(context: ContextUsage, weekly: WeeklyUsage?)
     /// An `agent_message_chunk` marked `_meta.claudeCode.kind: "informational"`: the harness
     /// speaking, not the agent. claude-agent-acp sends a hook's `systemMessage` this way
     /// ("**Notice:** PreToolUse:Bash says: …", level `notice`). `text` has the bold label dropped.
@@ -93,10 +97,14 @@ public enum AcpUpdate: Sendable, Equatable {
         guard let sid = params["sessionId"]?.stringValue, let u = params["update"] else { return nil }
         let primary = decodeUpdate(u)
         let about = claudeTool(u).map { [$0] } ?? []
+        // A usage_update is its reading, then (with `cost`) the query's end — never `.unknown`.
+        let usage = usageUpdate(u).map { [$0] } ?? []
+        let main: [AcpUpdate] = usage.isEmpty ? [primary]
+            : (primary == .queryFinished ? usage + [primary] : usage)
         let extras = metaUpdates(u["_meta"])
-        guard !extras.isEmpty else { return (sid, about + [primary]) }
+        guard !extras.isEmpty else { return (sid, about + main) }
         let closes = ["completed", "failed"].contains(u["status"]?.stringValue ?? "")
-        return (sid, about + (closes ? extras + [primary] : [primary] + extras))
+        return (sid, about + (closes ? extras + main : main + extras))
     }
 
     private static func claudeTool(_ u: JSONValue) -> AcpUpdate? {
@@ -107,6 +115,16 @@ public enum AcpUpdate: Sendable, Equatable {
         guard name != nil || parent != nil || response != nil else { return nil }
         return .claudeTool(AcpClaudeToolMeta(toolCallID: id, toolName: name, parentToolUseID: parent,
                                              response: response))
+    }
+
+    private static func usageUpdate(_ u: JSONValue) -> AcpUpdate? {
+        guard u["sessionUpdate"]?.stringValue == "usage_update",
+              case let .number(used)? = u["used"], case let .number(size)? = u["size"] else { return nil }
+        let meta = u["_meta"]
+        return .usage(
+            context: ContextUsage(
+                used: Int(used), size: Int(size), model: meta?["_claude/model"]?.stringValue),
+            weekly: AcpRateLimit.weekly(meta?["_claude/rateLimit"]))
     }
 
     private static func metaUpdates(_ meta: JSONValue?) -> [AcpUpdate] {

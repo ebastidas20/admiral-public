@@ -179,7 +179,7 @@ public final class TranscriptMirror {
             guard toolNames[call] == Self.subagentTool, let outcome = AcpBackgroundTracker.outcome(state) else { break }
             finish(id: call, status: outcome == .done ? "completed" : "failed")
         case .terminalExit, .claudeTool, .availableCommands, .currentMode, .configOptions, .unknown,
-             .asyncTaskStarted, .asyncTaskState:
+             .asyncTaskStarted, .asyncTaskState, .usage:
             break  // async tasks are rows of the background tracker, not mirrored
         }
     }
