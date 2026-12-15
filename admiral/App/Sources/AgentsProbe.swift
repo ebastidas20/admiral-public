@@ -196,6 +196,12 @@ extension AppModel {
                                                     inspect: inspect)
                 check("\(name) drawn\(dark ? "" : " (light)")", ok, file)
             }
+            await self.drawUsageSurface(check: check) { name, view, size, dark, inspect in
+                let file = name + (dark ? "" : "-light") + ".png"
+                let ok = await self.renderOffscreen(view, size: size, dark: dark, to: dir + "/" + file,
+                                                    inspect: inspect)
+                check("\(name) drawn\(dark ? "" : " (light)")", ok, file)
+            }
             finish()
         }
     }
@@ -476,6 +482,127 @@ extension AppModel {
               tail.replacingOccurrences(of: "\n", with: " | "))
         check("the chat view is drawn (control)", toolIDs.contains("chat-input"),
               toolIDs.sorted().joined(separator: ", "))
+    }
+
+    /// The usage display: the composer's context readout, the sidebar's compact glyph, the turn
+    /// tokens under a reply (collapsed and open) and Settings → Chat's Usage card.
+    func drawUsageSurface(check: (String, Bool, String) -> Void, draw: ProbeDraw) async {
+        let base = sessions.supportDir
+        func tab(_ name: String, used: Int) -> AgentSession {
+            let sid = UUID().uuidString.lowercased()
+            var s = AgentSession(
+                callsign: name, agentType: .acp(agentName: "Usage agent"), cwd: "/path/to/project",
+                claudeSessionID: sid, transcriptPath: TranscriptMirror.url(base: base, session: sid).path,
+                status: .idle, avatarColorHex: "#4C8DFF", avatarSymbol: "laptopcomputer")
+            s.backend = .acp(agentName: "Usage agent")
+            s.acpSessionID = "acp-\(name)"
+            s.acpCapabilities = Self.probeRecord(fork: true, list: true, git: true)
+            s.contextUsage = ContextUsage(used: used, size: 1_000_000, model: "claude-opus-5-5")
+            return s
+        }
+        let roomy = tab("roomy-context", used: 230_400)
+        let tight = tab("tight-context", used: 870_000)
+
+        func modelRow(_ model: String, _ total: Int, _ output: Int, _ cached: Int) -> JSONValue {
+            .object(["model": .string(model), "token_count": .object([
+                "totalTokens": .number(Double(total)), "inputTokens": .number(4),
+                "outputTokens": .number(Double(output)), "cachedInputTokens": .number(Double(cached)),
+                "cachedWriteTokens": .number(0)])])
+        }
+        let result: JSONValue = .object(["_meta": .object(["quota": .object([
+            "token_count": .object(["totalTokens": .number(115_232), "inputTokens": .number(4),
+                                    "outputTokens": .number(535), "cachedInputTokens": .number(60_079),
+                                    "cachedWriteTokens": .number(54_614)]),
+            "model_usage": .array([modelRow("claude-opus-5-5", 100_000, 400, 50_000),
+                                   modelRow("claude-haiku-5", 15_232, 135, 10_079)])])])])
+        let turn = TurnTokens.parse(promptResult: result)
+        check("the two-model turn parses", turn?.byModel.count == 2, "\(turn?.byModel.count ?? 0) models")
+
+        let sid = roomy.claudeSessionID ?? ""
+        let mirror = TranscriptMirror(
+            url: TranscriptMirror.url(base: base, session: sid), sessionID: sid, cwd: "/path/to/project")
+        mirror.userPrompt("Summarize what changed in the orders module.")
+        mirror.apply(.agentMessage("The orders module now validates the name before saving, and the "
+                                   + "returns page lists each open return with its refund status."))
+        mirror.endTurn()
+        if let turn { mirror.turnUsage(turn) }
+        sessions.register(roomy, handle: nil)
+        sessions.register(tight, handle: nil)
+        sessions.refreshChat(roomy.id)
+        let live = sessions.sessions.first { $0.id == roomy.id } ?? roomy
+        let liveTight = sessions.sessions.first { $0.id == tight.id } ?? tight
+
+        let savedMode = turnTokensMode
+        defer { turnTokensMode = savedMode }
+        // A SwiftUI image or text never reaches the accessibility tree offscreen, so the glyph is
+        // proved by drawing the row with the warning on and off, and the text by what is on the pixels.
+        var readoutText: [Bool: String] = [:], footerText: [Bool: [Bool: String]] = [:]
+        var tightOn: NSBitmapImageRep?, tightOff: NSBitmapImageRep?, roomyOn: NSBitmapImageRep?
+        var roomyOff: NSBitmapImageRep?
+        func row(_ session: AgentSession) -> AnyView {
+            AnyView(VStack(spacing: 0) {
+                SessionRow(session: session, collapsed: false, selected: false)
+                Spacer(minLength: 0)
+            }.padding(8).frame(width: 272, height: 120).background(Theme.sidebarBackground))
+        }
+        let savedWarning = showCompactWarning
+        defer { showCompactWarning = savedWarning }
+        for dark in [true, false] {
+            await draw("acp-composer-context",
+                       AnyView(VStack(spacing: 0) {
+                           Spacer(minLength: 0)
+                           ChatComposer(session: live, isWorking: false, initialText: "", probeFiles: nil)
+                       }.frame(width: 820, height: 340).background(Theme.surface)),
+                       NSSize(width: 820, height: 340), dark) { readoutText[dark] = Self.drawnText($0) }
+            showCompactWarning = true
+            await draw("sidebar-compact-glyph", row(liveTight), NSSize(width: 272, height: 120), dark) {
+                if dark { tightOn = Self.bitmap($0) }
+            }
+            await draw("sidebar-compact-glyph-below", row(live), NSSize(width: 272, height: 120), dark) {
+                if dark { roomyOn = Self.bitmap($0) }
+            }
+            showCompactWarning = false
+            if dark {
+                await draw("sidebar-compact-glyph-off", row(liveTight), NSSize(width: 272, height: 120), dark) {
+                    tightOff = Self.bitmap($0)
+                }
+                await draw("sidebar-compact-glyph-below-off", row(live), NSSize(width: 272, height: 120), dark) {
+                    roomyOff = Self.bitmap($0)
+                }
+            }
+            showCompactWarning = true
+            selectTerminal(roomy.id)
+            turnTokensMode = .collapsed
+            await draw("chat-turn-tokens", AnyView(DetailView()), NSSize(width: 900, height: 520), dark) {
+                footerText[dark, default: [:]][false] = Self.drawnText($0)
+            }
+            turnTokensMode = .expanded
+            await draw("chat-turn-tokens-expanded", AnyView(DetailView()), NSSize(width: 900, height: 520), dark) {
+                footerText[dark, default: [:]][true] = Self.drawnText($0)
+            }
+            await draw("settings-chat-usage", AnyView(SettingsWindow(section: .chat)),
+                       NSSize(width: 860, height: 900), dark) { _ in }
+        }
+        func flat(_ text: String?) -> String { (text ?? "").replacingOccurrences(of: "\n", with: " | ") }
+        check("the readout text is \"ctx 230k/1M · Opus\"", live.contextUsage?.readout == "ctx 230k/1M · Opus",
+              live.contextUsage?.readout ?? "nil")
+        for dark in [true, false] {
+            let suffix = dark ? "" : " (light)"
+            check("the readout is drawn beside the send button" + suffix,
+                  readoutText[dark]?.contains("230k/1M") == true, flat(readoutText[dark]))
+            check("the turn's tokens are under the reply (collapsed)" + suffix,
+                  footerText[dark]?[false]?.contains("535 out") == true
+                      && footerText[dark]?[false]?.contains("claude-haiku-5") == false,
+                  flat(footerText[dark]?[false]))
+            check("the turn's tokens open on one row per model" + suffix,
+                  footerText[dark]?[true]?.contains("claude-haiku-5") == true, flat(footerText[dark]?[true]))
+        }
+        let tightMarks = Self.changedMarks(tightOn, tightOff)
+        let roomyMarks = Self.changedMarks(roomyOn, roomyOff)
+        check("the glyph is on the 870k row", tightMarks?.isEmpty == false,
+              "marks changed by the warning: \(tightMarks.map(String.init(describing:)) ?? "nil")")
+        check("the glyph is absent on the 230k row", roomyMarks?.isEmpty == true,
+              "marks changed by the warning: \(roomyMarks.map(String.init(describing:)) ?? "nil")")
     }
 
     /// Folded tool calls, the Activity panel, the question overlay, a wide table, an expanded

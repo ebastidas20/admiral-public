@@ -336,7 +336,8 @@ exactly what `commission` injected, then remove it. Use a scratch dir under your
   the first poll lands, and through failures before any read, so a plan without usage data or a
   flaky first poll never draws "Usage unavailable". After a read, a failure shows unknown (a
   401/403 tooltip says the sign-in expired: claude renews the token only while it runs), and a
-  reading over 30 min old is unknown, never an old level. Shells, ACP and custom-model tabs bill no plan (`billsClaudePlan`). Test and probe
+  reading over 30 min old is unknown, never an old level. Shells and custom-model tabs bill no plan (`billsClaudePlan`); an ACP tab
+  shows its agent's pushed reading instead (`SessionManager.agentUsage`). Test and probe
   launches (`-uiTestClaudeHome`, a test executable, an isolated `ADMIRAL_SUPPORT_DIR`) read no real
   login (`UsagePoller.readsRealLogins`); `ADMIRAL_USAGE_LIVE=1` opts an isolated dev build back in.
 - **Status bar stays one line** — `StatusBarRow` (a `Layout`) fits the bar with `StatusBarFit`
@@ -464,7 +465,16 @@ exactly what `commission` injected, then remove it. Use a scratch dir under your
   **mirror** at `<base>/acp/<sid>.jsonl` (traffic log beside it, `<sid>.log`, bearer masked);
   Chat, TabRun and the Anthropic endpoint read that like any transcript. A `usage_update`
   carrying `cost` (`queryFinished`) flushes the mirror, so a turn the agent started itself
-  shows. A tool result there
+  shows.
+  Every `usage_update` is also `AcpUpdate.usage`: the tab's `contextUsage` (Chat's composer shows
+  `ctx 230k/1M · Opus`, the sidebar a ◔ when ≤ Settings → Chat's % of the window is left —
+  `ChatUsageSettings`) and, when the agent passes on a rate-limit event, its weekly window
+  (`AcpRateLimit.weekly`, 0–1 on the wire) as `SessionManager.agentUsage[agentName]`, which the
+  status bar's usage pills show on every tab on that agent (`AppModel.usageReading(for:)`; a replay's
+  reading is ignored). Each prompt result's `_meta.quota` becomes a mirror line
+  (`ChatHistory.turnUsageField`) that Chat shows under the reply (`ChatItem.usage`; Off in
+  Settings → Chat drops it in `ChatRows`). PTY tabs show no context (their window size is unknown).
+  A tool result there
   carries a claude-shaped `toolUseResult` (an edit's `filePath/oldString/newString/type`, a
   command's `stdout`). A `/command` prompt (`AcpSlashCommand`) goes out bare — no goals
   reminder, never as a steer — and is mirrored as claude writes one, so Chat shows it as a
