@@ -93,6 +93,14 @@ public final class TranscriptMirror {
 
     public func endTurn() { flush() }
 
+    /// What the turn spent, after its reply (`AcpSessionController.promptFinished`).
+    public func turnUsage(_ tokens: TurnTokens) {
+        flush()
+        guard let data = try? JSONEncoder().encode(tokens),
+              let value = try? JSONDecoder().decode(JSONValue.self, from: data) else { return }
+        write(type: "attachment", message: nil, extra: [ChatHistory.turnUsageField: value])
+    }
+
     public func apply(_ update: AcpUpdate) {
         switch update {
         case let .agentMessage(chunk): buffer(chunk, isThought: false)

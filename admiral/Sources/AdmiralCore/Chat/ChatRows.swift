@@ -41,7 +41,9 @@ public enum ChatRows {
         defaults.object(forKey: fullWidthKey) as? Bool ?? false
     }
 
-    public static func build(_ items: [ChatItem], showActivity: Bool, dayBreaks: Set<Int> = []) -> [ChatRow] {
+    public static func build(_ items: [ChatItem], showActivity: Bool, dayBreaks: Set<Int> = [],
+                             turnTokens: ChatUsageSettings.TurnTokensMode = .collapsed) -> [ChatRow] {
+        let items = turnTokens == .off ? items.filter { if case .usage = $0 { false } else { true } } : items
         guard !showActivity else { return items.map(ChatRow.item) }
         var rows: [ChatRow] = []
         for item in items {

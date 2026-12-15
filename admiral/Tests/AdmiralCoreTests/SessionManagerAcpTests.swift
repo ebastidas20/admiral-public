@@ -235,6 +235,22 @@ final class SessionManagerAcpTests: XCTestCase {
         XCTAssertEqual(launched.first?.params(of: "session/new").first?["cwd"]?.stringValue, agentCwd)
     }
 
+    func testATurnsTokensReachTheMirror() async throws {
+        let agent = ScriptedAgent()
+        let s = await readyTab(agent)
+        XCTAssertTrue(manager.send(s.id, text: "hi"))
+        await until("prompting") { agent.heldPrompts == 1 }
+        let meta = try JSONDecoder().decode(JSONValue.self, from: Data(#"""
+        {"quota":{"token_count":{"totalTokens":3,"inputTokens":1,"cachedInputTokens":0,"cachedWriteTokens":0,
+        "outputTokens":2}}}
+        """#.utf8))
+        agent.endPrompt("end_turn", meta: meta)
+        await until("idle") { session(s.id)?.status == .idle }
+        let sid = try XCTUnwrap(session(s.id)?.claudeSessionID)
+        let mirror = TranscriptMirror.url(base: base, session: sid)
+        XCTAssertTrue(lines(mirror).contains { $0.contains("\"\(ChatHistory.turnUsageField)\"") })
+    }
+
     /// The session bridge rides on `session/new` only while Admiral's listener runs: then it is
     /// `<mcpCallbackURL>/mcp/session` with the tab's own token as the bearer; otherwise there is
     /// no MCP server, and the tab says why.

@@ -37,6 +37,8 @@ public struct ChatEvent: Codable, Equatable, Sendable {
         /// The user cleared this tab's Chat window (`SessionManager.clearChat`): nothing older is
         /// shown. Hides only; the agent and the transcript are untouched.
         case cleared
+        /// An ACP turn's tokens (`ChatHistory.turnUsageField`). Never in the ledger.
+        case usage
     }
 
     public var ts: String
@@ -54,6 +56,8 @@ public struct ChatEvent: Codable, Equatable, Sendable {
     public var tool: ChatTool?
     /// This notice is a clear marker: nothing older is shown (`ChatHistory`). Never written to disk.
     public var cleared = false
+    /// The turn's tokens a `.usage` event shows. Never written to disk.
+    public var tokens: TurnTokens?
 
     enum CodingKeys: String, CodingKey { case ts, kind, text, source, questions, answers }
 

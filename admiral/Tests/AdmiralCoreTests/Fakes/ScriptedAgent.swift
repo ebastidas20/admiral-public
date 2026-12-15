@@ -49,13 +49,15 @@ final class ScriptedAgent: AcpTransport, @unchecked Sendable {
     // MARK: Driving the agent
 
     /// Ends the oldest held `session/prompt`.
-    func endPrompt(_ stopReason: String = "end_turn") {
+    func endPrompt(_ stopReason: String = "end_turn", meta: JSONValue? = nil) {
         let entry = lock.withLock { () -> (id: JSONValue, method: String)? in
             guard let i = held.firstIndex(where: { $0.method == "session/prompt" }) else { return nil }
             return held.remove(at: i)
         }
         guard let entry else { return XCTFail("no prompt in flight") }
-        respond(id: entry.id, result: .object(["stopReason": .string(stopReason)]))
+        var result: [String: JSONValue] = ["stopReason": .string(stopReason)]
+        if let meta { result["_meta"] = meta }
+        respond(id: entry.id, result: .object(result))
     }
 
     /// Ends the oldest held `session/prompt` with a JSON-RPC error.

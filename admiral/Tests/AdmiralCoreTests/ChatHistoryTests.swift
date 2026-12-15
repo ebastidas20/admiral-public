@@ -42,6 +42,7 @@ final class ChatHistoryTests: XCTestCase {
             case .ask: return "ask"
             case .needs: return "needs"
             case let .tool(_, tool, _): return "tool: \(tool.name) \(tool.status.rawValue)"
+            case .usage: return "usage"
             }
         }
     }

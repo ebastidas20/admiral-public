@@ -48,12 +48,14 @@ public enum ChatItem: Identifiable, Equatable, Sendable {
     /// A tool call on an ACP tab (only when `ChatHistory` was asked for tools): it opens, opened
     /// at its `tool_use`'s line and time, and shows its result once one is read.
     case tool(id: Int, tool: ChatTool, ts: String)
+    /// An ACP turn's tokens, drawn as a quiet line under its reply (Settings → Chat decides how).
+    case usage(id: Int, tokens: TurnTokens, ts: String)
 
     public var id: Int {
         switch self {
         case let .prompt(id, _, _, _), let .reply(id, _, _),
              let .ask(id, _, _, _, _), let .needs(id, _, _, _), let .notice(id, _, _), let .hook(id, _, _),
-             let .tool(id, _, _): return id
+             let .tool(id, _, _), let .usage(id, _, _): return id
         }
     }
 
@@ -61,7 +63,7 @@ public enum ChatItem: Identifiable, Equatable, Sendable {
         switch self {
         case let .prompt(_, _, _, ts), let .reply(_, _, ts),
              let .ask(_, _, ts, _, _), let .needs(_, _, ts, _), let .notice(_, _, ts), let .hook(_, _, ts),
-             let .tool(_, _, ts): return ts
+             let .tool(_, _, ts), let .usage(_, _, ts): return ts
         }
     }
 
@@ -141,6 +143,9 @@ public enum ChatFolder {
                 // Closes nothing: a call can run while its own permission card is still open.
                 guard let tool = event.tool else { continue }
                 items.append(.tool(id: index, tool: tool, ts: event.ts))
+            case .usage:
+                guard let tokens = event.tokens else { continue }
+                items.append(.usage(id: index, tokens: tokens, ts: event.ts))
             }
         }
         return ChatTranscript(items: items)

@@ -23,6 +23,10 @@ public enum ChatHistory {
     /// The field marking a transcript line as an ACP agent's informational notice (the mirror
     /// writes it as an `attachment`, which no other reader takes for a message).
     public static let noticeField = "admiralNotice"
+
+    /// The mirror's per-turn token line (`TranscriptMirror.turnUsage`): Chat shows it under the
+    /// turn's reply; every other reader skips it.
+    public static let turnUsageField = "admiralTurnUsage"
     public static let clearedNotice = "Conversation cleared"
     /// What Chat shows for the user's own Clear Chat (a ledger `.cleared`).
     public static let chatClearedNotice = "Chat cleared"
@@ -208,13 +212,21 @@ public enum ChatHistory {
         var openTools: [String: Int] = [:]
         for (offset, line) in lines.enumerated() {
             guard line.contains(#""type":"user""#) || line.contains(#""type":"assistant""#)
-                    || line.contains("\"\(noticeField)\""),
+                    || line.contains("\"\(noticeField)\"") || line.contains("\"\(turnUsageField)\""),
                   let obj = (try? JSONSerialization.jsonObject(with: Data(line.utf8))) as? [String: Any],
                   obj["isSidechain"] as? Bool != true,
                   let ts = obj["timestamp"] as? String else { continue }
             let id = -(firstLine + offset)
             if let notice = agentNotice(obj, ts: ts, id: id) {
                 events.append(notice)
+                continue
+            }
+            if let raw = obj[turnUsageField],
+               let data = try? JSONSerialization.data(withJSONObject: raw),
+               let tokens = try? JSONDecoder().decode(TurnTokens.self, from: data) {
+                var event = ChatEvent(ts: ts, kind: .usage, id: id)
+                event.tokens = tokens
+                events.append(event)
                 continue
             }
             guard let message = obj["message"] as? [String: Any] else { continue }
