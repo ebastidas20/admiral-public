@@ -124,6 +124,33 @@ final class BackgroundWorkTests: XCTestCase {
         XCTAssertNil(manager.transcriptBackground[tab.id])
     }
 
+    /// A PTY tab's context is its transcript's last request, from the same tick's read, and it
+    /// publishes even when no background row changed.
+    @MainActor
+    func testAPTYTabsContextIsItsTranscriptsLastRequest() async throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("ctx-pty-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let path = dir.appendingPathComponent("s1.jsonl").path
+        let line = #"{"type":"assistant","timestamp":"2026-11-05T10:00:00.000Z","message":{"id":"m1","model":"claude-opus-5-5","content":[{"type":"text","text":"hi"}],"usage":{"input_tokens":2,"cache_creation_input_tokens":300,"cache_read_input_tokens":45000,"output_tokens":9}}}"#
+        try Data((line + "\n").utf8).write(to: URL(fileURLWithPath: path))
+        let manager = SessionManager(
+            host: FakeTerminalHost(), claudeHome: dir, executablePath: "/bin/echo", supportDir: dir)
+        var tab = AgentSession(callsign: "pty", cwd: dir.path, token: "T")
+        tab.transcriptPath = path
+        manager.register(tab)
+        manager.refreshBackgroundWork(tab.id)
+        let deadline = Date().addingTimeInterval(3)
+        while manager.sessions.first?.contextUsage == nil, Date() < deadline {
+            try await Task.sleep(nanoseconds: 5_000_000)
+        }
+        let context = manager.sessions.first?.contextUsage
+        XCTAssertEqual(context?.used, 45_302)
+        XCTAssertEqual(context?.size, 0)
+        XCTAssertEqual(context?.model, "claude-opus-5-5")
+        XCTAssertEqual(manager.sessions.first?.backgroundWork, [], "no background row for it")
+    }
+
     /// Work that started before this claude was spawned died with the old process; work still open
     /// once claude exited (`.shell`) died with it too. Neither sends a `<task-notification>`.
     @MainActor

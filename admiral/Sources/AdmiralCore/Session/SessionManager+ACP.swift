@@ -153,10 +153,11 @@ extension SessionManager {
     /// publishes a second. That includes the bare `tool_call_update` each chunk rides on, which
     /// carries nothing else.
     func acpUpdate(_ id: UUID, _ event: AcpUpdate, replayed: Bool = false) {
-        if case let .usage(context, weekly) = event {
-            if sessions.first(where: { $0.id == id })?.contextUsage != context {
-                update(id) { $0.contextUsage = context }
-            }
+        if case var .usage(context, weekly) = event {
+            // Stamped as it arrives, so the hover can say "as of". Each reading publishes (one per
+            // model query): the same numbers still move the time.
+            context.asOf = Date()
+            update(id) { $0.contextUsage = context }
             // A replay's rate limit is history. The agent passes a reading on only when Claude Code
             // emits a rate-limit event, which can be rare; the pills hide once it is stale.
             if !replayed, let weekly,
@@ -186,6 +187,8 @@ extension SessionManager {
         default:
             closed = nil
         }
+        // A compaction that completed: the hover says when, for a while. A replay's is history.
+        let compacted = !replayed && event == .compaction(status: "completed", error: nil)
         if let closed {
             acpLivePending[id]?[closed] = nil
             acpLiveClosed[id, default: []].insert(closed)
@@ -194,6 +197,7 @@ extension SessionManager {
             $0.lastActivityAt = Date()
             if case .availableCommands(let commands) = event { $0.acpCommands = commands }
             if let closed { $0.acpLiveOutput[closed] = nil }
+            if compacted { $0.lastCompactionAt = Date() }
         }
     }
 

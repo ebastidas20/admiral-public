@@ -54,7 +54,8 @@ extension SessionManager {
         update(id) { $0.backgroundWork = [] }
     }
 
-    /// The tick for a tab's background work. ACP: lingering rows go. PTY: the transcript is read
+    /// The tick for a tab's background work (and a PTY tab's context). ACP: lingering rows go. PTY:
+    /// the transcript is read
     /// from where the last read stopped — off the main thread, one read in flight per tab, and
     /// cheap when nothing was appended — and lingering rows go. A new transcript file (a resume
     /// that moved it) starts over. Rows its claude can no longer be running — started before the
@@ -84,9 +85,15 @@ extension SessionManager {
                 // The tab closed while the read ran: its state must not come back.
                 guard self.sessions.contains(where: { $0.id == id }) else { return }
                 self.transcriptBackground[id] = folder
-                guard changed,
-                      self.sessions.first(where: { $0.id == id })?.backgroundWork != folder.items else { return }
-                self.update(id) { $0.backgroundWork = folder.items }
+                let current = self.sessions.first(where: { $0.id == id })
+                // The context comes from the same read: its last request (a new reading only when a
+                // request was appended, since each carries its own time).
+                let newContext = current?.contextUsage != folder.context
+                guard newContext || (changed && current?.backgroundWork != folder.items) else { return }
+                self.update(id) {
+                    $0.backgroundWork = folder.items
+                    $0.contextUsage = folder.context
+                }
             }
         }
     }

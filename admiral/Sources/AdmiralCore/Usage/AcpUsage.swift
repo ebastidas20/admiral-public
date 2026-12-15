@@ -1,19 +1,34 @@
 import Foundation
 
-/// One ACP tab's context window as its agent last reported it (`usage_update {used, size}` and
-/// `_meta["_claude/model"]`). `used` is what is in the context now — it drops after a compaction.
+/// One tab's context window as last read: an ACP tab's from its agent (`usage_update {used, size}`
+/// and `_meta["_claude/model"]`), a Claude tab's from its transcript's last request
+/// (`ClaudeTranscriptUsage.context`, size 0: unknown). `used` is what is in the context now — it
+/// drops after a compaction. `asOf` is when the reading was taken.
 public struct ContextUsage: Hashable, Sendable {
     public var used: Int
+    /// The window's size in tokens; 0 when unknown (a Claude tab).
     public var size: Int
     public var model: String?
+    public var asOf: Date
 
-    public init(used: Int, size: Int, model: String?) {
+    public init(used: Int, size: Int, model: String?, asOf: Date = .distantPast) {
         self.used = used
         self.size = size
         self.model = model
+        self.asOf = asOf
     }
 
     public var left: Int { max(size - used, 0) }
+
+    /// Used, rounded, as a percent of the window; nil when its size is unknown.
+    public var percent: Int? {
+        size > 0 ? Int((Double(used) * 100 / Double(size)).rounded()) : nil
+    }
+
+    /// The same numbers, whenever each was read.
+    public func sameReading(_ other: ContextUsage) -> Bool {
+        used == other.used && size == other.size && model == other.model
+    }
 
     /// Close to auto-compact: at most `warnPercent`% of the window left. Headroom, not fill, so a
     /// model switch to a smaller window re-evaluates at once. An unknown size never warns. The
@@ -22,23 +37,50 @@ public struct ContextUsage: Hashable, Sendable {
         size > 0 && left * 100 <= size * warnPercent
     }
 
-    /// The composer's line: "ctx 230k/1M · Opus".
-    public var readout: String {
-        "ctx \(Self.tokens(used))/\(Self.tokens(size))"
-            + (Self.modelLabel(model).map { " · \($0)" } ?? "")
+    /// The status bar chip's value: "230k / 1M", or "458k" when the window size is unknown.
+    /// Never a percent (that is in `hoverText`).
+    public var chipText: String {
+        size > 0 ? "\(Self.tokens(used)) / \(Self.tokens(size))" : Self.tokens(used)
     }
 
-    /// The sidebar row's tooltip: "ctx 870k / 1M · Opus — ~130k left before auto-compact".
-    public var detail: String {
-        "ctx \(Self.tokens(used)) / \(Self.tokens(size))"
-            + (Self.modelLabel(model).map { " · \($0)" } ?? "")
-            + " — ~\(Self.tokens(left)) left before auto-compact"
-    }
+    /// How long a compaction is mentioned after it completed.
+    public static let compactionShown: TimeInterval = 10 * 60
 
-    /// "Context 87 percent, Opus": never only in a tooltip.
-    public var accessibilityValue: String {
-        let percent = size > 0 ? Int((Double(used) * 100 / Double(size)).rounded()) : 0
-        return "Context \(percent) percent" + (Self.modelLabel(model).map { ", \($0)" } ?? "")
+    /// The chip's tooltip and accessibility label (and the sidebar's), one fact per line:
+    ///
+    ///     Context — this conversation
+    ///     230k of 1M tokens used (23%)
+    ///     ~770k left before auto-compact
+    ///     Model: Opus · as of 13:02
+    ///
+    /// Near compact (`warnPercent`, nil = the warning is off) line 3 says the agent will compact
+    /// soon; within `compactionShown` of a compaction line 2 says when, and line 3 goes; an unknown
+    /// size says what was in the last request and that no warning is possible; an agent that is not
+    /// running makes the last line the reading's time and that.
+    public func hoverText(now: Date, compactedAt: Date?, running: Bool, warnPercent: Int?,
+                          formatTime: (Date) -> String) -> String {
+        var lines = ["Context \u{2014} this conversation"]
+        let compacted = compactedAt.flatMap { now.timeIntervalSince($0) <= Self.compactionShown ? $0 : nil }
+        let suffix = compacted.map { " \u{2014} compacted \(formatTime($0))" } ?? ""
+        if let percent {
+            lines.append("\(Self.tokens(used)) of \(Self.tokens(size)) tokens used (\(percent)%)" + suffix)
+            if compacted == nil {
+                lines.append(warnPercent.map(nearCompact) == true
+                    ? "~\(Self.tokens(left)) left \u{2014} the agent will compact soon"
+                    : "~\(Self.tokens(left)) left before auto-compact")
+            }
+        } else {
+            lines.append("\(Self.tokens(used)) tokens in the last request" + suffix)
+            if compacted == nil { lines.append("Window size unknown, so no compact warning") }
+        }
+        if !running {
+            lines.append("Last reading \(formatTime(asOf)) \u{00B7} the agent isn't running")
+        } else if let model = Self.modelLabel(model) {
+            lines.append("Model: \(model) \u{00B7} as of \(formatTime(asOf))")
+        } else {
+            lines.append("As of \(formatTime(asOf))")
+        }
+        return lines.joined(separator: "\n")
     }
 
     /// 999, 1.2k, 230k, 1M, 1.5M.

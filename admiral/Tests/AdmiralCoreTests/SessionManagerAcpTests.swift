@@ -1375,13 +1375,27 @@ final class SessionManagerAcpTests: XCTestCase {
 
     // MARK: - Usage
 
-    func testAUsageUpdateSetsTheTabsContext() async {
+    func testAUsageUpdateSetsTheTabsContext() async throws {
         let s = await readyTab()
         manager.acpUpdate(
             s.id, .usage(context: ContextUsage(used: 10, size: 100, model: "claude-opus-5-5"), weekly: nil))
-        XCTAssertEqual(session(s.id)?.contextUsage, ContextUsage(used: 10, size: 100, model: "claude-opus-5-5"))
+        let first = try XCTUnwrap(session(s.id)?.contextUsage)
+        XCTAssertTrue(first.sameReading(ContextUsage(used: 10, size: 100, model: "claude-opus-5-5")))
+        XCTAssertLessThan(abs(first.asOf.timeIntervalSinceNow), 5, "stamped as it arrives")
         manager.acpUpdate(s.id, .usage(context: ContextUsage(used: 4, size: 100, model: nil), weekly: nil))
         XCTAssertEqual(session(s.id)?.contextUsage?.used, 4, "replaced, never accumulated (a compaction drops it)")
+    }
+
+    func testACompletedCompactionStampsTheTab() async {
+        let s = await readyTab()
+        manager.acpUpdate(s.id, .compaction(status: "in_progress", error: nil))
+        XCTAssertNil(session(s.id)?.lastCompactionAt)
+        manager.acpUpdate(s.id, .compaction(status: "failed", error: "Too short."))
+        XCTAssertNil(session(s.id)?.lastCompactionAt, "a failed compaction compacted nothing")
+        manager.acpUpdate(s.id, .compaction(status: "completed", error: nil), replayed: true)
+        XCTAssertNil(session(s.id)?.lastCompactionAt, "a replay's compaction is history")
+        manager.acpUpdate(s.id, .compaction(status: "completed", error: nil))
+        XCTAssertLessThan(abs(session(s.id)?.lastCompactionAt?.timeIntervalSinceNow ?? 99), 5)
     }
 
     func testAWeeklyReadingIsTheAgentsForEveryTabOnIt() async {

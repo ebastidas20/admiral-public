@@ -30,6 +30,35 @@ public enum StatusBarFit {
     /// fewer is not: `d…ault` saves a few points and reads as a typo.
     public static func isCut(_ text: String) -> Bool { text.count > 8 }
 
+    /// The left chips' roles that decide how they shrink (the others are named for the probe's
+    /// record only).
+    public enum Role {
+        /// The checklist's `2/5`: "2/…" would say nothing.
+        public static let checklist = "checklist"
+        /// The tab's context, `230k / 1M`: a number cut in the middle misreads.
+        public static let context = "context"
+    }
+
+    /// How a left chip gives up width short of room.
+    public enum Shrink: Equatable, Sendable {
+        /// Its text cut in the middle down to `cutFloor`, then its icon alone.
+        case cut
+        /// Whole, or its icon alone (the value in its tooltip).
+        case wholeOrIcon
+        /// Never: always whole.
+        case never
+    }
+
+    /// Decided once, here: the checklist never shrinks, the context value and a short word
+    /// (`isCut` false) are whole or icon alone, anything else is cut.
+    public static func shrink(role: String, text: String) -> Shrink {
+        switch role {
+        case Role.checklist: return .never
+        case Role.context: return .wholeOrIcon
+        default: return isCut(text) ? .cut : .wholeOrIcon
+        }
+    }
+
     /// One left chip's widths: drawn whole at `ideal`, its text cut down to `floor`, and under
     /// that its icon alone, at `least`.
     public struct Chip: Equatable, Sendable {

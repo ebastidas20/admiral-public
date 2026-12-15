@@ -75,8 +75,12 @@ public struct AgentSession: Identifiable, Sendable, Hashable {
     /// the Chat's running tool card; the call's entry goes when it completes or fails, and all
     /// go when the turn ends — the transcript has the finished output. Always empty on a PTY tab.
     public var acpLiveOutput: [String: String] = [:]
-    /// An ACP tab's context window as its agent last reported it (`usage_update`); nil until then.
+    /// The tab's context window as last read — an ACP tab's from its agent (`usage_update`), a
+    /// Claude tab's from its transcript (size unknown); nil until then.
     public var contextUsage: ContextUsage? = nil
+    /// When an ACP tab's agent last completed a compaction (`compaction_update`); nil if never in
+    /// this run. The context hover mentions it for a while.
+    public var lastCompactionAt: Date? = nil
     /// The tab's subagents and background commands (`BackgroundItem`), in start order — running,
     /// and ended ones until the strip lets them go (`BackgroundWork.visible`). From its
     /// transcript on a PTY tab, from its agent's updates on an ACP tab.

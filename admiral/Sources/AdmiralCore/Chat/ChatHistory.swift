@@ -210,9 +210,13 @@ public enum ChatHistory {
         var events: [ChatEvent] = []
         /// Each open tool call's event, by its tool_use id, for its result to complete.
         var openTools: [String: Int] = [:]
+        /// A Claude transcript's turn since its prompt; nil before the first prompt read (a page
+        /// that starts mid-turn never sums part of one).
+        var turn: ClaudeTranscriptUsage.Turn?
         for (offset, line) in lines.enumerated() {
             guard line.contains(#""type":"user""#) || line.contains(#""type":"assistant""#)
-                    || line.contains("\"\(noticeField)\"") || line.contains("\"\(turnUsageField)\""),
+                    || line.contains("\"\(noticeField)\"") || line.contains("\"\(turnUsageField)\"")
+                    || line.contains(#""turn_duration""#),
                   let obj = (try? JSONSerialization.jsonObject(with: Data(line.utf8))) as? [String: Any],
                   obj["isSidechain"] as? Bool != true,
                   let ts = obj["timestamp"] as? String else { continue }
@@ -229,8 +233,24 @@ public enum ChatHistory {
                 events.append(event)
                 continue
             }
+            // Claude Code ends each turn with a `turn_duration` line: the turn's tokens go there,
+            // after its reply. (An ACP mirror writes `turnUsageField` instead, and no such line.)
+            if obj["type"] as? String == "system" {
+                guard obj["subtype"] as? String == "turn_duration" else { continue }
+                if let tokens = turn?.tokens {
+                    var event = ChatEvent(ts: ts, kind: .usage, id: id)
+                    event.tokens = tokens
+                    events.append(event)
+                }
+                turn = nil
+                continue
+            }
             guard let message = obj["message"] as? [String: Any] else { continue }
-            if let event = event(from: obj, message: message, ts: ts, id: id) { events.append(event) }
+            if let event = event(from: obj, message: message, ts: ts, id: id) {
+                if event.kind == .prompt { turn = ClaudeTranscriptUsage.Turn() }
+                events.append(event)
+            }
+            turn?.add(obj)
             guard tools, let blocks = message["content"] as? [[String: Any]] else { continue }
             for block in blocks {
                 switch block["type"] as? String {

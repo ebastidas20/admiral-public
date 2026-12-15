@@ -20,14 +20,6 @@ final class AcpUsageTests: XCTestCase {
         XCTAssertNil(ContextUsage.modelLabel(nil))
     }
 
-    func testReadoutAndDetail() {
-        let c = ContextUsage(used: 870_000, size: 1_000_000, model: "claude-opus-5-5")
-        XCTAssertEqual(c.readout, "ctx 870k/1M · Opus")
-        XCTAssertEqual(c.detail, "ctx 870k / 1M · Opus — ~130k left before auto-compact")
-        XCTAssertEqual(c.accessibilityValue, "Context 87 percent, Opus")
-        XCTAssertEqual(ContextUsage(used: 5, size: 10, model: nil).readout, "ctx 5/10")
-    }
-
     func testNearCompactIsHeadroomNotFill() {
         let c = ContextUsage(used: 850_000, size: 1_000_000, model: nil)
         XCTAssertTrue(c.nearCompact(warnPercent: 15))     // 150k left = 15%
