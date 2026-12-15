@@ -484,24 +484,32 @@ extension AppModel {
               toolIDs.sorted().joined(separator: ", "))
     }
 
-    /// The usage display: the composer's context readout, the sidebar's compact glyph, the turn
-    /// tokens under a reply (collapsed and open) and Settings → Chat's Usage card.
-    func drawUsageSurface(check: (String, Bool, String) -> Void, draw: ProbeDraw) async {
+    /// The usage display: the status bar's context chip (an ACP tab's ring normal, near compact,
+    /// just compacted and with its agent gone; a Claude tab's plain glyph with no window size; a
+    /// narrow bar where it drops to its icon) and its hover text, the sidebar's compact glyph, the
+    /// turn tokens under a reply (an ACP turn collapsed and open, a Claude tab's from its
+    /// transcript), the composer without a readout, and Settings → Chat's Usage card.
+    func drawUsageSurface(check: @escaping (String, Bool, String) -> Void, draw: ProbeDraw) async {
         let base = sessions.supportDir
-        func tab(_ name: String, used: Int) -> AgentSession {
+        func tab(_ name: String, used: Int, status: SessionStatus = .idle) -> AgentSession {
             let sid = UUID().uuidString.lowercased()
             var s = AgentSession(
                 callsign: name, agentType: .acp(agentName: "Usage agent"), cwd: "/path/to/project",
                 claudeSessionID: sid, transcriptPath: TranscriptMirror.url(base: base, session: sid).path,
-                status: .idle, avatarColorHex: "#4C8DFF", avatarSymbol: "laptopcomputer")
+                status: status, avatarColorHex: "#4C8DFF", avatarSymbol: "laptopcomputer")
             s.backend = .acp(agentName: "Usage agent")
             s.acpSessionID = "acp-\(name)"
             s.acpCapabilities = Self.probeRecord(fork: true, list: true, git: true)
-            s.contextUsage = ContextUsage(used: used, size: 1_000_000, model: "claude-opus-5-5")
+            s.contextUsage = ContextUsage(used: used, size: 1_000_000, model: "claude-opus-5-5",
+                                          asOf: Date().addingTimeInterval(-60))
+            s.gitBranch = "feature/orders"
             return s
         }
         let roomy = tab("roomy-context", used: 230_400)
         let tight = tab("tight-context", used: 870_000)
+        var compacted = tab("compacted-context", used: 40_000)
+        compacted.lastCompactionAt = Date().addingTimeInterval(-180)
+        let gone = tab("gone-context", used: 230_400, status: .shell)
 
         func modelRow(_ model: String, _ total: Int, _ output: Int, _ cached: Int) -> JSONValue {
             .object(["model": .string(model), "token_count": .object([
@@ -526,17 +534,115 @@ extension AppModel {
                                    + "returns page lists each open return with its refund status."))
         mirror.endTurn()
         if let turn { mirror.turnUsage(turn) }
-        sessions.register(roomy, handle: nil)
-        sessions.register(tight, handle: nil)
+        for s in [roomy, tight, compacted, gone] { sessions.register(s, handle: nil) }
         sessions.refreshChat(roomy.id)
-        let live = sessions.sessions.first { $0.id == roomy.id } ?? roomy
-        let liveTight = sessions.sessions.first { $0.id == tight.id } ?? tight
 
-        let savedMode = turnTokensMode
-        defer { turnTokensMode = savedMode }
-        // A SwiftUI image or text never reaches the accessibility tree offscreen, so the glyph is
-        // proved by drawing the row with the warning on and off, and the text by what is on the pixels.
-        var readoutText: [Bool: String] = [:], footerText: [Bool: [Bool: String]] = [:]
+        // A Claude (PTY) tab: its context and its turn's tokens come from its own transcript, a
+        // synthetic one with the keys Claude Code writes (a Haiku call, then one Opus message on two
+        // lines, then the turn's end).
+        let ptySid = UUID().uuidString.lowercased()
+        let ptyDir = base.appendingPathComponent("probe-claude")
+        try? FileManager.default.createDirectory(at: ptyDir, withIntermediateDirectories: true)
+        let ptyPath = ptyDir.appendingPathComponent("\(ptySid).jsonl").path
+        let iso = ISO8601DateFormatter()
+        iso.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        func at(_ ago: TimeInterval) -> String { iso.string(from: Date().addingTimeInterval(-ago)) }
+        func reply(_ id: String, _ model: String, _ usage: String, _ text: String, _ ago: TimeInterval) -> String {
+            #"{"type":"assistant","isSidechain":false,"timestamp":"\#(at(ago))","message":{"id":"\#(id)","#
+                + #""model":"\#(model)","role":"assistant","content":[{"type":"text","text":"\#(text)"}],"#
+                + #""usage":\#(usage)}}"#
+        }
+        let opus = #"{"input_tokens":2,"cache_creation_input_tokens":8000,"cache_read_input_tokens":450000,"#
+            + #""output_tokens":340}"#
+        let haiku = #"{"input_tokens":1200,"cache_creation_input_tokens":0,"cache_read_input_tokens":0,"#
+            + #""output_tokens":40}"#
+        let ptyLines = [
+            #"{"type":"user","isSidechain":false,"timestamp":"\#(at(90))","message":{"role":"user","#
+                + #""content":"Tidy the orders module and say what changed."}}"#,
+            reply("msg_p0", "claude-haiku-5", haiku, "Checking the module layout first.", 85),
+            reply("msg_p1", "claude-opus-5-5", opus, "The orders module now keeps validation in one place.", 80),
+            reply("msg_p1", "claude-opus-5-5", opus, "Each form calls it before saving.", 79),
+            #"{"type":"system","subtype":"turn_duration","durationMs":12000,"isSidechain":false,"isMeta":false,"#
+                + #""timestamp":"\#(at(77))"}"#,
+        ]
+        try? (ptyLines.joined(separator: "\n") + "\n").write(toFile: ptyPath, atomically: true, encoding: .utf8)
+        let ptyTab = AgentSession(
+            callsign: "claude-context", agentType: .claudeCode, cwd: "/path/to/project", claudeSessionID: ptySid,
+            transcriptPath: ptyPath, status: .idle, avatarColorHex: "#C96442", avatarSymbol: "sparkles")
+        sessions.register(ptyTab, handle: nil)
+        sessions.refreshBackgroundWork(ptyTab.id)    // the tick's read: the tab's context comes from it
+        sessions.refreshChat(ptyTab.id)
+        let deadline = Date().addingTimeInterval(5)
+        while Date() < deadline, sessions.sessions.first(where: { $0.id == ptyTab.id })?.contextUsage == nil
+                || sessions.chats[ptyTab.id] == nil || sessions.chats[roomy.id] == nil {
+            try? await Task.sleep(for: .milliseconds(20))
+        }
+        func current(_ s: AgentSession) -> AgentSession { sessions.sessions.first { $0.id == s.id } ?? s }
+        let live = current(roomy), liveTight = current(tight), livePty = current(ptyTab)
+        check("the Claude tab's context is its transcript's last request (input side)",
+              livePty.contextUsage?.used == 458_002 && livePty.contextUsage?.size == 0,
+              livePty.contextUsage.map { "\($0.used) of \($0.size)" } ?? "nil")
+        let ptyTokens: [TurnTokens] = (sessions.chats[ptyTab.id]?.items ?? []).compactMap { item in
+            if case let .usage(_, t, _) = item { return t }
+            return nil
+        }
+        let ptyModels: [String] = ptyTokens.first?.byModel.map { $0.model } ?? []
+        check("the Claude turn's tokens: msg_p1 once, grouped by model",
+              ptyModels == ["claude-opus-5-5", "claude-haiku-5"] && ptyTokens.first?.total == 458_342 + 1_240,
+              ptyTokens.map { $0.summary }.joined(separator: "; "))
+
+        // The hover text, every variant, as the app composes it.
+        func t(_ d: Date) -> String { d.formatted(date: .omitted, time: .shortened) }
+        func hover(_ s: AgentSession) -> String { contextHover(for: current(s)) ?? "nil" }
+        let savedWarning = showCompactWarning, savedReadout = showContextReadout
+        defer { showCompactWarning = savedWarning; showContextReadout = savedReadout }
+        showCompactWarning = true
+        showContextReadout = true
+        let hoverCases: [(String, AgentSession, String)] = [
+            ("normal", roomy, "Context \u{2014} this conversation\n230k of 1M tokens used (23%)\n"
+                + "~770k left before auto-compact\nModel: Opus \u{00B7} as of \(t(roomy.contextUsage!.asOf))"),
+            ("near compact", tight, "Context \u{2014} this conversation\n870k of 1M tokens used (87%)\n"
+                + "~130k left \u{2014} the agent will compact soon\n"
+                + "Model: Opus \u{00B7} as of \(t(tight.contextUsage!.asOf))"),
+            ("compacted", compacted, "Context \u{2014} this conversation\n40k of 1M tokens used (4%) \u{2014} "
+                + "compacted \(t(compacted.lastCompactionAt!))\n"
+                + "Model: Opus \u{00B7} as of \(t(compacted.contextUsage!.asOf))"),
+            ("agent not running", gone, "Context \u{2014} this conversation\n230k of 1M tokens used (23%)\n"
+                + "~770k left before auto-compact\n"
+                + "Last reading \(t(gone.contextUsage!.asOf)) \u{00B7} the agent isn't running"),
+            ("unknown size", ptyTab, "Context \u{2014} this conversation\n458k tokens in the last request\n"
+                + "Window size unknown, so no compact warning\n"
+                + "Model: Opus \u{00B7} as of \(t(livePty.contextUsage?.asOf ?? .distantPast))"),
+        ]
+        for (name, s, expected) in hoverCases {
+            check("hover text, \(name)", hover(s) == expected, hover(s).replacingOccurrences(of: "\n", with: " | "))
+        }
+
+        func flat(_ text: String?) -> String { (text ?? "").replacingOccurrences(of: "\n", with: " | ") }
+        /// The real status bar for `s`, as `DetailView` builds it, with its recorder.
+        func bar(_ s: AgentSession, conversation: Conversation = Conversation(), pr: PRStatus? = nil)
+            -> (AnyView, StatusBarRecorder, HeightBox) {
+            let rec = StatusBarRecorder(), measured = HeightBox()
+            let view = AnyView(StatusBar(session: current(s), conversation: conversation, prStatus: pr,
+                                         confirmingMerge: .constant(false), context: contextChip(for: current(s)))
+                .fixedSize(horizontal: false, vertical: true)
+                .background(GeometryReader { g in Color.clear.onAppear { measured.height = g.size.height } })
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+                .background(Theme.contentBackground)
+                .environment(\.statusBarRecorder, rec))
+            return (view, rec, measured)
+        }
+        let pr = PRStatus(number: 4182, title: "Orders", url: "https://example.invalid/pr/4182", isMerged: false,
+                          canMerge: true, approvals: 1, checksPassed: 12, checksRunning: 2, checksFailed: 0)
+        let checklist = Conversation(plan: PlanModel(items: (1...5).map {
+            PlanItem(id: "\($0)", title: "Step \($0)", state: $0 <= 2 ? .completed : .pending)
+        }))
+        var narrow = tight
+        narrow.gitBranch = "feature/ABC-1234-orders-validation-cleanup"
+
+        var chipText: [String: String] = [:]
+        var nearOn: NSBitmapImageRep?, nearOff: NSBitmapImageRep?
+        var readoutText: [Bool: String] = [:], footerText: [Bool: [Bool: String]] = [:], ptyText: [Bool: String] = [:]
         var tightOn: NSBitmapImageRep?, tightOff: NSBitmapImageRep?, roomyOn: NSBitmapImageRep?
         var roomyOff: NSBitmapImageRep?
         func row(_ session: AgentSession) -> AnyView {
@@ -545,16 +651,56 @@ extension AppModel {
                 Spacer(minLength: 0)
             }.padding(8).frame(width: 272, height: 120).background(Theme.sidebarBackground))
         }
-        let savedWarning = showCompactWarning
-        defer { showCompactWarning = savedWarning }
+        let savedMode = turnTokensMode
+        defer { turnTokensMode = savedMode }
         for dark in [true, false] {
-            await draw("acp-composer-context",
+            let suffix = dark ? "" : " (light)"
+            // The chip in each state, on a bar wide enough for all of it.
+            for (name, s) in [("normal", roomy), ("near", tight), ("compacted", compacted), ("gone", gone),
+                              ("claude", ptyTab)] {
+                let (view, rec, measured) = bar(s, conversation: checklist)
+                await draw("statusbar-context-\(name)", view, NSSize(width: 900, height: 40), dark) { root in
+                    chipText[name + suffix] = Self.drawnText(root)
+                    if name == "near", dark { nearOn = Self.bitmap(root) }
+                    self.checkBar("statusbar-context-\(name)" + suffix, rec, height: measured.height, room: 900 - 28,
+                                  BarExpectation(whole: ["context", "checklist"]), check: check)
+                }
+            }
+            if dark {
+                showCompactWarning = false
+                let (view, _, _) = bar(tight, conversation: checklist)
+                await draw("statusbar-context-near-warning-off", view, NSSize(width: 900, height: 40), dark) {
+                    nearOff = Self.bitmap($0)
+                }
+                showCompactWarning = true
+            }
+            // The narrowest bar (~426 pt) with a long branch, the checklist and a PR: the chip is its
+            // ring alone (the value in its tooltip), and the bar still fits one line.
+            let (narrowView, narrowRec, narrowHeight) = bar(narrow, conversation: checklist, pr: pr)
+            await draw("statusbar-context-426", narrowView, NSSize(width: 426, height: 40), dark) { _ in
+                self.checkBar("statusbar-context-426" + suffix, narrowRec, height: narrowHeight.height,
+                              room: 426 - 28, BarExpectation(whole: ["checklist"]), check: check)
+                let chip = narrowRec.chips[StatusBarFit.Role.context]
+                check("statusbar-context-426\(suffix): the context chip is its icon alone",
+                      chip.map { $0.given <= $0.least + 0.5 } == true,
+                      chip.map { "\(Int($0.given)) pt (icon \(Int($0.least)), whole \(Int($0.ideal)))" } ?? "not drawn")
+            }
+            // Settings → Chat "Show context in the status bar" off: no chip.
+            showContextReadout = false
+            let (offView, offRec, _) = bar(roomy, conversation: checklist)
+            await draw("statusbar-context-hidden", offView, NSSize(width: 900, height: 40), dark) { _ in
+                check("statusbar-context-hidden\(suffix): no chip with the setting off",
+                      offRec.chips[StatusBarFit.Role.context] == nil,
+                      offRec.chips.keys.sorted().joined(separator: ", "))
+            }
+            showContextReadout = true
+
+            await draw("acp-composer-no-readout",
                        AnyView(VStack(spacing: 0) {
                            Spacer(minLength: 0)
                            ChatComposer(session: live, isWorking: false, initialText: "", probeFiles: nil)
                        }.frame(width: 820, height: 340).background(Theme.surface)),
                        NSSize(width: 820, height: 340), dark) { readoutText[dark] = Self.drawnText($0) }
-            showCompactWarning = true
             await draw("sidebar-compact-glyph", row(liveTight), NSSize(width: 272, height: 120), dark) {
                 if dark { tightOn = Self.bitmap($0) }
             }
@@ -580,23 +726,49 @@ extension AppModel {
             await draw("chat-turn-tokens-expanded", AnyView(DetailView()), NSSize(width: 900, height: 520), dark) {
                 footerText[dark, default: [:]][true] = Self.drawnText($0)
             }
+            // The Claude tab's Chat as `DetailView` lays it out (Chat, divider, status bar): its turn's
+            // tokens under the reply and its context chip with no window size.
+            turnTokensMode = .collapsed
+            selectTerminal(ptyTab.id)
+            let (ptyBar, _, _) = bar(ptyTab)
+            await draw("chat-claude-turn-tokens",
+                       AnyView(VStack(spacing: 0) {
+                           ChatView(session: current(ptyTab)).environment(\.chatFullWidth, chatFullWidth)
+                           Divider().opacity(0.5)
+                           ptyBar.frame(height: 40)
+                       }.background(Theme.contentBackground)),
+                       NSSize(width: 900, height: 520), dark) { ptyText[dark] = Self.drawnText($0) }
             await draw("settings-chat-usage", AnyView(SettingsWindow(section: .chat)),
                        NSSize(width: 860, height: 900), dark) { _ in }
         }
-        func flat(_ text: String?) -> String { (text ?? "").replacingOccurrences(of: "\n", with: " | ") }
-        check("the readout text is \"ctx 230k/1M · Opus\"", live.contextUsage?.readout == "ctx 230k/1M · Opus",
-              live.contextUsage?.readout ?? "nil")
         for dark in [true, false] {
             let suffix = dark ? "" : " (light)"
-            check("the readout is drawn beside the send button" + suffix,
-                  readoutText[dark]?.contains("230k/1M") == true, flat(readoutText[dark]))
+            let normal = chipText["normal" + suffix]
+            check("the ring chip reads \"230k / 1M\"" + suffix,
+                  normal?.contains("230k / 1M") == true || normal?.contains("230k /1M") == true, flat(normal))
+            check("the Claude chip reads \"458k\", no window" + suffix,
+                  chipText["claude" + suffix]?.contains("458k") == true
+                      && chipText["claude" + suffix]?.contains("/ ") == false,
+                  flat(chipText["claude" + suffix]))
+            check("no percent on the chip" + suffix, chipText["normal" + suffix]?.contains("%") == false,
+                  flat(chipText["normal" + suffix]))
+            check("the composer has no context readout" + suffix,
+                  readoutText[dark]?.contains("230k") == false && readoutText[dark]?.contains("ctx") == false,
+                  flat(readoutText[dark]))
             check("the turn's tokens are under the reply (collapsed)" + suffix,
                   footerText[dark]?[false]?.contains("535 out") == true
                       && footerText[dark]?[false]?.contains("claude-haiku-5") == false,
                   flat(footerText[dark]?[false]))
             check("the turn's tokens open on one row per model" + suffix,
                   footerText[dark]?[true]?.contains("claude-haiku-5") == true, flat(footerText[dark]?[true]))
+            check("the Claude tab's turn tokens are under its reply" + suffix,
+                  ptyText[dark]?.contains("380 out") == true, flat(ptyText[dark]))
+            check("the Claude tab's chip is in its status bar" + suffix, ptyText[dark]?.contains("458k") == true,
+                  flat(ptyText[dark]))
         }
+        let nearMarks = Self.changedMarks(nearOn, nearOff)
+        check("near compact turns the chip amber (pixels change with the warning)", nearMarks?.isEmpty == false,
+              "marks changed by the warning: \(nearMarks.map(String.init(describing:)) ?? "nil")")
         let tightMarks = Self.changedMarks(tightOn, tightOff)
         let roomyMarks = Self.changedMarks(roomyOn, roomyOff)
         check("the glyph is on the 870k row", tightMarks?.isEmpty == false,

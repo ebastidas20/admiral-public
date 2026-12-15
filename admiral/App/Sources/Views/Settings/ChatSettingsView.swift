@@ -23,17 +23,25 @@ struct ChatSettingsView: View {
                         .accessibilityIdentifier("settings-chat-full-width")
                 }
                 SettingsCard("Usage",
-                             "What ACP tabs show about their agent's usage. Context is the conversation's "
-                                + "window, in tokens; the agent's weekly limit shows in the status bar.") {
+                             "Context is how much of the conversation\u{2019}s window is in use, in tokens. "
+                                + "The weekly limit is separate: it shows as the pills at the status "
+                                + "bar\u{2019}s right end. Claude tabs show their tokens but not the window "
+                                + "size.") {
                     VStack(alignment: .leading, spacing: 8) {
-                        Toggle("Show context in the composer", isOn: $model.showContextReadout)
+                        Toggle("Show context in the status bar", isOn: $model.showContextReadout)
                             .accessibilityIdentifier("settings-chat-context-readout")
                         Toggle("Mark tabs close to auto-compact", isOn: $model.showCompactWarning)
                             .accessibilityIdentifier("settings-chat-compact-warning")
-                        Stepper("Warn when \(model.compactWarnPercent)% of the window is left",
-                                value: $model.compactWarnPercent, in: 1...50)
-                            .disabled(!model.showCompactWarning)
-                            .accessibilityIdentifier("settings-chat-compact-percent")
+                        VStack(alignment: .leading, spacing: 2) {
+                            Stepper("Warn when \(model.compactWarnPercent)% of the window is left",
+                                    value: $model.compactWarnPercent, in: 1...50)
+                                .disabled(!model.showCompactWarning)
+                                .accessibilityIdentifier("settings-chat-compact-percent")
+                            Text("Applies to agent tabs, whose window size is known. Claude tabs never warn.")
+                                .font(.system(size: 11))
+                                .foregroundStyle(Theme.secondaryText)
+                                .accessibilityIdentifier("settings-chat-compact-caption")
+                        }
                         Picker("Tokens per turn", selection: $model.turnTokensMode) {
                             Text("Off").tag(ChatUsageSettings.TurnTokensMode.off)
                             Text("Collapsed").tag(ChatUsageSettings.TurnTokensMode.collapsed)

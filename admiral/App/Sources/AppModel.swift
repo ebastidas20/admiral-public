@@ -219,6 +219,27 @@ final class AppModel: ObservableObject {
         return usage.reading(for: session)
     }
 
+    /// The near-compact percent Settings → Chat asks for; nil while that warning is off.
+    var contextWarnPercent: Int? { showCompactWarning ? compactWarnPercent : nil }
+
+    /// A tab's context hover (`ContextUsage.hoverText`): the status bar chip's tooltip and label,
+    /// and the sidebar's. Nil when the tab has no reading.
+    func contextHover(for session: AgentSession, now: Date = Date()) -> String? {
+        session.contextUsage?.hoverText(
+            now: now, compactedAt: session.lastCompactionAt, running: session.status != .shell,
+            warnPercent: contextWarnPercent,
+            formatTime: { $0.formatted(date: .omitted, time: .shortened) })
+    }
+
+    /// The status bar's context chip for a tab; nil hides it (no reading, or Settings → Chat
+    /// "Show context in the status bar" off).
+    func contextChip(for session: AgentSession) -> ContextChipState? {
+        guard showContextReadout, let context = session.contextUsage,
+              let hover = contextHover(for: session) else { return nil }
+        let near = contextWarnPercent.map(context.nearCompact) ?? false
+        return ContextChipState(context: context, near: near, hover: hover)
+    }
+
     private let chatDefaults: UserDefaults
     private var touchedPRFetch: [String: Date] = [:]   // repoRoot → last fetch
     private var touchedPRBranch: [String: String] = [:]  // repoRoot → branch-set signature last fetched for

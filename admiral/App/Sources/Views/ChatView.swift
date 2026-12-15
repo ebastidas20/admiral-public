@@ -1214,9 +1214,6 @@ struct ChatComposer: View {
                 }
                 ComposerHint(isWorking: isWorking)
                 Spacer()
-                if model.showContextReadout, let context = session.contextUsage {
-                    ContextReadout(context: context)
-                }
                 ComposerSendButton(stop: isWorking && !hasContent, hasContent: hasContent, isWorking: isWorking,
                                    onStop: { model.interrupt(session) }, onSend: send)
             }

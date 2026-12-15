@@ -496,14 +496,14 @@ struct SessionRow: View {
                         .foregroundStyle(Theme.secondaryText)
                         .help("Watchdog armed — right-click to disable")
                 }
-                if model.showCompactWarning, let context = session.contextUsage,
-                   context.nearCompact(warnPercent: model.compactWarnPercent) {
-                    CompactGlyph(context: context)
+                if let percent = model.contextWarnPercent, let context = session.contextUsage,
+                   context.nearCompact(warnPercent: percent), let hover = model.contextHover(for: session) {
+                    CompactGlyph(hover: hover)
                 }
                 if session.hasUnseenWork { UnseenWorkDot(badge: false) }
             }
         )
-        .help(session.contextUsage.map { "\(session.displayTitle)\n\($0.detail)" } ?? session.displayTitle)
+        .help(model.contextHover(for: session).map { "\(session.displayTitle)\n\($0)" } ?? session.displayTitle)
         .popover(isPresented: $editing, arrowEdge: model.windowLayout.sidebarPopoverEdge) {
             AvatarEditorPopover(
                 initialName: session.customName ?? session.displayTitle,

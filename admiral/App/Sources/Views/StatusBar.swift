@@ -1,7 +1,7 @@
 import SwiftUI
 import AdmiralCore
 
-/// The bottom status bar: cwd · branch · team · todo-count. The team chip opens a
+/// The bottom status bar: cwd · branch · team · todo-count · context. The team chip opens a
 /// popover listing the other sessions on that team (excludes this one).
 struct StatusBar: View {
     let session: AgentSession
@@ -17,6 +17,8 @@ struct StatusBar: View {
     /// The weekly usage of this tab's Claude profile (`UsageService.reading(for:)`); nil, or a
     /// login with no usage data, shows no usage pills.
     var usage: ProfileUsage? = nil
+    /// The tab's context chip (`AppModel.contextChip(for:)`); nil hides it.
+    var context: ContextChipState? = nil
     @State private var showingTeam = false
     @Environment(\.statusBarRecorder) private var recorder
 
@@ -28,17 +30,17 @@ struct StatusBar: View {
             // The Claude account this tab bills, first: tabs on different profiles otherwise
             // look the same. Only where a profile applies — a claude tab on this Mac.
             if session.agentType.isManaged, case .pty = session.backend {
-                chip("person.crop.circle", session.claudeProfile ?? "default")
+                chip("person.crop.circle", session.claudeProfile ?? "default", role: "profile")
                     .help(session.claudeProfile.map { "Runs under the Claude profile \u{201C}\($0)\u{201D} (~/.claude-\($0))" }
                           ?? "Runs under the default Claude profile (~/.claude)")
                     .accessibilityIdentifier("status-profile")
                     .layoutValue(key: StatusBarRole.self, value: "profile")
             }
-            chip("folder", shortCwd)
+            chip("folder", shortCwd, role: "cwd")
                 .help(session.cwd)
                 .layoutValue(key: StatusBarRole.self, value: "cwd")
             if let branch = session.gitBranch {
-                chip("arrow.triangle.branch", branch)
+                chip("arrow.triangle.branch", branch, role: "branch")
                     .help(branch)
                     .layoutValue(key: StatusBarRole.self, value: "branch")
             }
@@ -63,10 +65,22 @@ struct StatusBar: View {
             if let plan = conversation.plan {
                 // A count is never cut: "2/…" would say nothing.
                 let progress = "\(plan.progress.done)/\(plan.progress.total)"
-                chip("list.bullet", progress, cut: false)
+                chip("list.bullet", progress, role: StatusBarFit.Role.checklist)
                     .help("Checklist: \(plan.progress.done) of \(plan.progress.total) done")
                     .accessibilityIdentifier("status-checklist")
-                    .layoutValue(key: StatusBarRole.self, value: "checklist")
+                    .layoutValue(key: StatusBarRole.self, value: StatusBarFit.Role.checklist)
+            }
+            // The tab's context: a ring filled to the window (ACP) or a plain glyph (a Claude tab,
+            // whose window size is unknown), and the tokens. Whole or its icon alone; the
+            // percent and the rest are in the hover.
+            if let context {
+                chip(ContextChipIcon(context: context.context, near: context.near), context.context.chipText,
+                     role: StatusBarFit.Role.context, tint: context.near ? Theme.busyAmberText : nil)
+                    .help(context.hover)
+                    .accessibilityElement(children: .ignore)
+                    .accessibilityLabel(context.hover)
+                    .accessibilityIdentifier("status-context")
+                    .layoutValue(key: StatusBarRole.self, value: StatusBarFit.Role.context)
             }
             // The PR chips, then the weekly pace and percent of this tab's own profile (any
             // login whose usage endpoint reports a week), at the right end. Whether they show
@@ -114,38 +128,46 @@ struct StatusBar: View {
         "Custom model — \(name)"
     }
 
-    /// A chip on the left. `cut`: short of room it is drawn smaller (`StatusBarFit`): its text cut
-    /// in the middle down to `cutFloor` (a word of 8 characters or fewer is never cut), and under
-    /// that its icon alone, the value in its tooltip. Without `cut` it never shrinks.
+    /// A chip on the left with an SF Symbol icon (`chip(_:_:role:tint:)`).
+    private func chip(_ icon: String, _ text: String, role: String = StatusBarRole.defaultValue) -> some View {
+        chip(Image(systemName: icon).font(.system(size: 10)), text, role: role)
+    }
+
+    /// A chip on the left. Short of room it is drawn smaller as `StatusBarFit.shrink` decides for
+    /// its role and text: its text cut in the middle down to `cutFloor`, or whole; under that its
+    /// icon alone, the value in its tooltip. The checklist never shrinks. `tint` colours its text.
     @ViewBuilder
-    private func chip(_ icon: String, _ text: String, cut: Bool = true) -> some View {
+    private func chip<Icon: View>(_ icon: Icon, _ text: String, role: String, tint: Color? = nil) -> some View {
+        let style = tint.map(AnyShapeStyle.init) ?? AnyShapeStyle(Theme.secondaryText)
         let whole = HStack(spacing: 5) {
-            Image(systemName: icon).font(.system(size: 10))
-            Text(text).font(.system(size: 11)).lineLimit(1).fixedSize()
+            icon
+            Text(text).font(.system(size: 11)).foregroundStyle(style).lineLimit(1).fixedSize()
         }
         .statusChip()
-        if cut {
+        let shrink = StatusBarFit.shrink(role: role, text: text)
+        if shrink == .never {
+            whole
+        } else {
             // The first that fits the width the row gives it. The cut form's ideal is its floor,
             // so it is taken at any width from the floor up.
             ViewThatFits(in: .horizontal) {
                 whole
-                if StatusBarFit.isCut(text) {
+                if shrink == .cut {
                     HStack(spacing: 5) {
-                        Image(systemName: icon).font(.system(size: 10))
-                        Text(text).font(.system(size: 11)).lineLimit(1).truncationMode(.middle)
+                        icon
+                        Text(text).font(.system(size: 11)).foregroundStyle(style)
+                            .lineLimit(1).truncationMode(.middle)
                     }
                     .statusChip()
                     .frame(idealWidth: StatusBarFit.cutFloor)
                 }
                 HStack(spacing: 0) {
-                    Image(systemName: icon).font(.system(size: 10))
+                    icon
                     // Holds the text's line height, so the chip stays as tall as its neighbours.
                     Text(" ").font(.system(size: 11)).frame(width: 0).hidden()
                 }
                 .statusChip()
             }
-        } else {
-            whole
         }
     }
 }

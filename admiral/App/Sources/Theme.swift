@@ -55,6 +55,8 @@ enum Theme {
 
     static let userAvatar = adaptive(light: 0x2F6BFF, dark: 0x5B8CFF)
     static let busyAmber = adaptive(light: 0xE8912D, dark: 0xF2A93B)
+    /// `busyAmber` for text: darkened in light mode to reach 4.5:1 on a chip (the light amber is ~2.4:1).
+    static let busyAmberText = adaptive(light: 0x9A5200, dark: 0xF2A93B)
     /// "Unseen completed work" dot — the unread-blue convention, distinct from the amber
     /// busy comet and the gray idle status.
     static let attention = adaptive(light: 0x2F6BFF, dark: 0x5B8CFF)
