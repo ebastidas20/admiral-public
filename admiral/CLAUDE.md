@@ -371,9 +371,11 @@ exactly what `commission` injected, then remove it. Use a scratch dir under your
   row sums the turn's assistant messages since its prompt, once per `message.id`, grouped by
   `message.model` (`ClaudeTranscriptUsage.Turn`); a turn whose prompt is not in the read makes
   none, never a partial sum. Its context (the status bar chip, in Chat and terminal view alike) is
-  the last main-thread request's `input + cache read + cache creation` with size unknown (no ring,
-  no compact warning), read by the tick's `TranscriptBackgroundFolder` from the appended bytes
-  (`refreshBackgroundWork`, selected tab). Subagent lines (`isSidechain`) never count. Hook feedback
+  the last main-thread request's `input + cache read + cache creation` with size unknown (a dashed
+  ring with no fill, no compact warning), read by the tick's `TranscriptBackgroundFolder` from the
+  appended bytes (`refreshBackgroundWork`, selected tab, and once more on selection). A side-model
+  request (another model under 10% of the last reading, `ClaudeTranscriptUsage.replaces`) is not a
+  reading. Subagent lines (`isSidechain`) never count. Hook feedback
   and an ACP agent's hook notices (claude-agent-acp's informational `agent_message_chunk`,
   mirrored as an `attachment` line marked `admiralNotice`, `ChatHistory.noticeField`; never
   merged into the reply or the Stop text) are `ChatItem.hook`: activity, like tool calls.
@@ -477,14 +479,17 @@ exactly what `commission` injected, then remove it. Use a scratch dir under your
   carrying `cost` (`queryFinished`) flushes the mirror, so a turn the agent started itself
   shows.
   Every `usage_update` is also `AcpUpdate.usage`: the tab's `contextUsage`, stamped `asOf` on arrival
-  (one publish per reading), and a completed `compaction_update` stamps `lastCompactionAt` (a replay's
-  never). The status bar shows it as a **context chip** among the left chips, after the checklist
+  (a replay's has none: `.distantPast`, and its hover says no "as of"). The same numbers publish
+  again only once the stored time is a minute old (`SessionManager.contextIsCurrent`). A completed
+  `compaction_update` stamps `lastCompactionAt` (a replay's never). The status bar shows it as a **context chip** among the left chips, after the checklist
   (`StatusBarFit.Role.context`: whole or its icon alone, never a cut number): a ring filled to
-  used/size and `230k / 1M`, ring and text amber when ≤ Settings → Chat's % of the window is left;
-  the percent and the rest are only in its hover (`ContextUsage.hoverText`, also its accessibility
-  label and the sidebar's tooltip; "compacted 13:05" for 10 min after a compaction, "the agent isn't
-  running" once it is gone). The sidebar keeps a half-filled circle (`circle.lefthalf.filled`) for
-  near-compact tabs (`ChatUsageSettings`). And, when the agent passes on a rate-limit event, its weekly window
+  used/size and `230k / 1M`; ring and text amber, and the ring heavier, when ≤ Settings → Chat's %
+  of the window is left (`ContextUsage.warns`: never for a reading older than the last compaction),
+  dimmed once the agent has stopped. The percent and the rest are only in its hover
+  (`ContextUsage.hoverText`, also its accessibility label and the sidebar's tooltip; times via
+  `ContextUsage.timeLabel`; "compacted 13:05" for 10 min after a compaction, "the agent isn't
+  running" / "claude isn't running" once it is gone). The sidebar marks near-compact tabs with the
+  same ring, small and amber (`CompactGlyph`, `ChatUsageSettings`). And, when the agent passes on a rate-limit event, its weekly window
   (`AcpRateLimit.weekly`, 0–1 on the wire) as `SessionManager.agentUsage[agentName]`, which the
   status bar's usage pills show on every tab on that agent (`AppModel.usageReading(for:)`; a replay's
   reading is ignored). The agent passes a reading on only when Claude Code emits a rate-limit event,
