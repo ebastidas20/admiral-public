@@ -227,8 +227,13 @@ final class AppModel: ObservableObject {
     func contextHover(for session: AgentSession, now: Date = Date()) -> String? {
         session.contextUsage?.hoverText(
             now: now, compactedAt: session.lastCompactionAt, running: session.status != .shell,
-            warnPercent: contextWarnPercent,
-            formatTime: { $0.formatted(date: .omitted, time: .shortened) })
+            runner: session.backend.isACP ? .agent : .claude, warnPercent: contextWarnPercent,
+            formatTime: { ContextUsage.timeLabel($0, now: now) })
+    }
+
+    /// Whether a tab's context is close to auto-compact, as the status bar and the sidebar mark it.
+    func contextWarns(_ session: AgentSession) -> Bool {
+        session.contextUsage?.warns(warnPercent: contextWarnPercent, compactedAt: session.lastCompactionAt) ?? false
     }
 
     /// The status bar's context chip for a tab; nil hides it (no reading, or Settings → Chat
@@ -236,8 +241,8 @@ final class AppModel: ObservableObject {
     func contextChip(for session: AgentSession) -> ContextChipState? {
         guard showContextReadout, let context = session.contextUsage,
               let hover = contextHover(for: session) else { return nil }
-        let near = contextWarnPercent.map(context.nearCompact) ?? false
-        return ContextChipState(context: context, near: near, hover: hover)
+        return ContextChipState(context: context, near: contextWarns(session), stale: session.status == .shell,
+                                hover: hover)
     }
 
     private let chatDefaults: UserDefaults
@@ -1124,7 +1129,12 @@ final class AppModel: ObservableObject {
         manager.$selectedID
             .dropFirst()
             .removeDuplicates()
-            .sink { [weak self] _ in self?.selectedGroupID = nil }
+            .sink { [weak self] id in
+                self?.selectedGroupID = nil
+                // A Claude tab's context chip comes from its transcript, read on the tick for the
+                // selected tab only: read it now, so the chip does not arrive a tick late.
+                if let id { self?.sessions.refreshBackgroundWork(id) }
+            }
             .store(in: &bag)
         wireGroups()
     }

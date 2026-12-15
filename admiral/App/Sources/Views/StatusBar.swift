@@ -70,12 +70,15 @@ struct StatusBar: View {
                     .accessibilityIdentifier("status-checklist")
                     .layoutValue(key: StatusBarRole.self, value: StatusBarFit.Role.checklist)
             }
-            // The tab's context: a ring filled to the window (ACP) or a plain glyph (a Claude tab,
-            // whose window size is unknown), and the tokens. Whole or its icon alone; the
-            // percent and the rest are in the hover.
+            // The tab's context: a ring filled to the window (ACP), or dashed with no fill (a Claude
+            // tab, whose window size is unknown), and the tokens. Whole or its icon alone; the
+            // percent and the rest are in the hover. Amber and heavier near auto-compact; dimmed
+            // once what runs the tab has stopped (the reading is old).
             if let context {
-                chip(ContextChipIcon(context: context.context, near: context.near), context.context.chipText,
-                     role: StatusBarFit.Role.context, tint: context.near ? Theme.busyAmberText : nil)
+                let near = context.near && !context.stale
+                chip(ContextRing(fill: context.context.ringFill, near: near).opacity(context.stale ? 0.6 : 1),
+                     context.context.chipText, role: StatusBarFit.Role.context,
+                     tint: context.stale ? Theme.secondaryText.opacity(0.6) : near ? Theme.busyAmberText : nil)
                     .help(context.hover)
                     .accessibilityElement(children: .ignore)
                     .accessibilityLabel(context.hover)

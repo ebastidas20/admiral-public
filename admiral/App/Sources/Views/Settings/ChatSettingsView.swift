@@ -5,6 +5,8 @@ import AdmiralCore
 /// notices are drawn (`ChatRows`); the Activity panel lists them either way.
 struct ChatSettingsView: View {
     @EnvironmentObject private var model: AppModel
+    /// The Usage card's label column ("Tokens per turn").
+    private static let labelWidth: CGFloat = 110
 
     var body: some View {
         ScrollView {
@@ -30,26 +32,37 @@ struct ChatSettingsView: View {
                     VStack(alignment: .leading, spacing: 8) {
                         Toggle("Show context in the status bar", isOn: $model.showContextReadout)
                             .accessibilityIdentifier("settings-chat-context-readout")
-                        Toggle("Mark tabs close to auto-compact", isOn: $model.showCompactWarning)
+                        Toggle("Warn when a tab is close to auto-compact", isOn: $model.showCompactWarning)
                             .accessibilityIdentifier("settings-chat-compact-warning")
+                        // Under the warning it belongs to, at the checkbox's text.
                         VStack(alignment: .leading, spacing: 2) {
                             Stepper("Warn when \(model.compactWarnPercent)% of the window is left",
                                     value: $model.compactWarnPercent, in: 1...50)
-                                .disabled(!model.showCompactWarning)
                                 .accessibilityIdentifier("settings-chat-compact-percent")
-                            Text("Applies to agent tabs, whose window size is known. Claude tabs never warn.")
+                            Text("Applies to agent tabs, whose window size is known. Turns the sidebar mark "
+                                 + "and the status-bar context amber.")
                                 .font(.system(size: 11))
                                 .foregroundStyle(Theme.secondaryText)
+                                .fixedSize(horizontal: false, vertical: true)
                                 .accessibilityIdentifier("settings-chat-compact-caption")
                         }
-                        Picker("Tokens per turn", selection: $model.turnTokensMode) {
-                            Text("Off").tag(ChatUsageSettings.TurnTokensMode.off)
-                            Text("Collapsed").tag(ChatUsageSettings.TurnTokensMode.collapsed)
-                            Text("Expanded by model").tag(ChatUsageSettings.TurnTokensMode.expanded)
+                        .disabled(!model.showCompactWarning)
+                        .padding(.leading, 20)
+                        // A label column of its own: the picker's edge does not follow the label's length.
+                        HStack(spacing: 8) {
+                            Text("Tokens per turn")
+                                .frame(width: Self.labelWidth, alignment: .leading)
+                            Picker("Tokens per turn", selection: $model.turnTokensMode) {
+                                Text("Off").tag(ChatUsageSettings.TurnTokensMode.off)
+                                Text("Collapsed").tag(ChatUsageSettings.TurnTokensMode.collapsed)
+                                Text("Expanded by model").tag(ChatUsageSettings.TurnTokensMode.expanded)
+                            }
+                            .labelsHidden()
+                            .fixedSize()
+                            .accessibilityIdentifier("settings-chat-turn-tokens")
                         }
-                        .accessibilityIdentifier("settings-chat-turn-tokens")
+                        .padding(.top, 4)
                     }
-                    .toggleStyle(.switch)
                 }
             }
             .padding(20)

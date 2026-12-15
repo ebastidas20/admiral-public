@@ -510,6 +510,10 @@ extension AppModel {
         var compacted = tab("compacted-context", used: 40_000)
         compacted.lastCompactionAt = Date().addingTimeInterval(-180)
         let gone = tab("gone-context", used: 230_400, status: .shell)
+        // Near compact, but the agent compacted after the reading: it no longer describes the window.
+        var predates = tab("predates-context", used: 870_000)
+        predates.contextUsage?.asOf = Date().addingTimeInterval(-120)
+        predates.lastCompactionAt = Date().addingTimeInterval(-60)
 
         func modelRow(_ model: String, _ total: Int, _ output: Int, _ cached: Int) -> JSONValue {
             .object(["model": .string(model), "token_count": .object([
@@ -534,7 +538,7 @@ extension AppModel {
                                    + "returns page lists each open return with its refund status."))
         mirror.endTurn()
         if let turn { mirror.turnUsage(turn) }
-        for s in [roomy, tight, compacted, gone] { sessions.register(s, handle: nil) }
+        for s in [roomy, tight, compacted, gone, predates] { sessions.register(s, handle: nil) }
         sessions.refreshChat(roomy.id)
 
         // A Claude (PTY) tab: its context and its turn's tokens come from its own transcript, a
@@ -592,7 +596,7 @@ extension AppModel {
               ptyTokens.map { $0.summary }.joined(separator: "; "))
 
         // The hover text, every variant, as the app composes it.
-        func t(_ d: Date) -> String { d.formatted(date: .omitted, time: .shortened) }
+        func t(_ d: Date) -> String { ContextUsage.timeLabel(d, now: Date()) }
         func hover(_ s: AgentSession) -> String { contextHover(for: current(s)) ?? "nil" }
         let savedWarning = showCompactWarning, savedReadout = showContextReadout
         defer { showCompactWarning = savedWarning; showContextReadout = savedReadout }
@@ -610,6 +614,9 @@ extension AppModel {
             ("agent not running", gone, "Context \u{2014} this conversation\n230k of 1M tokens used (23%)\n"
                 + "~770k left before auto-compact\n"
                 + "Last reading \(t(gone.contextUsage!.asOf)) \u{00B7} the agent isn't running"),
+            ("reading before the compaction", predates, "Context \u{2014} this conversation\n"
+                + "870k of 1M tokens used (87%) \u{2014} compacted \(t(predates.lastCompactionAt!))\n"
+                + "Model: Opus \u{00B7} as of \(t(predates.contextUsage!.asOf))"),
             ("unknown size", ptyTab, "Context \u{2014} this conversation\n458k tokens in the last request\n"
                 + "Window size unknown, so no compact warning\n"
                 + "Model: Opus \u{00B7} as of \(t(livePty.contextUsage?.asOf ?? .distantPast))"),
@@ -641,7 +648,8 @@ extension AppModel {
         narrow.gitBranch = "feature/ABC-1234-orders-validation-cleanup"
 
         var chipText: [String: String] = [:]
-        var nearOn: NSBitmapImageRep?, nearOff: NSBitmapImageRep?
+        var nearOn: NSBitmapImageRep?, nearOff: NSBitmapImageRep?, predatesBar: NSBitmapImageRep?
+        var normalBar: NSBitmapImageRep?, goneBar: NSBitmapImageRep?
         var readoutText: [Bool: String] = [:], footerText: [Bool: [Bool: String]] = [:], ptyText: [Bool: String] = [:]
         var tightOn: NSBitmapImageRep?, tightOff: NSBitmapImageRep?, roomyOn: NSBitmapImageRep?
         var roomyOff: NSBitmapImageRep?
@@ -657,11 +665,19 @@ extension AppModel {
             let suffix = dark ? "" : " (light)"
             // The chip in each state, on a bar wide enough for all of it.
             for (name, s) in [("normal", roomy), ("near", tight), ("compacted", compacted), ("gone", gone),
-                              ("claude", ptyTab)] {
+                              ("predates", predates), ("claude", ptyTab)] {
                 let (view, rec, measured) = bar(s, conversation: checklist)
                 await draw("statusbar-context-\(name)", view, NSSize(width: 900, height: 40), dark) { root in
                     chipText[name + suffix] = Self.drawnText(root)
-                    if name == "near", dark { nearOn = Self.bitmap(root) }
+                    if dark {
+                        switch name {
+                        case "near": nearOn = Self.bitmap(root)
+                        case "predates": predatesBar = Self.bitmap(root)
+                        case "normal": normalBar = Self.bitmap(root)
+                        case "gone": goneBar = Self.bitmap(root)
+                        default: break
+                        }
+                    }
                     self.checkBar("statusbar-context-\(name)" + suffix, rec, height: measured.height, room: 900 - 28,
                                   BarExpectation(whole: ["context", "checklist"]), check: check)
                 }
@@ -757,10 +773,11 @@ extension AppModel {
                   flat(readoutText[dark]))
             check("the turn's tokens are under the reply (collapsed)" + suffix,
                   footerText[dark]?[false]?.contains("535 out") == true
-                      && footerText[dark]?[false]?.contains("claude-haiku-5") == false,
+                      && footerText[dark]?[false]?.contains("Haiku") == false,
                   flat(footerText[dark]?[false]))
             check("the turn's tokens open on one row per model" + suffix,
-                  footerText[dark]?[true]?.contains("claude-haiku-5") == true, flat(footerText[dark]?[true]))
+                  footerText[dark]?[true]?.contains("Haiku") == true
+                      && footerText[dark]?[true]?.contains("claude-haiku-5") == false, flat(footerText[dark]?[true]))
             check("the Claude tab's turn tokens are under its reply" + suffix,
                   ptyText[dark]?.contains("380 out") == true, flat(ptyText[dark]))
             check("the Claude tab's chip is in its status bar" + suffix, ptyText[dark]?.contains("458k") == true,
@@ -769,6 +786,13 @@ extension AppModel {
         let nearMarks = Self.changedMarks(nearOn, nearOff)
         check("near compact turns the chip amber (pixels change with the warning)", nearMarks?.isEmpty == false,
               "marks changed by the warning: \(nearMarks.map(String.init(describing:)) ?? "nil")")
+        // The predating reading draws exactly as the near one with the warning off: no amber.
+        let predatesMarks = Self.changedMarks(predatesBar, nearOff)
+        check("a reading from before the compaction is not amber", predatesMarks?.isEmpty == true,
+              "marks differing from the unwarned bar: \(predatesMarks.map(String.init(describing:)) ?? "nil")")
+        let goneMarks = Self.changedMarks(normalBar, goneBar)
+        check("a stopped agent's chip is dimmed (same reading, different pixels)", goneMarks?.isEmpty == false,
+              "marks changed: \(goneMarks.map(String.init(describing:)) ?? "nil")")
         let tightMarks = Self.changedMarks(tightOn, tightOff)
         let roomyMarks = Self.changedMarks(roomyOn, roomyOff)
         check("the glyph is on the 870k row", tightMarks?.isEmpty == false,
