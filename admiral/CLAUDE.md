@@ -124,8 +124,10 @@ open -n -W --env ADMIRAL_SUPPORT_DIR=<tmp> --env ADMIRAL_PROFILE=<unique> App/bu
 open -n -W --env ADMIRAL_SUPPORT_DIR=<tmp> --env ADMIRAL_PROFILE=<unique> App/build/Build/Products/Debug/Admiral.app \
   --args -probeAgentsUI <dir>     # Settings → Agents (This Mac/Elsewhere, starting options, rename/delete blocked, API warning),
                                   # ACP tabs, composer (chips, / menu, hint, @ list), tool cards + live output, folded tool calls, Activity,
-                                  # the question overlay, wide tables, an expanded message, Settings → Chat (incl. Usage), the context
-                                  # readout, the compact glyph, per-turn tokens; fixtures to PNGs, dark+light, no agent
+                                  # the question overlay, wide tables, an expanded message, Settings → Chat (incl. Usage), the status
+                                  # bar's context chip (ring normal/near/compacted/agent gone, a Claude tab's, icon alone at 426 pt)
+                                  # and its hover texts, the compact glyph, per-turn tokens (ACP, and a Claude tab's from its
+                                  # transcript); fixtures to PNGs, dark+light, no agent
 open -n -W --env ADMIRAL_SUPPORT_DIR=<tmp> --env ADMIRAL_PROFILE=<unique> App/build/Build/Products/Debug/Admiral.app \
   --args -probeProfilesUI <dir>   # Settings → Profiles (folder restriction on/off/empty) + the profile pill; fixtures to PNGs, no claude, no ~/.claude-*
                                   # also the "!" and zZ badges, the asleep panel, Settings → Sessions' sleep hours, and a live sleep → Awake
@@ -364,7 +366,14 @@ exactly what `commission` injected, then remove it. Use a scratch dir under your
   swaps, the status bar stays). Its timeline (`ChatHistory`) merges two sources. **The
   transcript** supplies the conversation: every prompt, every agent message (mid-turn
   narration as well as the answer), and notices for hook feedback, API errors, slash
-  commands and their output, interrupts, compactions, and task notifications. Hook feedback
+  commands and their output, interrupts, compactions, and task notifications. On a Claude
+  (PTY) tab it also gives each turn's tokens: at each `system`/`turn_duration` line a `.usage`
+  row sums the turn's assistant messages since its prompt, once per `message.id`, grouped by
+  `message.model` (`ClaudeTranscriptUsage.Turn`); a turn whose prompt is not in the read makes
+  none, never a partial sum. Its context (the status bar chip, in Chat and terminal view alike) is
+  the last main-thread request's `input + cache read + cache creation` with size unknown (no ring,
+  no compact warning), read by the tick's `TranscriptBackgroundFolder` from the appended bytes
+  (`refreshBackgroundWork`, selected tab). Subagent lines (`isSidechain`) never count. Hook feedback
   and an ACP agent's hook notices (claude-agent-acp's informational `agent_message_chunk`,
   mirrored as an `attachment` line marked `admiralNotice`, `ChatHistory.noticeField`; never
   merged into the reply or the Stop text) are `ChatItem.hook`: activity, like tool calls.
@@ -467,9 +476,15 @@ exactly what `commission` injected, then remove it. Use a scratch dir under your
   Chat, TabRun and the Anthropic endpoint read that like any transcript. A `usage_update`
   carrying `cost` (`queryFinished`) flushes the mirror, so a turn the agent started itself
   shows.
-  Every `usage_update` is also `AcpUpdate.usage`: the tab's `contextUsage` (Chat's composer shows
-  `ctx 230k/1M · Opus`, the sidebar a half-filled circle (`circle.lefthalf.filled`) when ≤ Settings → Chat's % of the window is left —
-  `ChatUsageSettings`) and, when the agent passes on a rate-limit event, its weekly window
+  Every `usage_update` is also `AcpUpdate.usage`: the tab's `contextUsage`, stamped `asOf` on arrival
+  (one publish per reading), and a completed `compaction_update` stamps `lastCompactionAt` (a replay's
+  never). The status bar shows it as a **context chip** among the left chips, after the checklist
+  (`StatusBarFit.Role.context`: whole or its icon alone, never a cut number): a ring filled to
+  used/size and `230k / 1M`, ring and text amber when ≤ Settings → Chat's % of the window is left;
+  the percent and the rest are only in its hover (`ContextUsage.hoverText`, also its accessibility
+  label and the sidebar's tooltip; "compacted 13:05" for 10 min after a compaction, "the agent isn't
+  running" once it is gone). The sidebar keeps a half-filled circle (`circle.lefthalf.filled`) for
+  near-compact tabs (`ChatUsageSettings`). And, when the agent passes on a rate-limit event, its weekly window
   (`AcpRateLimit.weekly`, 0–1 on the wire) as `SessionManager.agentUsage[agentName]`, which the
   status bar's usage pills show on every tab on that agent (`AppModel.usageReading(for:)`; a replay's
   reading is ignored). The agent passes a reading on only when Claude Code emits a rate-limit event,
@@ -479,7 +494,7 @@ exactly what `commission` injected, then remove it. Use a scratch dir under your
   (`ChatHistory.turnUsageField`) that Chat shows under the reply (`ChatItem.usage`; Off in
   Settings → Chat drops it in `ChatRows`). Its totals are the **sum of the turn's per-model rows**
   (`_meta.quota.model_usage`, per turn); `token_count` is only the last query's context, so it is the
-  fallback when there are no rows. PTY tabs show no context (their window size is unknown).
+  fallback when there are no rows. A Claude (PTY) tab gets both from its own transcript (below).
   A tool result there
   carries a claude-shaped `toolUseResult` (an edit's `filePath/oldString/newString/type`, a
   command's `stdout`). A `/command` prompt (`AcpSlashCommand`) goes out bare — no goals
