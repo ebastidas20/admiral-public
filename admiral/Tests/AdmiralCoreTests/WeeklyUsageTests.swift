@@ -593,6 +593,18 @@ final class WeeklyUsageTests: XCTestCase {
     }
 
     private func defaults() -> UserDefaults { UserDefaults(suiteName: "admiral-usage-\(UUID().uuidString)")! }
+
+    func testAnAgentsReadingNamesTheAgentInItsTooltips() {
+        let now = Date()
+        let u = ProfileUsage(
+            eligible: true,
+            usage: WeeklyUsage(utilization: 5, resetsAt: now.addingTimeInterval(6 * 86_400)),
+            readAt: now, agentName: "Builder")
+        XCTAssertTrue(u.paceHelp(profile: "ignored", now: now, formatDate: { _ in "Thu" })
+            .hasPrefix("Weekly usage pace \u{2014} Agent \u{201C}Builder\u{201D}"))
+        XCTAssertTrue(u.percentHelp(profile: "ignored", now: now, formatDate: { _ in "Thu" })
+            .hasPrefix("Weekly limit used \u{2014} Agent \u{201C}Builder\u{201D}"))
+    }
 }
 
 private extension UsageDisplay {

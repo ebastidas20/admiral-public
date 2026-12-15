@@ -2,7 +2,7 @@ import Foundation
 
 /// One ACP tab's context window as its agent last reported it (`usage_update {used, size}` and
 /// `_meta["_claude/model"]`). `used` is what is in the context now — it drops after a compaction.
-public struct ContextUsage: Equatable, Sendable {
+public struct ContextUsage: Hashable, Sendable {
     public var used: Int
     public var size: Int
     public var model: String?

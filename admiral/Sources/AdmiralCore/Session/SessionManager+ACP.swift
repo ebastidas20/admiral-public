@@ -153,6 +153,16 @@ extension SessionManager {
     /// publishes a second. That includes the bare `tool_call_update` each chunk rides on, which
     /// carries nothing else.
     func acpUpdate(_ id: UUID, _ event: AcpUpdate, replayed: Bool = false) {
+        if case let .usage(context, weekly) = event {
+            update(id) { if $0.contextUsage != context { $0.contextUsage = context } }
+            // A replay's rate limit is history; the agent sends a fresh one with its next query.
+            if !replayed, let weekly,
+               case let .acp(agentName)? = sessions.first(where: { $0.id == id })?.backend {
+                agentUsage[agentName] = ProfileUsage(
+                    eligible: true, usage: weekly, readAt: Date(), agentName: agentName)
+            }
+            return
+        }
         // A `session/load` replay is history: whatever it launched ended long ago, so it makes no row.
         if !replayed { acpTrackBackground(id, event) }
         let closed: String?

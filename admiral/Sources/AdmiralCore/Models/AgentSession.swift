@@ -75,6 +75,8 @@ public struct AgentSession: Identifiable, Sendable, Hashable {
     /// the Chat's running tool card; the call's entry goes when it completes or fails, and all
     /// go when the turn ends — the transcript has the finished output. Always empty on a PTY tab.
     public var acpLiveOutput: [String: String] = [:]
+    /// An ACP tab's context window as its agent last reported it (`usage_update`); nil until then.
+    public var contextUsage: ContextUsage? = nil
     /// The tab's subagents and background commands (`BackgroundItem`), in start order — running,
     /// and ended ones until the strip lets them go (`BackgroundWork.visible`). From its
     /// transcript on a PTY tab, from its agent's updates on an ACP tab.

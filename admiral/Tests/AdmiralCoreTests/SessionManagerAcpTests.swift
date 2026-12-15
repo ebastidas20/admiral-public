@@ -1356,4 +1356,39 @@ final class SessionManagerAcpTests: XCTestCase {
         manager.delete(s.id)
         XCTAssertNil(manager.acpBackground[s.id])
     }
+
+    // MARK: - Usage
+
+    func testAUsageUpdateSetsTheTabsContext() async {
+        let s = await readyTab()
+        manager.acpUpdate(
+            s.id, .usage(context: ContextUsage(used: 10, size: 100, model: "claude-opus-5-5"), weekly: nil))
+        XCTAssertEqual(session(s.id)?.contextUsage, ContextUsage(used: 10, size: 100, model: "claude-opus-5-5"))
+        manager.acpUpdate(s.id, .usage(context: ContextUsage(used: 4, size: 100, model: nil), weekly: nil))
+        XCTAssertEqual(session(s.id)?.contextUsage?.used, 4, "replaced, never accumulated (a compaction drops it)")
+    }
+
+    func testAWeeklyReadingIsTheAgentsForEveryTabOnIt() async {
+        let a = await readyTab(callsign: "one")
+        let b = await readyTab(callsign: "two")
+        let week = WeeklyUsage(utilization: 5, resetsAt: Date().addingTimeInterval(86_400))
+        manager.acpUpdate(a.id, .usage(context: ContextUsage(used: 1, size: 10, model: nil), weekly: week))
+        let reading = manager.agentUsage["Sandbox"]
+        XCTAssertEqual(reading?.usage, week)
+        XCTAssertEqual(reading?.agentName, "Sandbox")
+        XCTAssertTrue(reading?.eligible ?? false)
+        XCTAssertNil(session(b.id)?.contextUsage, "context stays per tab")
+        // A later reading without a weekly window keeps the last one.
+        manager.acpUpdate(b.id, .usage(context: ContextUsage(used: 2, size: 10, model: nil), weekly: nil))
+        XCTAssertEqual(manager.agentUsage["Sandbox"]?.usage, week)
+    }
+
+    func testAReplayedWeeklyReadingIsIgnoredButItsContextCounts() async {
+        let s = await readyTab()
+        let week = WeeklyUsage(utilization: 50, resetsAt: Date().addingTimeInterval(86_400))
+        manager.acpUpdate(
+            s.id, .usage(context: ContextUsage(used: 7, size: 10, model: nil), weekly: week), replayed: true)
+        XCTAssertNil(manager.agentUsage["Sandbox"], "a replay's rate limit is history")
+        XCTAssertEqual(session(s.id)?.contextUsage?.used, 7, "the replay's last reading is the tab's context")
+    }
 }

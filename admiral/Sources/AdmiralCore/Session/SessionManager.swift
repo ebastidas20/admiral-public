@@ -27,6 +27,10 @@ public final class SessionManager: ObservableObject {
     @Published public private(set) var conversations: [UUID: Conversation] = [:]
     /// Each session's chat (its ledger, folded) — what the Chat view draws.
     @Published public private(set) var chats: [UUID: ChatTranscript] = [:]
+    /// Each ACP agent's last weekly reading, keyed by agent name (`SessionBackend.acp`): what the
+    /// status bar's usage pills show on every tab on that agent. Pushed by the agent, never polled;
+    /// `ProfileUsage.display` ages it out after `UsageMonitor.staleAfter`.
+    @Published public internal(set) var agentUsage: [String: ProfileUsage] = [:]
     /// How many times each tab's chat was cleared this run (`clearChat`): its Chat view watches
     /// this to drop the history it had paged in.
     @Published public private(set) var chatClearCounts: [UUID: Int] = [:]

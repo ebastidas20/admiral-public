@@ -115,15 +115,19 @@ public struct ProfileUsage: Equatable, Sendable {
     public var readAt: Date?
     /// Why the last poll found nothing; nil after a good one.
     public var failure: UsageFailure?
+    /// Set for an ACP agent's reading (`SessionManager.agentUsage`): the tooltips name the agent.
+    public var agentName: String?
 
     public init(eligible: Bool, plan: String? = nil, account: String? = nil,
-                usage: WeeklyUsage? = nil, readAt: Date? = nil, failure: UsageFailure? = nil) {
+                usage: WeeklyUsage? = nil, readAt: Date? = nil, failure: UsageFailure? = nil,
+                agentName: String? = nil) {
         self.eligible = eligible
         self.plan = plan
         self.account = account
         self.usage = usage
         self.readAt = readAt
         self.failure = failure
+        self.agentName = agentName
     }
 
     /// The pills at `now`, and the one place that decides whether they are drawn at all (the
@@ -170,8 +174,10 @@ public struct ProfileUsage: Equatable, Sendable {
     private var unknownText: String { (failure ?? .unavailable).explanation }
 
     private func whose(_ profile: String) -> String {
+        if let agentName { return "Agent \u{201C}\(agentName)\u{201D}" }
         let details = [account, plan].compactMap { $0 }
-        return "Claude profile \u{201C}\(profile)\u{201D}" + (details.isEmpty ? "" : " (\(details.joined(separator: ", ")))")
+        return "Claude profile \u{201C}\(profile)\u{201D}"
+            + (details.isEmpty ? "" : " (\(details.joined(separator: ", ")))")
     }
 }
 
