@@ -35,4 +35,9 @@ final class AcpUsageDecodeTests: XCTestCase {
         XCTAssertEqual(context.used, 44_124)
         XCTAssertEqual(weekly?.utilization ?? -1, 5, accuracy: 0.0001)
     }
+
+    func testAnOutOfRangeUsedDecodesWithoutACrashAndWithoutUsage() {
+        let u = decodeAll(#"{"sessionUpdate":"usage_update","used":1e30,"size":200000}"#)
+        XCTAssertFalse(u.contains { if case .usage = $0 { true } else { false } }, "\(u)")
+    }
 }

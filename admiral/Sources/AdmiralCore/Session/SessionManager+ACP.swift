@@ -154,8 +154,11 @@ extension SessionManager {
     /// carries nothing else.
     func acpUpdate(_ id: UUID, _ event: AcpUpdate, replayed: Bool = false) {
         if case let .usage(context, weekly) = event {
-            update(id) { if $0.contextUsage != context { $0.contextUsage = context } }
-            // A replay's rate limit is history; the agent sends a fresh one with its next query.
+            if sessions.first(where: { $0.id == id })?.contextUsage != context {
+                update(id) { $0.contextUsage = context }
+            }
+            // A replay's rate limit is history. The agent passes a reading on only when Claude Code
+            // emits a rate-limit event, which can be rare; the pills hide once it is stale.
             if !replayed, let weekly,
                case let .acp(agentName)? = sessions.first(where: { $0.id == id })?.backend {
                 agentUsage[agentName] = ProfileUsage(

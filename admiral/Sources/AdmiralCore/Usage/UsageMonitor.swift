@@ -133,11 +133,12 @@ public struct ProfileUsage: Equatable, Sendable {
     /// The pills at `now`, and the one place that decides whether they are drawn at all (the
     /// status bar asks this): hidden for a login with no usage data (`eligible` false); unknown
     /// with no reading, a reading older than `UsageMonitor.staleAfter`, or one whose week is
-    /// over; else the pace, projected to `now`.
+    /// over; else the pace, projected to `now`. An agent's reading that is missing or stale is
+    /// hidden, not unknown: agents push one rarely and nothing re-polls them.
     public func display(now: Date) -> UsageDisplay {
         guard eligible else { return .hidden }
         guard let usage, let readAt, now.timeIntervalSince(readAt) <= UsageMonitor.staleAfter,
-              let pace = UsagePace.project(usage, now: now) else { return .unknown }
+              let pace = UsagePace.project(usage, now: now) else { return agentName == nil ? .unknown : .hidden }
         return .known(pace)
     }
 

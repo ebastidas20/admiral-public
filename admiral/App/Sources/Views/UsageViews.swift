@@ -16,7 +16,8 @@ struct ContextReadout: View {
     }
 }
 
-/// The sidebar's "about to compact" mark: a quarter-gauge, distinct from the unread and working dots.
+/// The sidebar's "about to compact" mark: a half-filled circle (`circle.lefthalf.filled`),
+/// distinct from the unread and working dots.
 struct CompactGlyph: View {
     let context: ContextUsage
 
@@ -42,15 +43,19 @@ struct TurnTokensFooter: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 2) {
-            Button { open.toggle() } label: {
-                HStack(spacing: 4) {
-                    Image(systemName: open ? "chevron.down" : "chevron.right")
-                        .font(.system(size: 8, weight: .semibold))
-                    Text(tokens.summary)
+            if tokens.byModel.count < 2 {
+                Text(tokens.summary)
+            } else {
+                Button { open.toggle() } label: {
+                    HStack(spacing: 4) {
+                        Image(systemName: open ? "chevron.down" : "chevron.right")
+                            .font(.system(size: 8, weight: .semibold))
+                        Text(tokens.summary)
+                    }
                 }
+                .buttonStyle(.plain)
+                .accessibilityValue(open ? "expanded" : "collapsed")
             }
-            .buttonStyle(.plain)
-            .disabled(tokens.byModel.count < 2)
             if open, tokens.byModel.count > 1 {
                 ForEach(tokens.byModel, id: \.model) { row in
                     Text("\(row.model)   \(row.summary)").padding(.leading, 12)

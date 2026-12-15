@@ -85,6 +85,14 @@ final class ChatHookTests: XCTestCase {
         XCTAssertFalse(chat.isWaiting, "any later event means the prompt was dealt with")
     }
 
+    func testAUsageLineNeverMakesAnOpenCardReadAsNotWaiting() {
+        let tokens = TurnTokens(total: 1, input: 1, output: 1, cacheRead: 0, cacheWrite: 0, byModel: [])
+        let t = ChatTranscript(items: [
+            .needs(id: 1, text: "ok?", ts: "t", open: true),
+            .usage(id: 2, tokens: tokens, ts: "t")])
+        XCTAssertTrue(t.isWaiting)
+    }
+
     // MARK: - Built-in AskUserQuestion
 
     private func preToolUse(_ tool: String) async -> String? {

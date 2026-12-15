@@ -17,10 +17,10 @@ public struct ChatTranscript: Equatable, Sendable {
     }
 
     /// claude is blocked on the user: an unanswered question or permission prompt is last.
-    /// Tool calls and hook notices don't count: one written after an open card (a parallel call,
+    /// Tool calls, hook notices and usage lines don't count: one written after an open card (a parallel call,
     /// or one whose input came late) leaves the agent no less blocked.
     public var isWaiting: Bool {
-        switch items.last(where: { !$0.isActivity }) {
+        switch items.last(where: { !$0.isActivity && !$0.isUsage }) {
         case .ask(_, _, _, true, _)?, .needs(_, _, _, true)?: return true
         default: return false
         }
@@ -65,6 +65,10 @@ public enum ChatItem: Identifiable, Equatable, Sendable {
              let .ask(_, _, ts, _, _), let .needs(_, _, ts, _), let .notice(_, _, ts), let .hook(_, _, ts),
              let .tool(_, _, ts), let .usage(_, _, ts): return ts
         }
+    }
+
+    var isUsage: Bool {
+        if case .usage = self { true } else { false }
     }
 
     /// A tool call or a hook notice: what the Activity panel lists, and what "Show tool calls

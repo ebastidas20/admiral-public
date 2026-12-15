@@ -594,6 +594,22 @@ final class WeeklyUsageTests: XCTestCase {
 
     private func defaults() -> UserDefaults { UserDefaults(suiteName: "admiral-usage-\(UUID().uuidString)")! }
 
+    func testAnAgentsStaleReadingHidesButAProfilesGoesUnknown() {
+        let now = Date()
+        let week = WeeklyUsage(utilization: 5, resetsAt: now.addingTimeInterval(6 * 86_400))
+        let late = now.addingTimeInterval(UsageMonitor.staleAfter + 1)
+        let agent = ProfileUsage(eligible: true, usage: week, readAt: now, agentName: "Builder")
+        XCTAssertTrue(agent.display(now: now).isKnown)
+        XCTAssertEqual(agent.display(now: late), .hidden, "stale agent reading")
+        XCTAssertEqual(ProfileUsage(eligible: true, usage: nil, readAt: nil, agentName: "Builder")
+            .display(now: now), .hidden, "no reading")
+        let over = now.addingTimeInterval(7 * 86_400)
+        let overAgent = ProfileUsage(eligible: true, usage: week, readAt: over, agentName: "Builder")
+        XCTAssertEqual(overAgent.display(now: over), .hidden, "week over")
+        let profile = ProfileUsage(eligible: true, usage: week, readAt: now)
+        XCTAssertEqual(profile.display(now: late), .unknown, "a profile's stale reading stays unknown")
+    }
+
     func testAnAgentsReadingNamesTheAgentInItsTooltips() {
         let now = Date()
         let u = ProfileUsage(

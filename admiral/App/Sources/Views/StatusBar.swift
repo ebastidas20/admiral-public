@@ -17,8 +17,6 @@ struct StatusBar: View {
     /// The weekly usage of this tab's Claude profile (`UsageService.reading(for:)`); nil, or a
     /// login with no usage data, shows no usage pills.
     var usage: ProfileUsage? = nil
-    /// Whose usage the pills name (an ACP agent, or a profile); nil = this tab's Claude profile.
-    var usageOwner: String? = nil
     @State private var showingTeam = false
     @Environment(\.statusBarRecorder) private var recorder
 
@@ -76,7 +74,7 @@ struct StatusBar: View {
             let shownUsage = usage.flatMap { $0.display(now: Date()) == .hidden ? nil : $0 }
             if prStatus != nil || shownUsage != nil {
                 StatusBarTrailing(pr: prStatus, usage: shownUsage,
-                                  profile: usageOwner ?? (session.claudeProfile ?? ClaudeProfiles.defaultName),
+                                  profile: session.claudeProfile ?? ClaudeProfiles.defaultName,
                                   confirmingMerge: $confirmingMerge, onMerge: onMerge)
                     .layoutValue(key: StatusBarRole.self, value: StatusBarRole.trailing)
             }

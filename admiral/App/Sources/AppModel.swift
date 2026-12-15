@@ -219,12 +219,6 @@ final class AppModel: ObservableObject {
         return usage.reading(for: session)
     }
 
-    /// Whose usage the pills show: the agent's name, or the tab's profile ("default" for ~/.claude).
-    func usageOwnerLabel(for session: AgentSession) -> String {
-        if case let .acp(agentName) = session.backend { return agentName }
-        return session.claudeProfile ?? ClaudeProfiles.defaultName
-    }
-
     private let chatDefaults: UserDefaults
     private var touchedPRFetch: [String: Date] = [:]   // repoRoot → last fetch
     private var touchedPRBranch: [String: String] = [:]  // repoRoot → branch-set signature last fetched for

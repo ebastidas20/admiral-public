@@ -119,11 +119,12 @@ public enum AcpUpdate: Sendable, Equatable {
 
     private static func usageUpdate(_ u: JSONValue) -> AcpUpdate? {
         guard u["sessionUpdate"]?.stringValue == "usage_update",
-              case let .number(used)? = u["used"], case let .number(size)? = u["size"] else { return nil }
+              case let .number(used)? = u["used"], case let .number(size)? = u["size"],
+              let used = JSONValue.safeInt(used), let size = JSONValue.safeInt(size) else { return nil }
         let meta = u["_meta"]
         return .usage(
             context: ContextUsage(
-                used: Int(used), size: Int(size), model: meta?["_claude/model"]?.stringValue),
+                used: used, size: size, model: meta?["_claude/model"]?.stringValue),
             weekly: AcpRateLimit.weekly(meta?["_claude/rateLimit"]))
     }
 

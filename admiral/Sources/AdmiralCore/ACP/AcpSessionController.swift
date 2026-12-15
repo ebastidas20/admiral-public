@@ -637,10 +637,10 @@ public final class AcpSessionController: SessionDriver {
     private func promptFinished(_ result: Result<JSONValue, Error>) {
         mirror.endTurn()
         let ended = (try? result.get()).map { ($0["stopReason"]?.stringValue ?? "end_turn") == "end_turn" } ?? false
-        mirror.commandFinished(succeeded: ended)
         if case let .success(value) = result, let tokens = TurnTokens.parse(promptResult: value) {
             mirror.turnUsage(tokens)
         }
+        mirror.commandFinished(succeeded: ended)
         guard turn == .prompting, phase == .ready else { return }
         let reply = turnReply
         turnReply = ""

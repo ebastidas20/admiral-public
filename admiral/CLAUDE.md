@@ -124,7 +124,8 @@ open -n -W --env ADMIRAL_SUPPORT_DIR=<tmp> --env ADMIRAL_PROFILE=<unique> App/bu
 open -n -W --env ADMIRAL_SUPPORT_DIR=<tmp> --env ADMIRAL_PROFILE=<unique> App/build/Build/Products/Debug/Admiral.app \
   --args -probeAgentsUI <dir>     # Settings → Agents (This Mac/Elsewhere, starting options, rename/delete blocked, API warning),
                                   # ACP tabs, composer (chips, / menu, hint, @ list), tool cards + live output, folded tool calls, Activity,
-                                  # the question overlay, wide tables, an expanded message, Settings → Chat; fixtures to PNGs, dark+light, no agent
+                                  # the question overlay, wide tables, an expanded message, Settings → Chat (incl. Usage), the context
+                                  # readout, the compact glyph, per-turn tokens; fixtures to PNGs, dark+light, no agent
 open -n -W --env ADMIRAL_SUPPORT_DIR=<tmp> --env ADMIRAL_PROFILE=<unique> App/build/Build/Products/Debug/Admiral.app \
   --args -probeProfilesUI <dir>   # Settings → Profiles (folder restriction on/off/empty) + the profile pill; fixtures to PNGs, no claude, no ~/.claude-*
                                   # also the "!" and zZ badges, the asleep panel, Settings → Sessions' sleep hours, and a live sleep → Awake
@@ -467,13 +468,18 @@ exactly what `commission` injected, then remove it. Use a scratch dir under your
   carrying `cost` (`queryFinished`) flushes the mirror, so a turn the agent started itself
   shows.
   Every `usage_update` is also `AcpUpdate.usage`: the tab's `contextUsage` (Chat's composer shows
-  `ctx 230k/1M · Opus`, the sidebar a ◔ when ≤ Settings → Chat's % of the window is left —
+  `ctx 230k/1M · Opus`, the sidebar a half-filled circle (`circle.lefthalf.filled`) when ≤ Settings → Chat's % of the window is left —
   `ChatUsageSettings`) and, when the agent passes on a rate-limit event, its weekly window
   (`AcpRateLimit.weekly`, 0–1 on the wire) as `SessionManager.agentUsage[agentName]`, which the
   status bar's usage pills show on every tab on that agent (`AppModel.usageReading(for:)`; a replay's
-  reading is ignored). Each prompt result's `_meta.quota` becomes a mirror line
+  reading is ignored). The agent passes a reading on only when Claude Code emits a rate-limit event,
+  which can be rare, and nothing re-polls it, so the pills **hide** once it is stale
+  (`UsageMonitor.staleAfter`) — unlike a profile's, which goes unknown. Each prompt result's `_meta.quota`
+  becomes a mirror line
   (`ChatHistory.turnUsageField`) that Chat shows under the reply (`ChatItem.usage`; Off in
-  Settings → Chat drops it in `ChatRows`). PTY tabs show no context (their window size is unknown).
+  Settings → Chat drops it in `ChatRows`). Its totals are the **sum of the turn's per-model rows**
+  (`_meta.quota.model_usage`, per turn); `token_count` is only the last query's context, so it is the
+  fallback when there are no rows. PTY tabs show no context (their window size is unknown).
   A tool result there
   carries a claude-shaped `toolUseResult` (an edit's `filePath/oldString/newString/type`, a
   command's `stdout`). A `/command` prompt (`AcpSlashCommand`) goes out bare — no goals

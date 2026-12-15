@@ -50,12 +50,38 @@ final class AcpUsageTests: XCTestCase {
            "cachedInputTokens":60079,"cachedWriteTokens":150852,"outputTokens":619,"reasoningOutputTokens":0}}]}}}
         """)
         let t = TurnTokens.parse(promptResult: r)
-        XCTAssertEqual(t?.total, 115_232)
-        XCTAssertEqual(t?.output, 535)
+        XCTAssertEqual(t?.total, 212_963, "the sum of the per-model rows")
+        XCTAssertEqual(t?.output, 635)
         XCTAssertEqual(t?.cacheRead, 60_079)
         XCTAssertEqual(t?.byModel.map(\.model), ["claude-opus-5-5", "claude-haiku-5-5"], "largest first")
-        XCTAssertEqual(t?.summary, "535 out · 60k cached · 115k total")
+        XCTAssertEqual(t?.summary, "635 out · 60k cached · 213k total")
         XCTAssertEqual(t?.byModel.first?.summary, "619 out · 60k cached · 212k total")
+    }
+
+    /// Verbatim turn 1 from 0.100.0: `token_count` is the last query's context, the rows are the spend.
+    func testTurnTokensSumTheModelRowsNotTheLastQuery() {
+        let r = json("""
+        {"stopReason":"end_turn","usage":{"inputTokens":2,"outputTokens":5,"cachedReadTokens":11387,
+         "cachedWriteTokens":32152,"totalTokens":43546},"_meta":{"quota":{"token_count":{"totalTokens":43546,
+         "inputTokens":2,"cachedInputTokens":11387,"cachedWriteTokens":32152,"outputTokens":5,
+         "reasoningOutputTokens":0},"model_usage":[{"model":"claude-haiku-5-5","token_count":{"totalTokens":1196,
+         "inputTokens":1181,"cachedInputTokens":0,"cachedWriteTokens":0,"outputTokens":15,
+         "reasoningOutputTokens":0}},{"model":"claude-opus-5-5","token_count":{"totalTokens":43546,
+         "inputTokens":2,"cachedInputTokens":11387,"cachedWriteTokens":32152,"outputTokens":5,
+         "reasoningOutputTokens":0}}]}}}
+        """)
+        let t = TurnTokens.parse(promptResult: r)
+        XCTAssertEqual(t?.total, 44_742)
+        XCTAssertEqual(t?.output, 20)
+        XCTAssertEqual(t?.cacheRead, 11_387)
+        XCTAssertEqual(t?.summary, "20 out · 11k cached · 45k total")
+    }
+
+    func testAnOutOfRangeQuotaNumberParsesToZeroNotACrash() {
+        let r = json(#"{"usage":{"totalTokens":1e30,"outputTokens":7}}"#)
+        let t = TurnTokens.parse(promptResult: r)
+        XCTAssertEqual(t?.total, 0)
+        XCTAssertEqual(t?.output, 7)
     }
 
     func testTurnTokensFallsBackToUsageAndIsNilWithoutEither() {

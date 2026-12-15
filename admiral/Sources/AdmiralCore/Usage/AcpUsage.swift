@@ -66,8 +66,10 @@ public struct ContextUsage: Hashable, Sendable {
     }
 }
 
-/// What one ACP turn spent, from its `session/prompt` result: `_meta.quota.token_count` (else the
-/// result's `usage`) and one row per model (`_meta.quota.model_usage`), largest first.
+/// What one ACP turn spent, from its `session/prompt` result: one row per model
+/// (`_meta.quota.model_usage`, largest first, per turn) and the totals, which are the SUM of those
+/// rows. Without rows the totals come from `_meta.quota.token_count`, then the result's `usage`;
+/// those two report the turn's last query (its context), not what the turn spent.
 public struct TurnTokens: Equatable, Sendable, Codable {
     public struct ModelTokens: Equatable, Sendable, Codable {
         public var model: String
@@ -91,7 +93,7 @@ public struct TurnTokens: Equatable, Sendable, Codable {
     public static func parse(promptResult r: JSONValue) -> TurnTokens? {
         let quota = r["_meta"]?["quota"]
         func int(_ v: JSONValue?) -> Int {
-            if case let .number(n)? = v { return Int(n) }
+            if case let .number(n)? = v { return JSONValue.safeInt(n) ?? 0 }
             return 0
         }
         let rows: [ModelTokens] = (quota?["model_usage"]?.arrayValue ?? []).compactMap { row in
@@ -104,6 +106,15 @@ public struct TurnTokens: Equatable, Sendable, Codable {
                 cacheRead: int(c["cachedInputTokens"]),
                 cacheWrite: int(c["cachedWriteTokens"]))
         }.sorted { $0.total > $1.total }
+        if !rows.isEmpty {
+            return TurnTokens(
+                total: rows.reduce(0) { $0 + $1.total },
+                input: rows.reduce(0) { $0 + $1.input },
+                output: rows.reduce(0) { $0 + $1.output },
+                cacheRead: rows.reduce(0) { $0 + $1.cacheRead },
+                cacheWrite: rows.reduce(0) { $0 + $1.cacheWrite },
+                byModel: rows)
+        }
         if let c = quota?["token_count"] {
             return TurnTokens(
                 total: int(c["totalTokens"]),
@@ -160,5 +171,13 @@ public enum ChatUsageSettings {
 
     public static func turnTokens(in d: UserDefaults) -> TurnTokensMode {
         d.string(forKey: turnTokensKey).flatMap(TurnTokensMode.init(rawValue:)) ?? .collapsed
+    }
+}
+
+extension JSONValue {
+    /// An agent-supplied number as an `Int`; nil for NaN, infinity or anything out of range
+    /// (`Int(_:)` traps on those).
+    static func safeInt(_ n: Double) -> Int? {
+        n.isFinite ? Int(exactly: n.rounded()) : nil
     }
 }
