@@ -32,7 +32,8 @@ struct DetailView: View {
                     prStatus: model.prStatus,
                     onMerge: { model.mergeSelectedPR() },
                     confirmingMerge: $model.confirmingMerge,
-                    usage: model.usage.reading(for: session)
+                    usage: model.usageReading(for: session),
+                    usageOwner: model.usageOwnerLabel(for: session)
                 )
             }
             .paneBackground(Theme.contentBackground)

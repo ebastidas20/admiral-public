@@ -22,6 +22,27 @@ struct ChatSettingsView: View {
                     Toggle("Use the full window width", isOn: $model.chatFullWidth)
                         .accessibilityIdentifier("settings-chat-full-width")
                 }
+                SettingsCard("Usage",
+                             "What ACP tabs show about their agent's usage. Context is the conversation's "
+                                + "window, in tokens; the agent's weekly limit shows in the status bar.") {
+                    VStack(alignment: .leading, spacing: 8) {
+                        Toggle("Show context in the composer", isOn: $model.showContextReadout)
+                            .accessibilityIdentifier("settings-chat-context-readout")
+                        Toggle("Mark tabs close to auto-compact", isOn: $model.showCompactWarning)
+                            .accessibilityIdentifier("settings-chat-compact-warning")
+                        Stepper("Warn when \(model.compactWarnPercent)% of the window is left",
+                                value: $model.compactWarnPercent, in: 1...50)
+                            .disabled(!model.showCompactWarning)
+                            .accessibilityIdentifier("settings-chat-compact-percent")
+                        Picker("Tokens per turn", selection: $model.turnTokensMode) {
+                            Text("Off").tag(ChatUsageSettings.TurnTokensMode.off)
+                            Text("Collapsed").tag(ChatUsageSettings.TurnTokensMode.collapsed)
+                            Text("Expanded by model").tag(ChatUsageSettings.TurnTokensMode.expanded)
+                        }
+                        .accessibilityIdentifier("settings-chat-turn-tokens")
+                    }
+                    .toggleStyle(.switch)
+                }
             }
             .padding(20)
         }

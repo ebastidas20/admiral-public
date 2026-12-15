@@ -198,6 +198,33 @@ final class AppModel: ObservableObject {
     @Published var chatFullWidth = false {
         didSet { chatDefaults.set(chatFullWidth, forKey: ChatRows.fullWidthKey) }
     }
+    /// Settings → Chat "Usage" (`ChatUsageSettings`).
+    @Published var showContextReadout = true {
+        didSet { chatDefaults.set(showContextReadout, forKey: ChatUsageSettings.contextReadoutKey) }
+    }
+    @Published var showCompactWarning = true {
+        didSet { chatDefaults.set(showCompactWarning, forKey: ChatUsageSettings.compactWarningKey) }
+    }
+    @Published var compactWarnPercent = 15 {
+        didSet { chatDefaults.set(compactWarnPercent, forKey: ChatUsageSettings.compactWarnPercentKey) }
+    }
+    @Published var turnTokensMode = ChatUsageSettings.TurnTokensMode.collapsed {
+        didSet { chatDefaults.set(turnTokensMode.rawValue, forKey: ChatUsageSettings.turnTokensKey) }
+    }
+
+    /// The status bar's usage pills for a tab: an ACP tab's agent's pushed reading, else the
+    /// polled one for the tab's Claude profile (`UsageService`, nil for tabs that bill no plan).
+    func usageReading(for session: AgentSession) -> ProfileUsage? {
+        if case let .acp(agentName) = session.backend { return sessions.agentUsage[agentName] }
+        return usage.reading(for: session)
+    }
+
+    /// Whose usage the pills show: the agent's name, or the tab's profile ("default" for ~/.claude).
+    func usageOwnerLabel(for session: AgentSession) -> String {
+        if case let .acp(agentName) = session.backend { return agentName }
+        return session.claudeProfile ?? ClaudeProfiles.defaultName
+    }
+
     private let chatDefaults: UserDefaults
     private var touchedPRFetch: [String: Date] = [:]   // repoRoot → last fetch
     private var touchedPRBranch: [String: String] = [:]  // repoRoot → branch-set signature last fetched for
@@ -874,6 +901,10 @@ final class AppModel: ObservableObject {
         // Initial value, not an assignment: the didSet would store the default for a user who never chose.
         _showToolCallsInChat = Published(initialValue: ChatRows.showToolCalls(in: storeDefaults))
         _chatFullWidth = Published(initialValue: ChatRows.fullWidth(in: storeDefaults))
+        _showContextReadout = Published(initialValue: ChatUsageSettings.contextReadout(in: storeDefaults))
+        _showCompactWarning = Published(initialValue: ChatUsageSettings.compactWarning(in: storeDefaults))
+        _compactWarnPercent = Published(initialValue: ChatUsageSettings.compactWarnPercent(in: storeDefaults))
+        _turnTokensMode = Published(initialValue: ChatUsageSettings.turnTokens(in: storeDefaults))
         self.appearanceDefaults = storeDefaults
         _sidebarPosition = Published(initialValue: SidebarPosition.stored(in: storeDefaults))
         _accentChoice = Published(initialValue: AccentChoice.stored(in: storeDefaults))

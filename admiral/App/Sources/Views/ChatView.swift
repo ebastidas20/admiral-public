@@ -85,7 +85,8 @@ struct ChatView: View {
                     let dayBreaks = ChatHistory.dayBreaks(items)
                     let toolFollowers = ChatHistory.toolRunFollowers(items, dayBreaks: dayBreaks)
                     ForEach(
-                        ChatRows.build(items, showActivity: model.showToolCallsInChat, dayBreaks: dayBreaks)
+                        ChatRows.build(items, showActivity: model.showToolCallsInChat, dayBreaks: dayBreaks,
+                                       turnTokens: model.turnTokensMode)
                     ) { row in
                         if dayBreaks.contains(row.id) { DayDivider(ts: row.ts) }
                         switch row {
@@ -345,6 +346,9 @@ private struct ChatItemView: View, Equatable {
                 .contextMenu { CopyButton(text: text) }
         case let .tool(_, tool, _):
             ToolCard(tool: tool)
+        case let .usage(_, tokens, _):
+            TurnTokensFooter(tokens: tokens, expanded: model.turnTokensMode == .expanded)
+                .padding(.leading, ChatMetrics.avatar + 10)   // under the reply's text, not its avatar
         }
     }
 }
@@ -1210,6 +1214,9 @@ struct ChatComposer: View {
                 }
                 ComposerHint(isWorking: isWorking)
                 Spacer()
+                if model.showContextReadout, let context = session.contextUsage {
+                    ContextReadout(context: context)
+                }
                 ComposerSendButton(stop: isWorking && !hasContent, hasContent: hasContent, isWorking: isWorking,
                                    onStop: { model.interrupt(session) }, onSend: send)
             }
