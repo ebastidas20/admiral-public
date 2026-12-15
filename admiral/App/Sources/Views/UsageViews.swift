@@ -1,17 +1,6 @@
 import SwiftUI
 import AdmiralCore
 
-/// The status bar's context chip for one tab, decided by `AppModel.contextChip(for:)`.
-struct ContextChipState: Equatable {
-    let context: ContextUsage
-    /// Close to auto-compact (`ContextUsage.warns`): ring and text amber, the ring heavier.
-    let near: Bool
-    /// What runs the tab is not running: the reading is old, so the chip is dimmed.
-    let stale: Bool
-    /// `ContextUsage.hoverText`: the tooltip and the accessibility label.
-    let hover: String
-}
-
 /// The context ring: a track and an arc filled to used/size (`fill`), or — the window size unknown
 /// (a Claude tab) — the same circle dashed with no fill: same measure, size unknown. Near
 /// compact it is amber and heavier, so the warning is never colour alone.
@@ -19,19 +8,20 @@ struct ContextRing: View {
     /// 0…1; nil = the window size is unknown.
     let fill: Double?
     var near = false
+    /// The ring's colour when not near compact (`Theme.staleText` for a stale reading).
+    var tint: Color = Theme.secondaryText
     var diameter: CGFloat = 10
 
     var body: some View {
         let width: CGFloat = near ? 2.5 : 1.5
         ZStack {
             if let fill {
-                Circle().stroke(Theme.secondaryText.opacity(0.45), lineWidth: width)
+                Circle().stroke(tint.opacity(0.45), lineWidth: width)
                 Circle().trim(from: 0, to: min(max(fill, 0), 1))
-                    .stroke(near ? Theme.busyAmber : Theme.secondaryText,
-                            style: StrokeStyle(lineWidth: width, lineCap: .round))
+                    .stroke(near ? Theme.busyAmber : tint, style: StrokeStyle(lineWidth: width, lineCap: .round))
                     .rotationEffect(.degrees(-90))
             } else {
-                Circle().stroke(Theme.secondaryText, style: StrokeStyle(lineWidth: width, dash: [2.2, 1.8]))
+                Circle().stroke(tint, style: StrokeStyle(lineWidth: width, dash: [2.2, 1.8]))
             }
         }
         .frame(width: diameter, height: diameter)
@@ -45,14 +35,14 @@ extension ContextUsage {
 }
 
 /// The sidebar's "about to compact" mark: the chip's ring, small and amber at the tab's fill, so
-/// one meaning has one shape. `hover` is the context hover the chip shows too.
+/// one meaning has one shape. Its tooltip is the context hover the chip shows too.
 struct CompactGlyph: View {
-    let context: ContextUsage
-    let hover: String
+    /// A tab whose `warns` is true: the caller shows the mark only then.
+    let display: ContextUsage.Display
 
     var body: some View {
-        ContextRing(fill: context.ringFill, near: true, diameter: 8)
-            .help(hover)
+        ContextRing(fill: display.context.ringFill, near: true, diameter: 8)
+            .help(display.hover)
             .accessibilityElement()
             .accessibilityLabel("Context nearly full, will compact soon")
             .accessibilityIdentifier("session-compact-glyph")

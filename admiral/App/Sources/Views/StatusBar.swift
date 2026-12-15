@@ -18,7 +18,7 @@ struct StatusBar: View {
     /// login with no usage data, shows no usage pills.
     var usage: ProfileUsage? = nil
     /// The tab's context chip (`AppModel.contextChip(for:)`); nil hides it.
-    var context: ContextChipState? = nil
+    var context: ContextUsage.Display? = nil
     @State private var showingTeam = false
     @Environment(\.statusBarRecorder) private var recorder
 
@@ -75,10 +75,10 @@ struct StatusBar: View {
             // percent and the rest are in the hover. Amber and heavier near auto-compact; dimmed
             // once what runs the tab has stopped (the reading is old).
             if let context {
-                let near = context.near && !context.stale
-                chip(ContextRing(fill: context.context.ringFill, near: near).opacity(context.stale ? 0.6 : 1),
+                chip(ContextRing(fill: context.context.ringFill, near: context.warns,
+                                 tint: context.stale ? Theme.staleText : Theme.secondaryText),
                      context.context.chipText, role: StatusBarFit.Role.context,
-                     tint: context.stale ? Theme.secondaryText.opacity(0.6) : near ? Theme.busyAmberText : nil)
+                     tint: context.stale ? Theme.staleText : context.warns ? Theme.busyAmberText : nil)
                     .help(context.hover)
                     .accessibilityElement(children: .ignore)
                     .accessibilityLabel(context.hover)

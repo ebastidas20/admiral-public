@@ -57,6 +57,9 @@ enum Theme {
     static let busyAmber = adaptive(light: 0xE8912D, dark: 0xF2A93B)
     /// `busyAmber` for text: darkened in light mode to reach 4.5:1 on a chip (the light amber is ~2.4:1).
     static let busyAmberText = adaptive(light: 0x9A5200, dark: 0xF2A93B)
+    /// A stale reading's text and ring (a stopped tab's context chip): dimmer than `secondaryText`,
+    /// still 3:1 on a chip in both themes.
+    static let staleText = adaptive(light: 0x86868B, dark: 0x6E6E73)
     /// "Unseen completed work" dot — the unread-blue convention, distinct from the amber
     /// busy comet and the gray idle status.
     static let attention = adaptive(light: 0x2F6BFF, dark: 0x5B8CFF)

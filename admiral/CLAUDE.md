@@ -375,7 +375,7 @@ exactly what `commission` injected, then remove it. Use a scratch dir under your
   ring with no fill, no compact warning), read by the tick's `TranscriptBackgroundFolder` from the
   appended bytes (`refreshBackgroundWork`, selected tab, and once more on selection). A side-model
   request (another model under 10% of the last reading, `ClaudeTranscriptUsage.replaces`) is not a
-  reading. Subagent lines (`isSidechain`) never count. Hook feedback
+  reading, unless the next one is on that model too (`ContextTracker`: a `/model` switch). Subagent lines (`isSidechain`) never count. Hook feedback
   and an ACP agent's hook notices (claude-agent-acp's informational `agent_message_chunk`,
   mirrored as an `attachment` line marked `admiralNotice`, `ChatHistory.noticeField`; never
   merged into the reply or the Stop text) are `ChatItem.hook`: activity, like tool calls.
@@ -484,8 +484,10 @@ exactly what `commission` injected, then remove it. Use a scratch dir under your
   `compaction_update` stamps `lastCompactionAt` (a replay's never). The status bar shows it as a **context chip** among the left chips, after the checklist
   (`StatusBarFit.Role.context`: whole or its icon alone, never a cut number): a ring filled to
   used/size and `230k / 1M`; ring and text amber, and the ring heavier, when ≤ Settings → Chat's %
-  of the window is left (`ContextUsage.warns`: never for a reading older than the last compaction),
-  dimmed once the agent has stopped. The percent and the rest are only in its hover
+  of the window is left (`ContextUsage.warns`: never for a reading older than the last compaction,
+  never for a stopped tab), dimmed (`Theme.staleText`) once the agent has stopped. Chip, sidebar
+  mark and hover all read one `ContextUsage.Display` (`AppModel.contextDisplay`, where "running"
+  is decided once), so they cannot disagree. The percent and the rest are only in its hover
   (`ContextUsage.hoverText`, also its accessibility label and the sidebar's tooltip; times via
   `ContextUsage.timeLabel`; "compacted 13:05" for 10 min after a compaction, "the agent isn't
   running" / "claude isn't running" once it is gone). The sidebar marks near-compact tabs with the

@@ -496,9 +496,8 @@ struct SessionRow: View {
                         .foregroundStyle(Theme.secondaryText)
                         .help("Watchdog armed — right-click to disable")
                 }
-                if model.contextWarns(session), let context = session.contextUsage,
-                   let hover = model.contextHover(for: session) {
-                    CompactGlyph(context: context, hover: hover)
+                if let display = model.contextDisplay(for: session), display.warns {
+                    CompactGlyph(display: display)
                 }
                 if session.hasUnseenWork { UnseenWorkDot(badge: false) }
             }

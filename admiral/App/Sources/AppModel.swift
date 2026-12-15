@@ -222,27 +222,23 @@ final class AppModel: ObservableObject {
     /// The near-compact percent Settings → Chat asks for; nil while that warning is off.
     var contextWarnPercent: Int? { showCompactWarning ? compactWarnPercent : nil }
 
-    /// A tab's context hover (`ContextUsage.hoverText`): the status bar chip's tooltip and label,
-    /// and the sidebar's. Nil when the tab has no reading.
-    func contextHover(for session: AgentSession, now: Date = Date()) -> String? {
-        session.contextUsage?.hoverText(
+    /// What a tab's context shows everywhere (`ContextUsage.Display`): the status bar chip, the
+    /// sidebar mark and both tooltips. Whether the tab is running is decided here, once. Nil when the
+    /// tab has no reading.
+    func contextDisplay(for session: AgentSession, now: Date = Date()) -> ContextUsage.Display? {
+        session.contextUsage?.display(
             now: now, compactedAt: session.lastCompactionAt, running: session.status != .shell,
             runner: session.backend.isACP ? .agent : .claude, warnPercent: contextWarnPercent,
             formatTime: { ContextUsage.timeLabel($0, now: now) })
     }
 
-    /// Whether a tab's context is close to auto-compact, as the status bar and the sidebar mark it.
-    func contextWarns(_ session: AgentSession) -> Bool {
-        session.contextUsage?.warns(warnPercent: contextWarnPercent, compactedAt: session.lastCompactionAt) ?? false
-    }
+    /// A tab's context hover (`ContextUsage.hoverText`); nil when the tab has no reading.
+    func contextHover(for session: AgentSession) -> String? { contextDisplay(for: session)?.hover }
 
     /// The status bar's context chip for a tab; nil hides it (no reading, or Settings → Chat
     /// "Show context in the status bar" off).
-    func contextChip(for session: AgentSession) -> ContextChipState? {
-        guard showContextReadout, let context = session.contextUsage,
-              let hover = contextHover(for: session) else { return nil }
-        return ContextChipState(context: context, near: contextWarns(session), stale: session.status == .shell,
-                                hover: hover)
+    func contextChip(for session: AgentSession) -> ContextUsage.Display? {
+        showContextReadout ? contextDisplay(for: session) : nil
     }
 
     private let chatDefaults: UserDefaults
