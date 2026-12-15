@@ -19,7 +19,7 @@ struct AvatarEditorPopover: View {
     @State private var symbol = "sparkles"
     @State private var team = ""
 
-    private static let swatches: [String] = [
+    static let swatches: [String] = [
         "#6C5CE7", // purple (accent)
         "#2F6BFF", // blue
         "#12B5C9", // teal

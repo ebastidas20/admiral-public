@@ -44,8 +44,80 @@ public struct MCPServer {
     /// caller only ever reads the description of the one it invokes. `groups` adds the
     /// `group_*` tools (only while `features.groups` is on — `bridge.groups != nil`).
     public static func tools(guidance goalWritingGuidance: String, groups: Bool = false) -> [[String: Any]] {
-        baseTools(guidance: goalWritingGuidance) + (groups ? groupTools : []) + acpAgentTools
+        baseTools(guidance: goalWritingGuidance) + (groups ? groupTools : []) + acpAgentTools + profileTools
+            + workspaceTools
     }
+
+    /// Settings → Workspaces over MCP. Like the ACP agent tools, never served to an ACP agent's
+    /// tab: a workspace can mark folders on this Mac trusted for Claude Code.
+    public static let workspaceToolNames: Set<String> = [
+        "workspace_list", "workspace_add", "workspace_update", "workspace_remove",
+    ]
+
+    static let workspaceTools: [[String: Any]] = {
+        func schema(_ props: [String: Any], required: [String]) -> [String: Any] {
+            ["type": "object", "properties": props, "required": required]
+        }
+        let trusted: [String: Any] = [
+            "type": "boolean",
+            "description": "Trust in Claude Code: claude tabs opened in this folder, under any profile, skip "
+                + "\u{201C}Do you trust this folder?\u{201D}. Default true when adding.",
+        ]
+        let name: [String: Any] = ["type": "string", "description": "The workspace's name (case doesn't matter)."]
+        return [
+            ["name": "workspace_list",
+             "description": "Every saved workspace (Settings \u{2192} Workspaces), in Settings order: the named "
+                 + "folders the user opens tabs in. Each entry: name, folder, whether the folder exists on "
+                 + "this Mac, and whether Claude Code trusts it. Pass a folder as `cwd` to commission.",
+             "inputSchema": schema([:], required: [])],
+            ["name": "workspace_add",
+             "description": explicitAskOnly + "save a workspace \u{2014} never on your own initiative. Saves a "
+                 + "folder on this Mac under a unique name; the name defaults to the folder's own. The folder "
+                 + "must exist.",
+             "inputSchema": schema([
+                 "folder": ["type": "string", "description": "An existing folder on this Mac (~ allowed)."],
+                 "name": ["type": "string", "description": "Unique name; default the folder's name."],
+                 "trusted": trusted,
+             ], required: ["folder"])],
+            ["name": "workspace_update",
+             "description": explicitAskOnly + "change a workspace \u{2014} never on your own initiative. Renames "
+                 + "it, points it at another folder, or changes its trust; only the fields given change.",
+             "inputSchema": schema([
+                 "name": name,
+                 "new_name": ["type": "string", "description": "Rename it (must be unique)."],
+                 "folder": ["type": "string", "description": "Point it at another existing folder."],
+                 "trusted": trusted,
+             ], required: ["name"])],
+            ["name": "workspace_remove",
+             "description": explicitAskOnly + "remove a workspace \u{2014} never on your own initiative. Forgets "
+                 + "it; the folder and any tabs open in it are untouched.",
+             "inputSchema": schema(["name": name], required: ["name"])],
+        ]
+    }()
+
+    /// Settings → Profiles over MCP: read-only. Profiles are made, changed and signed in only in
+    /// Settings. Like the ACP agent tools, never served to an ACP agent's tab.
+    public static let profileToolNames: Set<String> = ["profile_list"]
+
+    /// What every profile tool tells the agent before anything else: a profile picks which
+    /// Claude subscription a tab bills, so it is the user's call, never the agent's.
+    static let profileAskOnly = "ONLY call this when the user has explicitly asked you about Claude "
+        + "account profiles in this conversation — never on your own initiative, never to "
+        + "\u{201C}fix\u{201D} a refused commission, and never because a profile looks useful. "
+        + "A profile decides which Claude subscription a tab runs and bills under, so choosing one "
+        + "is the user's decision. "
+
+    static let profileTools: [[String: Any]] = [
+        ["name": "profile_list",
+         "description": profileAskOnly + "Read-only: lists the Claude account profiles tabs can run "
+             + "under (Settings → Profiles), the default first. Each line: name, the account it is "
+             + "signed in to (or \u{201C}not signed in\u{201D}), the folders it may open in, its config "
+             + "folder, and its description — when the user wants it used. Read the descriptions to tell "
+             + "the user which profile fits, then pass that name as `profile` to commission or "
+             + "schedule_set only if the user wants it. Profiles can't be added, changed or signed in "
+             + "over the bridge: the user does that in Settings → Profiles.",
+         "inputSchema": ["type": "object", "properties": [String: Any](), "required": [String]()]],
+    ]
 
     /// Settings → Agents over MCP. Never served to an ACP agent's tab (`acpAgentToolNames`): a
     /// stdio agent's launch command runs on this Mac, so an agent that may run sandboxed
@@ -232,11 +304,13 @@ public struct MCPServer {
              + "session token is unknown (Admiral not wired).",
              [:]),
         tool("notify",
-             "Show a native macOS notification for YOUR tab: use it when you need the user's "
-             + "attention (a decision, a finished long task, a blocker) and they may be in "
-             + "another app or tab. Clicking it brings Admiral forward and selects your tab. "
-             + "`body` is the message; `title` defaults to your callsign. Respects Settings → "
-             + "Notifications (a disabled toggle drops it silently). Keep it short and rare.",
+             "Tell the user that YOUR tab needs them: call it whenever you need their input — "
+             + "a question only they can answer, a decision, an approval, a blocker only they "
+             + "can clear — then end the turn. It shows a macOS notification (clicking it "
+             + "selects your tab) and flags your tab in the sidebar until they look at it. "
+             + "Once per thing you need; not for progress, results or FYIs. `body` says what "
+             + "you need in one line; `title` defaults to your callsign. AskUserQuestion "
+             + "does this by itself.",
              ["body": "string", "title": "string?"]),
         tool("roster",
              "List OTHER stations currently online in this Admiral instance — callsign, agent "
@@ -321,6 +395,14 @@ public struct MCPServer {
              + "Optional `provider`: a CC Switch provider id or exact name (e.g. "
              + "'GLM5.3 via Fireworks AI') so the tab uses that custom model instead of "
              + "stock Anthropic. Omit `provider` for stock. Unknown provider names fail. "
+             + "Optional `profile`: a Claude account profile from Settings → Profiles (e.g. "
+             + "'team') so the tab bills that account. Omit it and the tab runs under the profile "
+             + "the user marked in Settings as used when none is given (when its folders allow "
+             + "`cwd`), else under the ~/.claude login; 'default' always means the ~/.claude login. Pass "
+             + "one only when the user asked for that profile, or asked for a tab whose work "
+             + "matches a profile's description in profile_list — never pick one on your own. An "
+             + "unknown profile fails, and so does a `cwd` outside the folders a restricted "
+             + "profile allows; do not retry under another profile to get around that. "
              + "Use commission_bash for a plain zsh tab with no claude. "
              + "Called from an ACP agent's tab, the new tab runs on that SAME agent instead: "
              + "`cwd` is a path in the agent's environment (checked there), and `provider` "
@@ -347,7 +429,7 @@ public struct MCPServer {
              + "additionalProperties/description/title. A non-strict schema fails the call. "
              + "Returns the tab name, `session_id`, and `resumed=true|false` on success.",
              ["callsign": "string", "cwd": "string", "provider": "string?", "scratch": "boolean?",
-              "output_schema": "string?", "session_id": "string?"]),
+              "output_schema": "string?", "session_id": "string?", "profile": "string?"]),
         tool("set_output_schema",
              "Set, replace or clear a Claude tab's output schema by callsign — a session may "
              + "name only its own tab; the operator any tab. Use it "
@@ -466,14 +548,19 @@ public struct MCPServer {
              + "or fable (default opus); `effort` is its effort level — low, medium, high, xhigh "
              + "or max (empty leaves claude's own default). `provider` runs it on a custom model — "
              + "a CC Switch provider id or exact name; an empty string goes back to stock "
-             + "Anthropic. `output_schema` is OPTIONAL and "
+             + "Anthropic. `profile` runs it under a Claude account profile from Settings → "
+             + "Profiles (e.g. 'team'); 'default' pins the ~/.claude login; an empty string unsets it, "
+             + "so each run takes the profile marked as used when none is given (else ~/.claude); a "
+             + "`cwd` outside a restricted profile's folders fails. Set `profile` only when the "
+             + "user asked for that profile or for work matching its description in "
+             + "profile_list. `output_schema` is OPTIONAL and "
              + "rarely wanted: leave it out unless the user asked for structured output — a strict "
              + "JSON Schema (same rules as commission's) each run's turn must answer with. "
              + "`enabled` false pauses it. Answers with the next three run times; every problem "
              + "is listed.",
              ["name": "string", "new_name": "string?", "cron": "string?", "cwd": "string?",
               "prompt": "string?", "scratch": "boolean?", "model": "string?", "effort": "string?",
-              "provider": "string?", "agent": "string?", "output_schema": "string?",
+              "provider": "string?", "profile": "string?", "agent": "string?", "output_schema": "string?",
               "enabled": "boolean?"]),
         tool("schedule_delete",
              "Delete the schedule called `name` and its run history. Tabs its runs opened stay open.",
@@ -538,7 +625,11 @@ public struct MCPServer {
                 tools.removeAll { Self.operatorTools.contains($0["name"] as? String ?? "") }
             }
             if case let .session(token) = caller, bridge.manager.session(forToken: token)?.backend.isACP == true {
-                tools.removeAll { Self.acpAgentToolNames.contains($0["name"] as? String ?? "") }
+                tools.removeAll {
+                    let n = $0["name"] as? String ?? ""
+                    return Self.acpAgentToolNames.contains(n) || Self.profileToolNames.contains(n)
+                        || Self.workspaceToolNames.contains(n)
+                }
             }
             return Self.result(id: id, value: ["tools": tools])
         case "tools/call":
@@ -571,7 +662,8 @@ public struct MCPServer {
         let a = Self.commissionArguments(args)
         let outcome = await bridge.commissionAsync(
             callsign: a.callsign, cwd: a.cwd, provider: a.provider, scratch: a.scratch,
-            outputSchema: a.outputSchema, sessionID: a.sessionID, fromToken: caller.bridgeToken)
+            outputSchema: a.outputSchema, sessionID: a.sessionID, profile: a.profile,
+            fromToken: caller.bridgeToken)
         return Self.toolResult(id: id, outcome)
     }
 
@@ -585,14 +677,17 @@ public struct MCPServer {
     /// `commission`'s arguments, trimmed; an empty `provider` or `session_id` is none.
     private static func commissionArguments(_ args: [String: Any]) -> (
         callsign: String, cwd: String, provider: String?, scratch: Bool?, outputSchema: String?,
-        sessionID: String?
+        sessionID: String?, profile: String?
     ) {
         let cwd = (args["cwd"] as? String)?.trimmingCharacters(in: .whitespaces) ?? ""
         let provider = (args["provider"] as? String)?.trimmingCharacters(in: .whitespaces)
         let sessionID = (args["session_id"] as? String)?.trimmingCharacters(in: .whitespaces)
+        let profile = (args["profile"] as? String)?.trimmingCharacters(in: .whitespaces)
         return ((args["callsign"] as? String) ?? "", cwd, (provider?.isEmpty == false) ? provider : nil,
                 args["scratch"] as? Bool, schemaArgument(args["output_schema"]),
-                (sessionID?.isEmpty == false) ? sessionID : nil)
+                (sessionID?.isEmpty == false) ? sessionID : nil,
+                // Kept as given ("default" included): BridgeCore resolves it (ClaudeProfiles.resolve).
+                (profile?.isEmpty == false) ? profile : nil)
     }
 
     /// Why `caller` may not call `name` at all, or nil when it may. The operator may call
@@ -609,7 +704,8 @@ public struct MCPServer {
             return .failure("refused: the session token names no Admiral tab, so no tool is "
                 + "available to this caller")
         }
-        if Self.acpAgentToolNames.contains(name), me.backend.isACP {
+        if Self.acpAgentToolNames.contains(name) || Self.profileToolNames.contains(name)
+            || Self.workspaceToolNames.contains(name), me.backend.isACP {
             return .failure("\(name) is not available to an ACP agent's tab")
         }
         // An unknown target falls through, so the tool itself answers "no station".
@@ -703,6 +799,7 @@ public struct MCPServer {
                                      scratch: args["scratch"] as? Bool,
                                      outputSchema: Self.schemaArgument(args["output_schema"]),
                                      sessionID: (sessionID?.isEmpty == false) ? sessionID : nil,
+                                     profile: Self.commissionArguments(args).profile,
                                      fromToken: token)
         case "set_output_schema":
             return bridge.setOutputSchema(callsign: str(args, "callsign"),
@@ -723,6 +820,18 @@ public struct MCPServer {
             }
         case "delete_acp_agent":
             return bridge.deleteAcpAgent(named: str(args, "name"))
+        case "profile_list":
+            return bridge.listProfiles()
+        case "workspace_list":
+            return bridge.listWorkspaces()
+        case "workspace_add":
+            return bridge.addWorkspace(folder: str(args, "folder"), name: args["name"] as? String,
+                                       trusted: args["trusted"] as? Bool)
+        case "workspace_update":
+            return bridge.updateWorkspace(named: str(args, "name"), newName: args["new_name"] as? String,
+                                          folder: args["folder"] as? String, trusted: args["trusted"] as? Bool)
+        case "workspace_remove":
+            return bridge.removeWorkspace(named: str(args, "name"))
         case "session_status":
             return bridge.sessionStatus(callsign: str(args, "callsign"))
         case "focus":
@@ -754,12 +863,14 @@ public struct MCPServer {
         case "schedule_list":
             return bridge.scheduleList()
         case "schedule_set":
-            return bridge.scheduleSet(ScheduleSpec(
+            var spec = ScheduleSpec(
                 name: str(args, "name"), newName: args["new_name"] as? String, cron: args["cron"] as? String,
                 cwd: args["cwd"] as? String, prompt: args["prompt"] as? String, scratch: args["scratch"] as? Bool,
                 outputSchema: Self.schemaArgument(args["output_schema"]), provider: args["provider"] as? String,
                 model: args["model"] as? String, effort: args["effort"] as? String,
-                agent: args["agent"] as? String, enabled: args["enabled"] as? Bool), fromToken: token)
+                agent: args["agent"] as? String, enabled: args["enabled"] as? Bool)
+            spec.profile = args["profile"] as? String
+            return bridge.scheduleSet(spec, fromToken: token)
         case "schedule_delete":
             return bridge.scheduleDelete(name: str(args, "name"), fromToken: token)
         case "schedule_run":

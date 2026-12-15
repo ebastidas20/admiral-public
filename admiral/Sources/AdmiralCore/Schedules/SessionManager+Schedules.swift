@@ -10,14 +10,21 @@ extension SessionManager: ScheduleBackend {
                            outputSchema: JSONValue?) -> Result<ScheduleTab, ScheduleLaunchError> {
         let session: AgentSession
         switch target {
-        case let .claude(provider, model, effort):
+        case let .claude(provider, model, effort, profile):
             let resolved: CCSwitchProvider?
             switch CCSwitchCatalog.resolve(provider, from: providerCatalog) {
             case let .success(match): resolved = match
             case let .failure(error): return .failure(error)
             }
+            // A schedule saved with no profile runs under the marked fallback (when it allows this
+            // folder) as it stands at run time; "default" pins the ~/.claude login.
+            let profile = ClaudeProfiles.resolve(profile, cwd: cwd, among: claudeProfileStore?.all() ?? [])
+            // Say why, rather than "no claude session", when the profile's folder rule refuses it.
+            if let profile, let refusal = claudeProfileStore?.profile(profile)?.refusal(cwd: cwd) {
+                return .failure(ScheduleLaunchError(message: refusal))
+            }
             session = commission(callsign: name, cwd: cwd, scratch: scratch, provider: resolved,
-                                 model: model, effort: effort)
+                                 model: model, effort: effort, claudeProfile: profile)
         case let .agent(agent):
             // An agent answers a schema only through the bridge's `set_structured_output`, which
             // it reaches only while the session bridge listens: refuse a turn that cannot succeed.

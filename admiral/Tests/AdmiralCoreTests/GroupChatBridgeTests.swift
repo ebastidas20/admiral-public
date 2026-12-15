@@ -60,7 +60,7 @@ final class GroupToolsTests: XCTestCase {
 
     func testFlagOffNoToolsAndCallsAreUnknownAndInstructionsUnchanged() throws {
         XCTAssertTrue(try toolNames().filter { $0.hasPrefix("group_") }.isEmpty)
-        XCTAssertEqual(try toolNames().count, 24, "a session's list: the 34 tools less the operator ones")
+        XCTAssertEqual(try toolNames().count, 29, "a session's list: the 39 tools less the operator ones")
         for tool in ["group_say", "group_log", "group_list", "group_create", "group_add_member", "group_remove_member",
                      "group_rename", "group_delete"] {
             let r = try call(tool, ["group": "g", "text": "hi"])
@@ -69,7 +69,7 @@ final class GroupToolsTests: XCTestCase {
         }
         XCTAssertEqual(try rpc("initialize")["instructions"] as? String, NudgeInstructions.text)
         XCTAssertEqual(NudgeInstructions.text(groups: false), NudgeInstructions.text)
-        XCTAssertEqual(MCPServer.tools(guidance: "g").count, 34, "the static list's callers see no change")
+        XCTAssertEqual(MCPServer.tools(guidance: "g").count, 39, "the static list's callers see no change")
     }
 
     func testFlagOnListsTheToolsAndAddsTheGroupParagraphOnce() throws {
