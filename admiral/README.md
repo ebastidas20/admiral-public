@@ -17,6 +17,22 @@ dependency. You can also open a plain **`zsh`** login shell ("New Bash") in any 
   icon**, set a **team**, **delete** (confirmed), **drag to reorder**, and **search**.
   Rows are keyboard-focusable (Return/Space select, Delete removes). Collapses to an
   icon rail (state persisted).
+- **Claude account profiles** — run tabs on different Claude subscriptions side by side, such
+  as a company Team or Enterprise plan for work and your own Max plan for personal projects,
+  each billed to its own account. A profile is its own config folder (`~/.claude-<name>`,
+  passed to claude as `CLAUDE_CONFIG_DIR`) with its own login; settings, `CLAUDE.md`, hooks and
+  skills are linked back to `~/.claude`, so every profile works the same way. Manage them in
+  **Settings → Profiles**:
+  - sign each one in;
+  - say what it is for, so agents can suggest the right one;
+  - give it a color;
+  - limit it to a list of folders;
+  - mark one to use when none is chosen.
+
+  Choose a tab's profile in the New form, a schedule, or the bridge's `commission` tool;
+  restore, reload and fork keep it. A tab on a profile has its avatar's top-left corner cut in
+  the profile's color, in the sidebar and in group chats, and the profile's name leads its
+  status bar. Agents can read the list with the bridge's read-only `profile_list` tool.
 - **Teams** — group sessions under a team label (the promote sheet or the edit popover);
   the status-bar team chip lists your teammates. UI-side only — never passed to claude,
   not exposed over the bridge.

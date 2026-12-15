@@ -629,6 +629,8 @@ final class FakeScheduleBackend: ScheduleBackend {
 
     let dir: URL
     private(set) var opened: [Opened] = []
+    /// The profile each run's tab was asked to open under.
+    private(set) var openedProfiles: [String?] = []
     private(set) var typed: [String] = []
     private(set) var closed: [UUID] = []
     private(set) var openTabs: [ScheduleTab] = []
@@ -651,7 +653,8 @@ final class FakeScheduleBackend: ScheduleBackend {
     }
 
     func openRunTab(name: String, cwd: String, scratch: Bool, provider: String?, model: String?,
-                    effort: String?, outputSchema: JSONValue?) -> Result<ScheduleTab, ScheduleLaunchError> {
+                    effort: String?, outputSchema: JSONValue?, profile: String?) -> Result<ScheduleTab, ScheduleLaunchError> {
+        openedProfiles.append(profile)
         if let launchError { return .failure(ScheduleLaunchError(message: launchError)) }
         let tab = addTab(name: name, scratch: scratch)
         let sid = tab.sessionID!

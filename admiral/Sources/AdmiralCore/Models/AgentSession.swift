@@ -40,6 +40,10 @@ public struct AgentSession: Identifiable, Sendable, Hashable {
     /// That provider's display name, for the sidebar badge — otherwise a tab on Kimi looks
     /// exactly like a tab on Opus.
     public var providerName: String?
+    /// The Claude account profile this tab's claude runs under (`ClaudeProfiles` slug, its
+    /// `CLAUDE_CONFIG_DIR`), or nil for the default profile: `~/.claude` and today's login.
+    /// Fixed at launch; restore, reload and fork keep it.
+    public var claudeProfile: String? = nil
     /// This tab's claude was launched with `crossSessionInbound: "accept"` (Settings →
     /// Sessions), so a message on its messaging socket is delivered instead of held. Fixed at
     /// launch, like the rest of the `--settings` file: flipping the setting changes new tabs
@@ -81,6 +85,18 @@ public struct AgentSession: Identifiable, Sendable, Hashable {
     /// haven't visited it since. Drives the sidebar's "unseen completed work" dot. Ephemeral
     /// (in-memory; reset on relaunch); set in `refreshStatuses`, cleared on selection.
     public var hasUnseenWork: Bool = false
+    /// The session asked for the user — `notify`, or an AskUserQuestion — and the user has
+    /// not attended to it since. Drives the avatar's attention badge. Ephemeral; raised by
+    /// `SessionManager.raiseAttention`, cleared on selection and on the user's input.
+    public var needsAttention: Bool = false
+    /// The tab went to sleep after inactivity (`TabSleepPolicy`): its claude was stopped to
+    /// free memory and nothing runs until `SessionManager.awake` resumes the conversation.
+    /// Persisted in the restore record, so a relaunch keeps it asleep instead of spawning it.
+    public var asleep: Bool = false
+    /// The user set this tab to never sleep (right-click → Never Sleep): `TabSleepPolicy`
+    /// skips it, and the avatar wears a coffee cup. Persisted with the tab's look
+    /// (`SessionAppearance.neverSleeps`).
+    public var neverSleeps: Bool = false
     /// Scratch tab (API-created, or asked for on MCP `commission` / the New form): rendered
     /// mini at the bottom of the sidebar, skipped by keyboard navigation and reorder, never
     /// persisted for restore, and reaped once idle with no open goals.

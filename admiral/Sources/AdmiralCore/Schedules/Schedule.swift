@@ -45,6 +45,9 @@ public struct Schedule: Codable, Equatable, Sendable, Identifiable {
     public var outputSchema: String?
     /// A CC Switch provider id or name, or nil for stock Anthropic.
     public var provider: String?
+    /// The Claude account profile every run's tab runs under (`ClaudeProfiles` slug), or nil
+    /// for the default profile. Absent in schedules saved before profiles existed.
+    public var profile: String? = nil
     /// The claude model every run launches with (a `ScheduleModel` alias), or nil for the
     /// default (opus).
     public var model: String?

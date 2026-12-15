@@ -28,7 +28,7 @@ public struct ScheduleLaunchError: Error, Equatable {
 public protocol ScheduleBackend: TabRunBackend {
     /// Open a NEW tab named `name` in `cwd`, with `outputSchema` set before its first prompt.
     func openRunTab(name: String, cwd: String, scratch: Bool, provider: String?, model: String?,
-                    effort: String?, outputSchema: JSONValue?) -> Result<ScheduleTab, ScheduleLaunchError>
+                    effort: String?, outputSchema: JSONValue?, profile: String?) -> Result<ScheduleTab, ScheduleLaunchError>
     func tabs(named name: String) -> [ScheduleTab]
     func closeTab(_ id: UUID)
     func transcriptPath(sessionID: String, cwd: String) -> String
@@ -45,6 +45,9 @@ public struct ScheduleSpec: Sendable {
     public var scratch: Bool?
     public var outputSchema: String?
     public var provider: String?
+    /// A Claude account profile's slug; "default" = the ~/.claude login; empty = unset (each
+    /// run takes the profile marked as the fallback). nil = keep the schedule's current one.
+    public var profile: String?
     public var model: String?
     public var effort: String?
     public var enabled: Bool?
@@ -96,6 +99,8 @@ public final class SchedulerService {
     private let runConfig: TabRun.Config
     /// The CC Switch providers a schedule may run on — its custom model.
     private let providers: () -> [CCSwitchProvider]
+    /// Settings → Profiles: the accounts a schedule may run on, with their folder rules.
+    public var profiles: () -> [ClaudeProfile] = { [] }
     /// The run in flight per schedule.
     private var running: [UUID: String] = [:]
     /// Run tasks by run id, kept while their run is in flight — tests await them.
@@ -186,7 +191,7 @@ public final class SchedulerService {
         }
         switch backend.openRunTab(name: schedule.name, cwd: schedule.cwd, scratch: schedule.scratch,
                                   provider: schedule.provider, model: model.rawValue,
-                                  effort: effort, outputSchema: schema) {
+                                  effort: effort, outputSchema: schema, profile: schedule.profile) {
         case let .failure(error):
             return end(run, as: .failed, note: error.message, for: schedule)
         case let .success(tab):
@@ -448,6 +453,29 @@ public final class SchedulerService {
             }
         }
 
+        // The Claude account every run bills: a listed profile, and — when it is held to some
+        // folders — this schedule's folder must be one of them, or every run would be refused.
+        var profile = existing?.profile
+        if let key = spec.profile?.trimmingCharacters(in: .whitespacesAndNewlines) {
+            if key.isEmpty {
+                profile = nil  // unset: each run takes the fallback profile, as it stands then
+            } else if key == ClaudeProfiles.defaultName {
+                profile = key  // pinned to the ~/.claude login, whatever the fallback
+            } else if let match = profiles().first(where: { $0.slug == key }) {
+                if let cwd, let refusal = match.refusal(cwd: cwd) {
+                    problems.append(refusal)
+                } else {
+                    profile = key
+                }
+            } else {
+                let known = profiles().map { $0.slug }.joined(separator: ", ")
+                problems.append("unknown profile '\(key)' — known: \(known.isEmpty ? "(none)" : known)")
+            }
+        } else if let current = profile, let cwd,
+                  let refusal = profiles().first(where: { $0.slug == current })?.refusal(cwd: cwd) {
+            problems.append(refusal)  // a new folder for a schedule already on a restricted profile
+        }
+
         // The claude model and effort every run launches with, by the CLI's own spellings.
         var model = existing?.model
         if let text = spec.model?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() {
@@ -481,6 +509,7 @@ public final class SchedulerService {
         schedule.scratch = spec.scratch ?? schedule.scratch
         schedule.outputSchema = schema
         schedule.provider = provider
+        schedule.profile = profile
         schedule.model = model
         schedule.effort = effort
         schedule.enabled = spec.enabled ?? schedule.enabled

@@ -8,6 +8,9 @@ struct PRChipsView: View {
     let pr: PRStatus
     @Binding var confirmingMerge: Bool
     var onMerge: () -> Void = {}
+    /// The status bar short of room: only the `PR #n` chip, its status in the tooltip. It still
+    /// holds the merge confirm, so ⇧⌘M works at any width.
+    var folded = false
     @FocusState private var confirmFocused: Bool
     @Environment(\.openURL) private var openURL
 
@@ -15,17 +18,43 @@ struct PRChipsView: View {
     private let red = Color(nsColor: .systemRed)
 
     var body: some View {
+        if folded {
+            openButton
+                .help("Open PR #\(pr.number) in browser \u{2014} \(statusSummary)")
+                .popover(isPresented: canConfirm ? $confirmingMerge : .constant(false), arrowEdge: .top) { mergePopover }
+        } else {
+            chips
+        }
+    }
+
+    /// Whether the merge confirm can open: an open PR that is ready to merge.
+    private var canConfirm: Bool { !pr.isMerged && pr.canMerge }
+
+    private var openButton: some View {
+        Button { if let url = URL(string: pr.url) { openURL(url) } } label: {
+            coloredChip("link", "PR #\(pr.number)", Theme.accent)
+        }
+        .buttonStyle(.plain)
+        .accessibilityIdentifier("pr-open")
+    }
+
+    /// "ready to merge, 1 approval, checks 12✓ 2•": the folded chip's tooltip.
+    private var statusSummary: String {
+        if pr.isMerged { return "merged" }
+        let approvals = "\(pr.approvals) approval\(pr.approvals == 1 ? "" : "s")"
+        let checks = pr.checksPassed + pr.checksRunning + pr.checksFailed > 0 ? ", checks \(checksText)" : ""
+        return (pr.canMerge ? "ready to merge" : "blocked") + ", " + approvals + checks
+    }
+
+    private var chips: some View {
         FlowLayout(spacing: 8, lineSpacing: 8) {
-            Button { if let url = URL(string: pr.url) { openURL(url) } } label: {
-                coloredChip("link", "PR #\(pr.number)", Theme.accent)
-            }
-            .buttonStyle(.plain)
-            .help("Open PR #\(pr.number) in browser")
+            openButton
+                .help("Open PR #\(pr.number) in browser")
 
             if pr.isMerged {
                 coloredChip("checkmark.seal.fill", "Merged", Theme.accent)
             } else {
-                if pr.canMerge {
+                if canConfirm {
                     Button { confirmingMerge = true } label: {
                         coloredChip("arrow.triangle.merge", "Merge", green)
                     }
@@ -63,7 +92,8 @@ struct PRChipsView: View {
     @ViewBuilder
     private var mergePopover: some View {
         VStack(alignment: .leading, spacing: 10) {
-            Text("Merge PR #\(pr.number)?").font(.system(size: 12, weight: .semibold))
+            // Verbatim: a localized interpolation groups the number ("#4,182").
+            Text(verbatim: "Merge PR #\(pr.number)?").font(.system(size: 12, weight: .semibold))
             if !pr.title.isEmpty {
                 Text(pr.title).font(.system(size: 11)).foregroundStyle(Theme.secondaryText).lineLimit(2)
             }
@@ -81,9 +111,15 @@ struct PRChipsView: View {
             }
         }
         .padding(14).frame(width: 290)
-        .onAppear { confirmFocused = true }
+        .onAppear {
+            confirmFocused = true
+            recorder?.mergeConfirm = "Merge PR #\(pr.number)?"
+        }
         .onExitCommand { confirmingMerge = false }
     }
+
+    /// `-probeProfilesUI` only: told when the merge confirm opens.
+    @Environment(\.statusBarRecorder) private var recorder
 
     private func coloredChip(_ icon: String, _ text: String, _ color: Color) -> some View {
         HStack(spacing: 5) {

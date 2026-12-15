@@ -42,7 +42,7 @@ final class BridgeCoreTests: XCTestCase {
         let result = bridge.hail(fromToken: "A", to: "bob", body: "hello there")
         XCTAssertTrue(result.ok)
         XCTAssertEqual(result.message, "hailed @bob")
-        XCTAssertTrue(host.combined.contains("@alice: hello there"))
+        XCTAssertTrue(host.combined.contains("[hail from alice] hello there"))
         XCTAssertFalse(host.combined.contains("incoming hail"))
         XCTAssertFalse(host.combined.contains("from:   @alice"))
         XCTAssertFalse(host.combined.contains("msg_id:"))
@@ -57,7 +57,7 @@ final class BridgeCoreTests: XCTestCase {
         let (bridge, host) = makeBridge()
         let body = String(repeating: "step\n", count: 400)
         XCTAssertTrue(bridge.hail(fromToken: "A", to: "bob", body: body).ok)
-        XCTAssertEqual(host.prompts, [TerminalPrompt(typedBefore: "@alice: ", pasted: body,
+        XCTAssertEqual(host.prompts, [TerminalPrompt(typedBefore: "[hail from alice] ", pasted: body,
                                                      typedAfter: " [no reply needed]")])
     }
 
@@ -90,7 +90,7 @@ final class BridgeCoreTests: XCTestCase {
     func testShortHailIsTypedWhole() {
         let (bridge, host) = makeBridge()
         XCTAssertTrue(bridge.hail(fromToken: "A", to: "bob", body: "hello there").ok)
-        XCTAssertEqual(host.prompts, [TerminalPrompt(typed: "@alice: hello there [no reply needed]")])
+        XCTAssertEqual(host.prompts, [TerminalPrompt(typed: "[hail from alice] hello there [no reply needed]")])
     }
 
     // MARK: - Who can take a typed message (PeerBlock)
@@ -191,14 +191,14 @@ final class BridgeCoreTests: XCTestCase {
     func testHailSanitizesItsBody() {
         let (bridge, host) = makeBridge()
         XCTAssertTrue(bridge.hail(fromToken: "A", to: "bob", body: "hi\u{1b}[2J\u{03}there").ok)
-        XCTAssertEqual(host.prompts, [TerminalPrompt(typed: "@alice: hi[2Jthere [no reply needed]")])
+        XCTAssertEqual(host.prompts, [TerminalPrompt(typed: "[hail from alice] hi[2Jthere [no reply needed]")])
     }
 
     /// A newline typed into claude submits early; the body goes as a paste instead.
     func testAShortHailWithANewlineIsPasted() {
         let (bridge, host) = makeBridge()
         XCTAssertTrue(bridge.hail(fromToken: "A", to: "bob", body: "line one\rline two").ok)
-        XCTAssertEqual(host.prompts, [TerminalPrompt(typedBefore: "@alice: ", pasted: "line one\nline two",
+        XCTAssertEqual(host.prompts, [TerminalPrompt(typedBefore: "[hail from alice] ", pasted: "line one\nline two",
                                                      typedAfter: " [no reply needed]")])
     }
 
@@ -214,7 +214,20 @@ final class BridgeCoreTests: XCTestCase {
     /// The prefix is the only thing identifying the sender — typed text carries no
     /// metadata, so losing it makes every hail anonymous and unanswerable.
     func testWireCarriesTheSender() {
-        XCTAssertEqual(BridgeCore.wire(from: "alice", body: "ping"), "@alice: ping [no reply needed]")
+        XCTAssertEqual(BridgeCore.wire(from: "alice", body: "ping"), "[hail from alice] ping [no reply needed]")
+    }
+
+    /// Claude Code reads a prompt's leading `@Name` matching a local session as the user
+    /// @-mentioning it, and the receiver SendMessages the brief back instead of running it
+    /// (#12). No hail may open with `@`, typed or pasted, reply requested or not.
+    func testHailNeverOpensWithAnAtMention() {
+        let short = BridgeCore.prompt(from: "SCRAPINATOR", body: "/execute-ticket ABC-1", replyTo: "4fa46ed4")
+        let long = BridgeCore.prompt(from: "SCRAPINATOR", body: String(repeating: "step\n", count: 400))
+        for prompt in [short, long] {
+            XCTAssertFalse(prompt.text.hasPrefix("@"), prompt.text)
+            XCTAssertFalse(prompt.text.contains("@SCRAPINATOR"), prompt.text)
+            XCTAssertTrue(prompt.text.hasPrefix("[hail from SCRAPINATOR] "), prompt.text)
+        }
     }
 
     /// The default hail owes nothing back, and says so in the text the receiver reads — a
@@ -222,7 +235,7 @@ final class BridgeCoreTests: XCTestCase {
     func testHailAsksForNoReplyByDefault() {
         let (bridge, host) = makeBridge()
         XCTAssertTrue(bridge.hail(fromToken: "A", to: "bob", body: "shipped it").ok)
-        XCTAssertTrue(host.combined.contains("@alice: shipped it [no reply needed]"), host.combined)
+        XCTAssertTrue(host.combined.contains("[hail from alice] shipped it [no reply needed]"), host.combined)
         XCTAssertFalse(host.combined.contains("reply requested"))
         XCTAssertFalse(host.combined.contains("in_reply_to"))
         XCTAssertTrue(bridge.inbox.pending(to: "bob").isEmpty)
@@ -235,7 +248,7 @@ final class BridgeCoreTests: XCTestCase {
         let result = bridge.hail(fromToken: "A", to: "bob", body: "which branch?", needsReply: true)
         XCTAssertTrue(result.ok)
         XCTAssertEqual(result.message, "hailed @bob — reply requested (id123)")
-        XCTAssertTrue(host.combined.contains("@alice: which branch?"), host.combined)
+        XCTAssertTrue(host.combined.contains("[hail from alice] which branch?"), host.combined)
         XCTAssertTrue(host.combined.contains(#"[reply requested — answer with hail(to: "alice", in_reply_to: "id123")]"#),
                       host.combined)
         XCTAssertEqual(bridge.inbox.pending(to: "bob").map(\.msgID), ["id123"])
@@ -277,7 +290,7 @@ final class BridgeCoreTests: XCTestCase {
         let (bridge, host) = makeBridge()
         let result = bridge.broadcast(fromToken: "A", body: "all hands")
         XCTAssertEqual(result.message, "broadcast to 1 station(s)")
-        XCTAssertTrue(host.combined.contains("@alice: all hands"))
+        XCTAssertTrue(host.combined.contains("[hail from alice] all hands"))
         XCTAssertFalse(host.combined.contains("incoming broadcast"))
     }
 

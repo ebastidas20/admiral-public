@@ -62,7 +62,7 @@ extension AppModel {
         check("the answer is logged to the asker",
               groupStore.messages(group.id).count == logged + 1
               && last.map { GroupPrompt.line($0, names: [memberKey(for: web): web.callsign]) }
-                  == "User (to @web-ui): " + answer,
+                  == "User (to @web-ui): " + GroupPrompt.indented(answer),
               last?.text ?? "nothing logged")
         check("the logged answer wakes nobody", !groupService.hasPending(memberKey(for: lead))
               && !groupService.hasPending(memberKey(for: infra)), "no pending wakes")

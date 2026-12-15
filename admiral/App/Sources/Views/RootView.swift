@@ -7,6 +7,7 @@ enum ViewMode: String, CaseIterable { case transcript, terminal }
 
 struct RootView: View {
     @EnvironmentObject var model: AppModel
+    @State private var isFullScreen = false
 
     private var activeTitle: String {
         model.selectedGroup?.name ?? model.sessions.selectedSession?.displayTitle ?? "Admiral"
@@ -88,7 +89,21 @@ struct RootView: View {
                 }
             }
             .navigationTitle(activeTitle)
-            .toolbarBackgroundVisibility(.hidden, for: .windowToolbar)
+            // Full screen moves the toolbar into its own window, out of reach of the fill
+            // above. A full-screen window can't be dragged, so the toolbar carries the color
+            // itself there — once AppKit's own titlebar background is out of its way
+            // (`FullScreenTitlebar`). `-probeFullScreen` guards it.
+            .toolbarBackground(Theme.surface, for: .windowToolbar)
+            .toolbarBackgroundVisibility(isFullScreen ? .visible : .hidden, for: .windowToolbar)
+        }
+        .onReceive(NotificationCenter.default.publisher(for: NSWindow.willEnterFullScreenNotification)) { _ in
+            isFullScreen = true
+        }
+        .onReceive(NotificationCenter.default.publisher(for: NSWindow.didEnterFullScreenNotification)) { _ in
+            FullScreenTitlebar.clearSystemBackground()
+        }
+        .onReceive(NotificationCenter.default.publisher(for: NSWindow.didExitFullScreenNotification)) { _ in
+            isFullScreen = false
         }
         // The Stealth flag changes dark colors without changing the color scheme, so SwiftUI
         // won't re-resolve them on its own. Inside the sheets so flipping it keeps Settings open.
@@ -96,11 +111,28 @@ struct RootView: View {
         .preferredColorScheme(model.preferredColorScheme)
         .sheet(isPresented: $model.showCommandPalette) { CommandPalette() }
         .sheet(isPresented: $model.showNewTerminal) { NewTerminalForm() }
-        .sheet(isPresented: $model.showSettings) { SettingsWindow() }
+        .sheet(isPresented: $model.showSettings) { SettingsWindow(section: model.settingsSection) }
         .sheet(isPresented: $model.showSchedules) { SchedulesWindow() }
         .sheet(item: $model.newGroupSheet) { request in NewGroupSheet(request: request) }
         .sheet(item: $model.acpLogSession) { session in
             if let url = model.acpLogURL(for: session) { AcpLogView(title: session.displayTitle, url: url) }
+        }
+    }
+}
+
+/// In full screen AppKit hosts the toolbar in an `NSToolbarFullScreenWindow` and paints its own
+/// opaque titlebar background (`#1E1E1E` + material) over the toolbar background SwiftUI draws,
+/// so the header turns gray whatever the theme. Hiding that one view lets ours show. The class
+/// names are private; if they change, this finds nothing and the header is gray again — which
+/// `-probeFullScreen` catches.
+enum FullScreenTitlebar {
+    @MainActor static func clearSystemBackground() {
+        func hide(_ v: NSView) {
+            if String(describing: type(of: v)) == "NSTitlebarBackgroundView" { v.isHidden = true }
+            v.subviews.forEach(hide)
+        }
+        for window in NSApp.windows where String(describing: type(of: window)) == "NSToolbarFullScreenWindow" {
+            if let frame = window.contentView?.superview { hide(frame) }
         }
     }
 }

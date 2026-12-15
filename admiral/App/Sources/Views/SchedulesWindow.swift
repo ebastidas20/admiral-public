@@ -4,7 +4,7 @@ import AdmiralCore
 
 /// Prompts sent to a NEW tab on a cron: every schedule on the left, each with its Enabled check;
 /// the chosen one's editor and its runs on the right. A run opens its session — what it did
-/// lives there, not here. Closed by the system's Close button (`ButtonRole.close`): nothing is
+/// lives there, not here. Closed by Close in its `SheetFooter` (or Esc): nothing is
 /// lost on the way out, since a schedule saves with Save and Enabled applies at once.
 struct SchedulesWindow: View {
     @EnvironmentObject private var model: AppModel
@@ -22,14 +22,10 @@ struct SchedulesWindow: View {
             Divider()
             detail.frame(maxWidth: .infinity, maxHeight: .infinity)
         }
-        // The system's button bar (Close) goes under this, so the content is that much shorter.
+        // Our button bar (Close) goes under this, so the content is that much shorter.
         .frame(width: 920, height: 600)
         .background(Theme.surface)
-        .toolbar {
-            ToolbarItem(placement: .cancellationAction) {
-                SheetCloseButton(identifier: "schedules-close") { dismiss() }
-            }
-        }
+        .sheetFooter("schedules-close") { dismiss() }
         .onAppear(perform: reload)
         .onReceive(refresh) { _ in reload() }
     }
@@ -252,6 +248,9 @@ struct ScheduleEditor: View {
     @State private var scratch = true
     @State private var useCustomModel = false
     @State private var providerID: String?
+    /// Settings → Profiles slug; "default" = the ~/.claude login; empty = automatic (each run
+    /// takes the profile marked as used when none is chosen).
+    @State private var profileSlug = ""
     @State private var claudeModel: String = ScheduleModel.default.rawValue
     @State private var effort = ""
     @State private var outputSchema = ""
@@ -360,6 +359,28 @@ struct ScheduleEditor: View {
                     Toggle("Open each run as a scratch tab", isOn: $scratch)
                         .toggleStyle(.checkbox).font(.system(size: 12))
                     if !model.ccSwitchProviders.isEmpty || schedule?.provider != nil { customModelRow }
+                }
+            }
+            GridRow {
+                label("Profile")
+                HStack(spacing: 8) {
+                    let fallback = model.claudeProfiles.first(where: \.isFallback)
+                    ProfileAvatar(slug: profileSlug.isEmpty ? fallback?.slug
+                                      : profileSlug == ClaudeProfiles.defaultName ? nil : profileSlug, size: 18)
+                    Picker("", selection: $profileSlug) {
+                        // Unset: each run takes the profile marked as used when none is chosen.
+                        Text("Automatic (\(fallback?.slug ?? ClaudeProfiles.defaultName))").tag("")
+                        Text(ClaudeProfiles.defaultName).tag(ClaudeProfiles.defaultName)
+                        ForEach(model.claudeProfiles) { Text($0.slug).tag($0.slug) }
+                        if !profileSlug.isEmpty, profileSlug != ClaudeProfiles.defaultName,
+                           !model.claudeProfiles.contains(where: { $0.slug == profileSlug }) {
+                            Text("\(profileSlug) (removed)").tag(profileSlug)
+                        }
+                    }
+                    .labelsHidden().fixedSize()
+                    .accessibilityIdentifier("schedule-profile")
+                    Text(profileSlug.isEmpty ? "Follows Settings → Profiles at each run." : "The Claude account every run bills.")
+                        .font(.system(size: 11)).foregroundStyle(Theme.secondaryText)
                 }
             }
             GridRow {
@@ -511,6 +532,7 @@ struct ScheduleEditor: View {
         claudeModel = schedule.model ?? ScheduleModel.default.rawValue
         effort = schedule.effort ?? ""
         outputSchema = schedule.outputSchema ?? ""
+        profileSlug = schedule.profile ?? ""
         if let key = schedule.provider {
             useCustomModel = true
             // Stored by id from here, possibly by name from the tools: show the matching config.
@@ -522,11 +544,12 @@ struct ScheduleEditor: View {
 
     private func save() {
         let renamed = schedule.map { StationName.sanitize(name) != $0.name } ?? false
-        let spec = ScheduleSpec(
+        var spec = ScheduleSpec(
             name: schedule?.name ?? name, newName: renamed ? name : nil, cron: cron, cwd: cwd, prompt: prompt,
             scratch: scratch, outputSchema: outputSchema, provider: useCustomModel ? (providerID ?? "") : "",
             model: claudeModel, effort: effort,
             enabled: schedule == nil ? enabled : nil)
+        spec.profile = profileSlug
         switch model.scheduler.set(spec) {
         case let .failure(refused):
             problems = refused.problems

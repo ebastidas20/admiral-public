@@ -18,6 +18,10 @@ public enum NotificationKind: String, CaseIterable, Sendable {
     /// A station asked for one through the bridge `notify` tool. Master toggle only.
     case agent
 
+    /// The kinds that mean the tab asked for the user — `notify` and AskUserQuestion — and so
+    /// flag it until the user attends to it, whatever the Settings toggles say.
+    public static let raisesAttention: Set<NotificationKind> = [.agent, .question]
+
     /// UserDefaults key of this kind's toggle; nil = only the master gates it.
     public var defaultsKey: String? {
         switch self {

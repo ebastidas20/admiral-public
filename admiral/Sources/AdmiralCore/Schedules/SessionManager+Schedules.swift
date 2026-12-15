@@ -5,14 +5,22 @@ extension SessionManager: ScheduleBackend {
     /// prompt can arrive, keyed by the session id the tab launched with, so the prompt hook
     /// arms the output slot for that very turn.
     public func openRunTab(name: String, cwd: String, scratch: Bool, provider: String?, model: String?,
-                           effort: String?, outputSchema: JSONValue?) -> Result<ScheduleTab, ScheduleLaunchError> {
+                           effort: String?, outputSchema: JSONValue?,
+                           profile: String? = nil) -> Result<ScheduleTab, ScheduleLaunchError> {
         let resolved: CCSwitchProvider?
         switch CCSwitchCatalog.resolve(provider, from: providerCatalog) {
         case let .success(match): resolved = match
         case let .failure(error): return .failure(error)
         }
+        // A schedule saved with no profile runs under the marked fallback (when it allows this
+        // folder) as it stands at run time; "default" pins the ~/.claude login.
+        let profile = ClaudeProfiles.resolve(profile, cwd: cwd, among: claudeProfileStore?.all() ?? [])
+        // Say why, rather than "no claude session", when the profile's folder rule refuses it.
+        if let profile, let refusal = claudeProfileStore?.profile(profile)?.refusal(cwd: cwd) {
+            return .failure(ScheduleLaunchError(message: refusal))
+        }
         let session = commission(callsign: name, cwd: cwd, scratch: scratch, provider: resolved,
-                                  model: model, effort: effort)
+                                  model: model, effort: effort, claudeProfile: profile)
         guard let sid = session.claudeSessionID else {
             delete(session.id)
             return .failure(ScheduleLaunchError(message: "the tab started no claude session"))

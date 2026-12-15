@@ -11,6 +11,9 @@ public struct OpenSessionRecord: Codable, Equatable, Sendable {
     /// restore resumes it there instead of silently reverting to Anthropic. Absent in
     /// records written before providers existed, which still decode.
     public var providerID: String?
+    /// The Claude account profile (`AgentSession.claudeProfile`) the tab ran under, so a
+    /// restore resumes it on the same account. Absent (older records, default profile) = default.
+    public var claudeProfile: String?
     /// `AgentType.id` (`claude_code`, `bash`, …). Absent in older records → treat as Claude.
     public var agentTypeID: String?
     /// Allowlisted TUI basename to re-run on bash restore (`k9s`). Never carries args.
@@ -22,6 +25,9 @@ public struct OpenSessionRecord: Codable, Equatable, Sendable {
     /// That agent's own session id (`session/new`), what a restore resumes or loads. `sessionID`
     /// stays the local id every piece of Admiral state is keyed by.
     public var acpSessionID: String?
+    /// The tab was asleep (`AgentSession.asleep`) when last written: a restore brings it back
+    /// asleep, with no process, until the user wakes it. Absent in older records = awake.
+    public var asleep: Bool?
 
     public init(
         cwd: String, sessionID: String, callsign: String, teamName: String? = nil,
