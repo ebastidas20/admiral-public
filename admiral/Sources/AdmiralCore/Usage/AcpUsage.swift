@@ -107,11 +107,11 @@ public struct ContextUsage: Hashable, Sendable {
     ///     ~770k left before auto-compact
     ///     Model: Opus · as of 13:02
     ///
-    /// Near compact (`warns`: a running tab only) line 3 says the agent will compact soon; within `compactionShown` of a
-    /// compaction line 2 says when; line 3 goes then, and whenever the reading predates the last
-    /// compaction. An unknown size says what was in the last request and that no warning is
-    /// possible. A runner that is not running makes the last line the reading's time and that. A
-    /// reading with no time (`hasTime`) says no "as of".
+    /// Near compact (`warns`: a running tab only) line 3 says the agent will compact soon; within
+    /// `compactionShown` of a compaction line 2 says when; line 3 goes then, and whenever the reading
+    /// predates the last compaction. An unknown size says what was in the last request and that no
+    /// warning is possible. A runner that is not running makes the last line the reading's time and
+    /// that. A reading with no time (`hasTime`) says no "as of".
     public func hoverText(now: Date, compactedAt: Date?, running: Bool, runner: Runner, warnPercent: Int?,
                           formatTime: (Date) -> String) -> String {
         var lines = ["Context \u{2014} this conversation"]

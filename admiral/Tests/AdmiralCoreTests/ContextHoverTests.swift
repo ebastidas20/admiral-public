@@ -65,8 +65,10 @@ final class ContextHoverTests: XCTestCase {
         let compacted = asOf.addingTimeInterval(60)
         let stale = known(870_000)
         XCTAssertTrue(stale.predates(compactedAt: compacted))
-        XCTAssertFalse(stale.warns(warnPercent: 15, compactedAt: compacted, running: true), "no amber after the compaction")
-        XCTAssertTrue(stale.warns(warnPercent: 15, compactedAt: asOf.addingTimeInterval(-60), running: true), "an older one counts")
+        XCTAssertFalse(stale.warns(warnPercent: 15, compactedAt: compacted, running: true),
+                       "no amber after the compaction")
+        XCTAssertTrue(stale.warns(warnPercent: 15, compactedAt: asOf.addingTimeInterval(-60), running: true),
+                      "an older one counts")
         XCTAssertTrue(stale.warns(warnPercent: 15, compactedAt: nil, running: true))
         XCTAssertFalse(stale.warns(warnPercent: nil, compactedAt: nil, running: true), "the warning switched off")
         // Past the 10 minutes the compaction is not mentioned, and still no line 3.
