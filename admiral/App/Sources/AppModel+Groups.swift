@@ -26,6 +26,10 @@ extension AppModel {
             return self.sessions.deliver(tab.id, text: text, source: GroupPrompt.source)
         }
         groupService.enabled = { [weak self] in self?.groupsEnabled ?? false }
+        groupService.wakeAndDeliver = { [weak self] key, text in
+            guard let self, let tab = self.session(forMemberKey: key), tab.asleep else { return false }
+            return self.sessions.wake(tab.id, toDeliver: .injected(text)) != nil
+        }
         let claude = Self.resolveClaude()
         groupService.routeMessage = { prompt in await GroupRelevanceScorer.route(prompt: prompt, claude: claude) }
         groupService.onRouted = { seq, picked, woken in

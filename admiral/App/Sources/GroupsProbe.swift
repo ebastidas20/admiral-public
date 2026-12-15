@@ -131,11 +131,14 @@ extension AppModel {
             // Flag off, even with a group id left behind, the panel is the tab's, pixel for pixel.
             self.sessions.selectedID = fixture.footprintTab
             self.selectedGroupID = checkout.id
-            await draw("footprint-flag-off", TouchedReposPanel(), footprintSize, dark: true)
-            check("flag off: footprint is the tab's",
-                  FileManager.default.contents(atPath: dir + "/footprint-flag-off.png")
-                      == FileManager.default.contents(atPath: dir + "/footprint-tab.png"),
-                  "footprint-flag-off.png == footprint-tab.png")
+            for dark in [true, false] {
+                let suffix = dark ? "" : "-light"
+                await draw("footprint-flag-off", TouchedReposPanel(), footprintSize, dark: dark)
+                check("flag off: footprint is the tab's\(dark ? "" : " (light)")",
+                      FileManager.default.contents(atPath: dir + "/footprint-flag-off\(suffix).png")
+                          == FileManager.default.contents(atPath: dir + "/footprint-tab\(suffix).png"),
+                      "footprint-flag-off\(suffix).png == footprint-tab\(suffix).png")
+            }
             finish()
         }
     }
@@ -187,6 +190,9 @@ extension AppModel {
             var tab = AgentSession(callsign: name, cwd: cwd, claudeSessionID: UUID().uuidString.lowercased(),
                                    status: status, avatarColorHex: color, avatarSymbol: symbol)
             if let (repos, tickets) = footprint[name] { tab.touchedRepos = repos; tab.tickets = tickets }
+            // api-fix runs under another Claude profile: its avatar carries the corner cut in
+            // every group surface (messages, members, picker, tiles); the rest are whole.
+            if name == "api-fix" { tab.claudeProfile = "work" }
             sessions.register(tab, handle: nil)
             tabs[name] = tab
         }

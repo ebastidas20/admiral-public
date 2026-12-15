@@ -87,8 +87,19 @@ public final class BridgeCore {
         if let suffix = titleSuffix, !suffix.isEmpty { heading = "\(name) \(suffix)" }
         else if let title, !title.isEmpty { heading = title }
         else { heading = name }
+        if NotificationKind.raisesAttention.contains(kind) { manager.raiseAttention(session.id) }
         postNotification(session.id, kind, heading, text)
         return .success("notification requested for \(name)")
+    }
+
+    /// An AskUserQuestion — the built-in (via the PreToolUse hook) or the chat mirror — goes
+    /// through the same routine as `notify`: "@CALLSIGN is asking" + the first question.
+    @discardableResult
+    func notifyAsking(token: String, questions: [AskQuestion]) -> BridgeResult {
+        let first = questions.first?.question ?? ""
+        let body = HookNotification.truncated(first)
+        return notify(token: token, kind: NotificationKind.question.rawValue, titleSuffix: "is asking",
+                      body: body.isEmpty ? "Claude has a question for you" : body)
     }
 
     public func roster(token: String) -> [RosterEntry] {
@@ -148,12 +159,13 @@ public final class BridgeCore {
     /// This path is louder: the receiver classifies a socket message as a peer and wraps it
     /// in its own envelope and security preamble. Used only when typing is impossible.
     private func deliverOverSocket(_ body: String, to target: AgentSession, from sender: String) -> String? {
+        let home = manager.claudeHome(for: target)
         guard let sid = target.claudeSessionID,
-              let file = ClaudeSessionFile.all(claudeHome: manager.claudeHome)
+              let file = ClaudeSessionFile.all(claudeHome: home)
                   .first(where: { $0.sessionId == sid && $0.isAddressable })
         else { return "no terminal and no messaging socket for @\(target.displayTitle)" }
         do {
-            _ = try ClaudeMessagingSocket.send(body, to: file, from: sender, claudeHome: manager.claudeHome)
+            _ = try ClaudeMessagingSocket.send(body, to: file, from: sender, claudeHome: home)
             return nil
         } catch {
             return String(describing: error)
@@ -205,7 +217,7 @@ public final class BridgeCore {
         guard target.agentType.isManaged else { return .notClaude }
         if target.status == .shell { return .claudeExited }
         if let sid = target.claudeSessionID,
-           ClaudeSessionFile.newest(sessionId: sid, claudeHome: manager.claudeHome)?.status == "waiting" {
+           ClaudeSessionFile.newest(sessionId: sid, claudeHome: manager.claudeHome(for: target))?.status == "waiting" {
             return .dialogOpen
         }
         return nil
@@ -222,11 +234,22 @@ public final class BridgeCore {
                      needsReply: Bool = false, inReplyTo: String? = nil) -> BridgeResult {
         guard let sender = manager.session(forToken: fromToken) else { return .failure("error: unknown sender") }
         guard let target = manager.session(forCallsign: to) else { return .failure("no station @\(to)") }
+        let msgID = needsReply ? idGenerator() : nil
+        // A sleeping tab is woken for a hail: its claude resumes, and the hail is typed once it is up.
+        if target.asleep {
+            let prompt = Self.prompt(from: sender.displayTitle, body: body, replyTo: msgID)
+            guard manager.wake(target.id, toDeliver: prompt) != nil else {
+                return .failure("not delivered: @\(target.displayTitle) is asleep and could not be woken")
+            }
+            if let inReplyTo { inbox.markAnswered(inReplyTo) }
+            if let msgID { inbox.enroll(msgID: msgID, from: sender.displayTitle, to: target.displayTitle) }
+            return .success("@\(to) was asleep — woke it; the hail is typed once its claude is up"
+                + (msgID.map { " — reply requested (\($0))" } ?? ""))
+        }
         if let block = peerBlock(target) {
             return .failure("not delivered: @\(target.displayTitle) \(block.reason)")
         }
         if let inReplyTo { inbox.markAnswered(inReplyTo) }
-        let msgID = needsReply ? idGenerator() : nil
         guard let reason = deliver(body, to: target, from: sender.displayTitle, replyTo: msgID) else {
             guard let msgID else { return .success("hailed @\(to)") }
             inbox.enroll(msgID: msgID, from: sender.displayTitle, to: target.displayTitle)
@@ -289,6 +312,13 @@ public final class BridgeCore {
     public func inject(to: String, text: String) -> BridgeResult {
         guard let target = manager.session(forCallsign: to) else { return .failure("no station @\(to)") }
         if let refused = refuseIfClientToolsOutstanding(target) { return refused }
+        // A sleeping tab is woken, and the text typed once its claude is up.
+        if target.asleep {
+            guard manager.wake(target.id, toDeliver: .injected(text)) != nil else {
+                return .failure("not injected: @\(target.displayTitle) is asleep and could not be woken")
+            }
+            return .success("@\(target.displayTitle) was asleep — woke it; the text is typed once its claude is up")
+        }
         manager.inject(target.id, text: text)
         return .success("injected into @\(target.displayTitle)")
     }
@@ -328,7 +358,14 @@ public final class BridgeCore {
     public func setGoal(fromToken: String, to: String, goals: [String]) -> BridgeResult {
         guard manager.session(forToken: fromToken) != nil else { return .failure("error: unknown sender") }
         guard let target = manager.session(forCallsign: to) else { return .failure("no station @\(to)") }
-        return store(goals, on: target)
+        let result = store(goals, on: target)
+        // Goals are work to do: a sleeping tab given some is woken; the goals nudge reaches it
+        // once its claude is up.
+        guard result.ok, target.asleep else { return result }
+        guard manager.awake(target.id) != nil else {
+            return .success(result.message + " — @\(target.displayTitle) is asleep and could not be woken")
+        }
+        return .success(result.message + " — @\(target.displayTitle) was asleep; woke it")
     }
 
     /// The `AskUserQuestion` mirror: put the questions in the session's chat, where the card
@@ -345,6 +382,7 @@ public final class BridgeCore {
         }
         ChatLedger.append(ChatEvent(ts: now(), kind: .ask, questions: questions),
                           base: supportDir, session: sid)
+        notifyAsking(token: token, questions: questions)
         return .success("Shown to the user in Admiral's chat view. Their answers will arrive as "
             + "their next message. End your turn now with one short line saying you are waiting "
             + "for their answers; do not guess them or continue the task.")
@@ -590,7 +628,8 @@ public final class BridgeCore {
     /// Mac, in `cwd` (the MCP layer checks it is an existing folder here).
     public func commission(callsign: String, cwd: String, provider: String? = nil,
                            scratch: Bool? = nil, outputSchema: String? = nil,
-                           sessionID: String? = nil, fromToken: String? = nil) -> BridgeResult {
+                           sessionID: String? = nil, profile: String? = nil,
+                           fromToken: String? = nil) -> BridgeResult {
         var schema: JSONValue?
         if let text = outputSchema?.trimmingCharacters(in: .whitespacesAndNewlines), !text.isEmpty {
             switch Self.parseStrictSchema(text) {
@@ -607,6 +646,21 @@ public final class BridgeCore {
         case let .success(match): resolvedProvider = match
         case let .failure(error): return .failure(error.message)
         }
+        // None given = the profile marked as the fallback (when it allows this folder), else the
+        // ~/.claude login; "default" = that login.
+        let profile = ClaudeProfiles.resolve(profile, cwd: cwd, among: manager.claudeProfileStore?.all() ?? [])
+        // A profile must be one Settings → Profiles lists, and its folder rule holds here too:
+        // the refusal names the folders it allows, so the caller can pick a cwd that fits.
+        if let profile {
+            let known = manager.claudeProfileStore?.all() ?? []
+            guard let match = known.first(where: { $0.slug == profile }) else {
+                let names = known.map { $0.slug }.joined(separator: ", ")
+                return .failure("unknown profile '\(profile)' — known: \(names.isEmpty ? "(none)" : names)")
+            }
+            if let refusal = match.refusal(cwd: cwd) {
+                return .failure("not commissioned: \(refusal)")
+            }
+        }
         let requestedID: String?
         let resume: Bool
         if let raw = sessionID?.trimmingCharacters(in: .whitespacesAndNewlines), !raw.isEmpty {
@@ -618,7 +672,7 @@ public final class BridgeCore {
                 return .failure("session_id \(id) is already open as @\(open.displayTitle)")
             }
             requestedID = id
-            resume = manager.hasTranscript(sessionID: id, cwd: cwd)
+            resume = manager.hasTranscript(sessionID: id, cwd: cwd, profile: profile)
         } else {
             requestedID = nil
             resume = false
@@ -626,16 +680,20 @@ public final class BridgeCore {
         let session = manager.commission(callsign: callsign, cwd: cwd,
                                          sessionID: requestedID, resume: resume,
                                          scratch: scratch ?? scratchByDefault(),
-                                         provider: resolvedProvider)
+                                         provider: resolvedProvider, claudeProfile: profile)
+        guard session.claudeSessionID != nil else {
+            return .failure("not commissioned: @\(callsign) did not launch")
+        }
         let output = storeOutputSchema(schema, for: session) ? " output_schema=set" : ""
         let kind = session.scratch ? "scratch " : ""
         let resumed = " resumed=\(resume)"
         let claudeID = session.claudeSessionID.map { " session_id=\($0)" } ?? ""
+        let onProfile = profile.map { " profile=\($0)" } ?? ""
         if let p = resolvedProvider {
-            return .success("commissioned \(kind)@\(session.displayTitle) provider=\(p.name)\(output)\(resumed) "
+            return .success("commissioned \(kind)@\(session.displayTitle) provider=\(p.name)\(onProfile)\(output)\(resumed) "
                 + "(session=\(session.id.uuidString.prefix(8))\(claudeID))")
         }
-        return .success("commissioned \(kind)@\(session.displayTitle)\(output)\(resumed) "
+        return .success("commissioned \(kind)@\(session.displayTitle)\(onProfile)\(output)\(resumed) "
             + "(session=\(session.id.uuidString.prefix(8))\(claudeID))")
     }
 
@@ -659,10 +717,15 @@ public final class BridgeCore {
     /// the runner) runs off the main actor, so a stalled container cannot freeze the UI.
     public func commissionAsync(callsign: String, cwd: String, provider: String? = nil,
                                 scratch: Bool? = nil, outputSchema: String? = nil,
-                                sessionID: String? = nil, fromToken: String?) async -> BridgeResult {
+                                sessionID: String? = nil, profile: String? = nil,
+                                fromToken: String?) async -> BridgeResult {
         guard let agentName = acpAgentName(ofCaller: fromToken) else {
             return commission(callsign: callsign, cwd: cwd, provider: provider, scratch: scratch,
-                              outputSchema: outputSchema, sessionID: sessionID, fromToken: fromToken)
+                              outputSchema: outputSchema, sessionID: sessionID, profile: profile,
+                              fromToken: fromToken)
+        }
+        if let profile, profile != ClaudeProfiles.defaultName {
+            return .failure("profile applies only to claude tabs on the Mac, not to an ACP agent's tab")
         }
         if sessionID != nil {
             return .failure("session_id applies only to claude tabs on the Mac, not to an ACP agent's tab")
@@ -749,7 +812,8 @@ public final class BridgeCore {
             let provider = s.providerName.map { " provider=\($0)" }
                 ?? s.providerID.map { " provider_id=\($0)" } ?? ""
             let sid = s.claudeSessionID.map { " session_id=\($0)" } ?? ""
-            return "@\(s.displayTitle) [\(s.agentType.id)] \(s.status.rawValue) cwd=\(s.cwd)\(branch)\(provider)\(sid)"
+            let profile = s.claudeProfile.map { " profile=\($0)" } ?? ""
+            return "@\(s.displayTitle) [\(s.agentType.id)] \(s.status.rawValue) cwd=\(s.cwd)\(branch)\(provider)\(profile)\(sid)"
         }
         return .success(lines.joined(separator: "\n"))
     }
@@ -769,6 +833,7 @@ public final class BridgeCore {
             parts.append("provider=stock")
         }
         if let branch = s.gitBranch { parts.append("branch=\(branch)") }
+        if let profile = s.claudeProfile { parts.append("profile=\(profile)") }
         if let at = s.lastActivityAt {
             parts.append("last_activity=\(Int(Date().timeIntervalSince(at)))s_ago")
         }

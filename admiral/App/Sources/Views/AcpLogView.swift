@@ -44,11 +44,7 @@ struct AcpLogView: View {
         }
         .frame(width: 860, height: 560)
         .background(Theme.surface)
-        .toolbar {
-            ToolbarItem(placement: .cancellationAction) {
-                SheetCloseButton(identifier: "acp-log-close") { dismiss() }
-            }
-        }
+        .sheetFooter("acp-log-close") { dismiss() }
         .onAppear(perform: reload)
         .onReceive(refresh) { _ in reload() }
     }

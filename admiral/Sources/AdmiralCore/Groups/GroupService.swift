@@ -56,6 +56,9 @@ public final class GroupService {
     /// Types `text` into a tab (and submits). False = could not be delivered.
     public var deliver: (UUID, String) -> Bool = { _, _ in false }
     public var enabled: () -> Bool = { true }
+    /// Wakes a member whose tab is asleep (by member key) and delivers `text` once its claude is
+    /// up. True when it was asleep and is waking; false when it was not asleep or could not wake.
+    public var wakeAndDeliver: (UUID, String) -> Bool = { _, _ in false }
 
     /// Runs one `GroupRelevance.prompt` and returns the router's raw answer, or nil when the
     /// call failed. With no router (or `relevanceEnabled` false) an untagged message goes to
@@ -151,7 +154,16 @@ public final class GroupService {
                 else { hold(id, in: group.id); result.queued.append(name(id)) }
             }
         }
-        result.unreachable = routing.unreachable.map(name)
+        // A member @-tagged by name that is asleep is woken, and gets the message once its
+        // claude is up. `@all` and untagged messages wake no one.
+        var unreachable = routing.unreachable
+        if !everyone, !wasPaused {
+            for id in unreachable where ids.contains(id) && wake(id, in: group.id, via: wakeAndDeliver) {
+                result.woken.append(name(id))
+                unreachable.removeAll { $0 == id }
+            }
+        }
+        result.unreachable = unreachable.map(name)
         return .success(result)
     }
 
@@ -238,6 +250,11 @@ public final class GroupService {
     /// member would get them twice. A failed delivery puts the cursor back, so it re-sends.
     @discardableResult
     private func wake(_ member: UUID, in groupID: UUID) -> Bool {
+        wake(member, in: groupID, via: deliver)
+    }
+
+    /// `wake`, typing the prompt with `send` (`deliver`, or `wakeAndDeliver` for a sleeping tab).
+    private func wake(_ member: UUID, in groupID: UUID, via send: (UUID, String) -> Bool) -> Bool {
         guard let group = store.group(groupID) else { return false }
         let unseen = store.unseen(by: member, in: groupID)
         guard let last = unseen.last else { return true }
@@ -247,7 +264,7 @@ public final class GroupService {
         let prompt = GroupPrompt.text(group: group.name, members: names, messages: unseen, viewer: member, names: byKey)
         let before = store.cursor(member, group: groupID)
         store.setCursor(member, group: groupID, to: last.seq)
-        guard deliver(member, prompt) else {
+        guard send(member, prompt) else {
             store.setCursor(member, group: groupID, to: before)
             return false
         }

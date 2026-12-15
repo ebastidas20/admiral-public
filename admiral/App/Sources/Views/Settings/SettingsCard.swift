@@ -17,8 +17,10 @@ struct SettingsCard<Content: View>: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             Text(title).font(.system(size: 13, weight: .semibold)).foregroundStyle(Theme.primaryText)
-            Text(.init(subtitle)).font(.system(size: 11)).foregroundStyle(Theme.secondaryText)
-                .fixedSize(horizontal: false, vertical: true)
+            if !subtitle.isEmpty {
+                Text(.init(subtitle)).font(.system(size: 11)).foregroundStyle(Theme.secondaryText)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
             content
         }
         .frame(maxWidth: .infinity, alignment: .leading)

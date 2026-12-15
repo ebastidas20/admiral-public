@@ -1,22 +1,42 @@
 import SwiftUI
 
-/// A sheet's Close, for its `.cancellationAction` toolbar slot. From macOS 26 it is the system's
-/// own (`ButtonRole.close`), which the OS draws and places to its current standard; on the older
-/// systems Admiral still runs on, a Close push button in the same slot. Esc presses it.
-struct SheetCloseButton: View {
+/// A sheet's button bar, drawn by us: a hairline and Close at the trailing end, on the theme's
+/// surface. The system's own bar (a `.cancellationAction` toolbar item) is painted by SwiftUI's
+/// sheet host in its own gray, which no background modifier reaches — under Stealth it sat gray
+/// beneath navy panes. Same height (65 pt) and place as that bar, and Esc still presses Close.
+/// `-probeSheets` clicks it and checks its color against the pane above it.
+struct SheetFooter: View {
     let identifier: String
     let action: () -> Void
 
+    static let height: CGFloat = 65
+
     var body: some View {
-        Group {
-            if #available(macOS 26.0, *) {
-                Button(role: .close, action: action)
-            } else {
+        VStack(spacing: 0) {
+            Divider()
+            HStack {
+                Spacer()
                 Button("Close", action: action)
+                    .keyboardShortcut(.cancelAction)
+                    .controlSize(.large)
+                    .accessibilityIdentifier(identifier)
             }
+            .padding(.horizontal, 20)
+            .frame(maxHeight: .infinity)
         }
-        .keyboardShortcut(.cancelAction)
-        .accessibilityIdentifier(identifier)
+        .frame(height: Self.height)
+        .background(Theme.surface)
+    }
+}
+
+extension View {
+    /// Puts `SheetFooter` under this sheet's content.
+    func sheetFooter(_ identifier: String, close: @escaping () -> Void) -> some View {
+        VStack(spacing: 0) {
+            self
+            SheetFooter(identifier: identifier, action: close)
+        }
+        .background(Theme.surface)
     }
 }
 

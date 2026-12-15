@@ -11,7 +11,7 @@ public enum NudgeInstructions {
         set_structured_output; if work remains and anything is actionable, continue it \
         immediately after reporting. PR WATCH: act on the change only if that pull request is \
         yours to land; otherwise carry on with what you were doing.
-        """
+        """ + "\n\n" + AttentionInstructions.text
 
     /// What `initialize` sends: `text`, plus the group paragraph only while groups are on.
     /// With them off it is `text` byte for byte.
@@ -19,6 +19,20 @@ public enum NudgeInstructions {
         groups ? text + "\n\n" + GroupInstructions.text : text
     }
 }
+
+/// When a session must call `notify`: whenever it needs the user, and only then. Said once in
+/// the standing instructions — a tool description alone left it optional, and tabs other than
+/// Bosun's (whose brief says so) almost never called it.
+public enum AttentionInstructions {
+    public static let text = """
+        Whenever you need the user's input — a question only they can answer, a decision, an \
+        approval, or a blocker only they can clear — call notify with what you need in one \
+        short line, then end the turn. The user may be in another app or tab and will not see \
+        your message otherwise. Call it once per thing you need, not for progress, results or \
+        FYIs. AskUserQuestion notifies the user by itself: no notify is needed beside it.
+        """
+}
+
 
 /// How a session treats group chat prompts, said once beside the nudge instructions (and only
 /// while `features.groups` is on), so a group prompt carries only the messages.

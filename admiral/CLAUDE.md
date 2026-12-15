@@ -113,6 +113,8 @@ APP=App/build/Build/Products/Debug/Admiral.app/Contents/MacOS/Admiral
 "$APP" -probeSurface /tmp/proof.txt      # the terminal is themed for OUR appearance, not the system's
 "$APP" -probeFileDrop /tmp/proof.txt     # a Finder file drop types iTerm2's escaped paths, bracketed
 ADMIRAL_DEMO=1 "$APP" -probeTitlebar ~/admiral-test/proof -probeTitlebarTranscript <jsonl>   # the header drags the window
+open -n -W --env ADMIRAL_DEMO=1 --env ADMIRAL_SUPPORT_DIR=<tmp> --env ADMIRAL_PROFILE=<unique> App/build/Build/Products/Debug/Admiral.app \
+  --args -probeFullScreen <proof>   # in full screen the header keeps the pane color (stealthTheme in <tmp>/config.json for Stealth)
 "$APP" -probeSchedule ~/admiral-test -probeScheduleProof <file>   # a cron run + a schema run vs a real claude (isolated)
 "$APP" -probeSchedulesUI <dir>    # the real sidebar + Schedules sheet drawn to PNGs, dark and light (isolated, no claude)
 open -n -W --env ADMIRAL_SUPPORT_DIR=<tmp> --env ADMIRAL_PROFILE=<unique> App/build/Build/Products/Debug/Admiral.app \
@@ -124,6 +126,17 @@ open -n -W --env ADMIRAL_SUPPORT_DIR=<tmp> --env ADMIRAL_PROFILE=<unique> App/bu
                                   # ACP tabs, composer (chips, / menu, hint, @ list), tool cards + live output, folded tool calls, Activity,
                                   # the question overlay, wide tables, an expanded message, Settings → Chat; fixtures to PNGs, dark+light, no agent
 open -n -W --env ADMIRAL_SUPPORT_DIR=<tmp> --env ADMIRAL_PROFILE=<unique> App/build/Build/Products/Debug/Admiral.app \
+  --args -probeProfilesUI <dir>   # Settings → Profiles (folder restriction on/off/empty) + the profile pill; fixtures to PNGs, no claude, no ~/.claude-*
+                                  # also the "!" and zZ badges, the asleep panel, Settings → Sessions' sleep hours, and a live sleep → Awake
+                                  # and the status bar's weekly-usage pills: 5 levels, unknown, expired sign-in, stale, no usage data, tooltips,
+                                  # widths down to 426 pt with a PR + checklist (one line, no overflow), a PR chip click, the folded
+                                  # chip's merge confirm (open + Esc), and the app's own UsageService timer polling 4 profiles
+                                  # (fixture logins: Max 20x, Team, a Pro answer with no week, a refused first poll), drawn through DetailView
+                                  # and Workspaces (WorkspacesProbe.swift): Settings → Workspaces (empty, list, missing folder, Add sheet
+                                  # incl. name taken, Remove confirm), the New form's Workspace menu / Other folder / bash form, the
+                                  # workspace_* tool texts, and a real commission under a profile trusting the folder in that profile's
+                                  # .claude.json only (an untrusted workspace writes nothing)
+open -n -W --env ADMIRAL_SUPPORT_DIR=<tmp> --env ADMIRAL_PROFILE=<unique> App/build/Build/Products/Debug/Admiral.app \
   --args -probeRunsUI <dir>       # agent schedule in the Schedules sheet, background strip + popover (PTY and ACP), dark+light
 open -n -W --env ADMIRAL_SUPPORT_DIR=<tmp> --env ADMIRAL_PROFILE=<unique> App/build/Build/Products/Debug/Admiral.app \
   --args -probeChromeUI <dir>     # hold-⌘ numbers (pixels + the real monitor), accents, prominent-button labels, Appearance; dark+light
@@ -131,6 +144,12 @@ open -n -W --env ADMIRAL_SUPPORT_DIR=<tmp> --env ADMIRAL_PROFILE=<unique> App/bu
   --args -probeChatSelection <dir> # drag-select a reply's paragraph/list/code/table cell, in Chat and Expand, through refreshes
                                   # (needs the focus: a drag while another app is in front is SKIP → INCONCLUSIVE, exit 2)
 ```
+
+`WorkspacesUITests` drives the same flows on the real window (add/rename/untrust/remove, Other folder
+saved on Create, menu pick/⌘O/Esc/Manage). Run it only under another bundle id, so XCTest's
+terminate-before-launch can never reach the installed Admiral:
+`xcodebuild test … -only-testing:AdmiralUITests/WorkspacesUITests PRODUCT_BUNDLE_IDENTIFIER=com.pedro.admiral.wstest`
+(it needs macOS Automation Mode, which asks for a password the first time).
 
 `-probeTitlebar` guards a **silent** regression: the header looks right, its buttons work, and
 dragging it doesn't move the window. The window server does that drag, from a region AppKit
@@ -220,6 +239,18 @@ exactly what `commission` injected, then remove it. Use a scratch dir under your
   knowing: a custom-provider tab loses claude.ai-hosted connectors (another auth source takes
   precedence over the claude.ai login), and an unknown model name assumes a 200k window unless
   it carries a `[1M]` suffix.
+- **Workspaces — named folders, picked in New Session.** `WorkspaceStore` (Core,
+  `<support>/workspaces.json`, 0600) holds `SavedWorkspace {id, name, folder, trusted}`: names
+  unique case-insensitively, the folder stored `~`-abbreviated and compared expanded, the order
+  the menu shows, and the last-used one (the New form starts there; with none saved it opens on
+  Other folder). Settings → Workspaces edits it (saves as typed); the New form's Workspace
+  menu (claude and bash tabs on this Mac — ACP agents keep their own folder field) picks from it
+  and can save a typed folder on Create. **Trust:** when a managed claude tab is commissioned in
+  a folder *equal* to a trusted workspace's, `SessionManager` marks it accepted via
+  `ClaudeProjectTrust.ensureAccepted` in **that tab's profile's** `.claude.json`
+  (`ClaudeProfiles.globalConfigURL`) before spawn — so no "Do you trust this folder?" under any
+  profile. Subfolders are not trusted by this. MCP: `workspace_list`, and `workspace_add` /
+  `_update` / `_remove` (explicit ask only); none are offered to ACP tabs.
 - **Hooks — Admiral does NOT govern.** Governance is `hookd` (a separate repo), a
   Python daemon registered globally in `~/.claude/settings.json`, so it covers every session
   rather than only the ones Admiral launched. Admiral injects a settings file carrying only the
@@ -267,7 +298,12 @@ exactly what `commission` injected, then remove it. Use a scratch dir under your
   selected) suppresses `terminal`/`needsInput` only. Only "done" notifies (watchdog `.notifyDone`,
   goals `.notifyAllDone`); the nag/probe nudges are typed into the tab and post nothing — `.nudge`
   (default off) is reserved so any future nudge notification is opt-in. Existing tabs keep old hook files
-  until restarted.
+  until restarted. **Asking for the user is one routine**: `notify` (the standing instructions,
+  `AttentionInstructions`, tell every session to call it whenever it needs the user's input),
+  the built-in AskUserQuestion (via the hook's `notify`), the chat mirror (`notifyAsking`) and an
+  ACP question all raise `AgentSession.needsAttention` (`NotificationKind.raisesAttention`), whatever
+  the toggles say. It draws the amber "!" badge on the tab's avatar and on the Dock icon
+  (`DockAttention`), and clears when the tab is selected or the user types or answers in it.
 - **Goal guidance is data, not a literal** — `GoalGuidance` reads
   `<supportDir>/goal-guidance.txt` (plain prose; absent or blank = the built-in), and
   `tools/list` splices it into both `set_goal` descriptions *as it answers*, so an edit lands
@@ -285,6 +321,32 @@ exactly what `commission` injected, then remove it. Use a scratch dir under your
   delivered later instead of lost, and what stops a relaunch or a `--resume` from announcing
   everything again. It is delivered **at once, busy or idle** (claude takes a mid-turn
   message); only an open dialog (claude's `"waiting"`) or a claude that is not running holds it.
+- **Weekly usage pills** — on any login whose usage endpoint reports a week (Max, Team, …), the
+  status bar's right end shows the weekly pace (five chevrons, `UsagePace`) and the percent used,
+  for the **tab's own Claude profile**. The data decides, never the plan (`rateLimitTier` is only
+  the tooltip's plan name). `UsageService` (App, its own 1 s timer, started by
+  `AppModel.start()` before any probe branches off) polls once per distinct profile with an open
+  Claude tab (launch, a new profile, every 5 min). It reads that profile's Keychain login with
+  `/usr/bin/security` (service `ClaudeCredential.keychainService` — Claude Code's sha256 of the
+  `CLAUDE_CONFIG_DIR` that `SessionManager.claudeConfigDir(profile:)` makes, so launch and read
+  never diverge) and, for any login with an access token, `GET /api/oauth/usage`
+  (`UsagePoller.poll`): 200 with a `seven_day` that parses reads; 200 with no `seven_day` (a plan
+  without a weekly limit) hides both pills; 401/403/no answer fails; no login hides and asks
+  nothing. A profile's pills stay hidden until its first good read (`UsageMonitor.record`): before
+  the first poll lands, and through failures before any read, so a plan without usage data or a
+  flaky first poll never draws "Usage unavailable". After a read, a failure shows unknown (a
+  401/403 tooltip says the sign-in expired: claude renews the token only while it runs), and a
+  reading over 30 min old is unknown, never an old level. Shells, ACP and custom-model tabs bill no plan (`billsClaudePlan`). Test and probe
+  launches (`-uiTestClaudeHome`, a test executable, an isolated `ADMIRAL_SUPPORT_DIR`) read no real
+  login (`UsagePoller.readsRealLogins`); `ADMIRAL_USAGE_LIVE=1` opts an isolated dev build back in.
+- **Status bar stays one line** — `StatusBarRow` (a `Layout`) fits the bar with `StatusBarFit`
+  (Core): left chips are cut to ~20 characters first, then the right end steps down (pace words,
+  percent pill, PR status chips folded to `PR #n`; the percent never returns over a folded PR),
+  then the left chips are cut further, to `cutFloor` (icon + ~4 characters), and under that drawn
+  as their icon alone (value in the tooltip). A word of 8 characters or fewer is never cut. The
+  checklist count is never cut. The narrowest bar is ~426 pt (minimum window, sidebar expanded,
+  Footprint open); the profiles probe asserts no overflow there, and drives the folded chip's
+  merge confirm (open, then Esc).
 - **How Admiral's messages arrive** — PR watch and the watchdog go through
   `SessionManager.deliver`: a tab launched with Settings → Sessions "Messages from Admiral" on
   (default) carries `crossSessionInbound: "accept"` in its `--settings` file
@@ -479,6 +541,38 @@ exactly what `commission` injected, then remove it. Use a scratch dir under your
   atomic-append touched log). A golden that cannot fail is worse than no golden — and verify the
   mutation actually *compiled*, because a build failure produces no test output and looks
   exactly like a pass.
+
+## UI quality — professional, never "it works"
+
+Every screen ships at the polish of macOS System Settings. The maintainer rejects UI that only puts the
+controls on the page. A Settings pane that stacks a text field over a checkbox and a few
+buttons is not done.
+
+- **Shape:** a list of the things on the left or top, and a detail panel for the selected one.
+  Group rows in bordered, inset lists with dividers and `+`/`−` controls in the list footer,
+  as System Settings does. Don't stack loose cards.
+- **State, not just knobs:** show what is true right now. That means who an account is signed
+  in as, how many folders a rule allows, and whether something is on. Every list needs an
+  empty state that says what to do next.
+- **Hierarchy:** one title per panel, labelled rows with values aligned in a column, secondary
+  text in `Theme.secondaryText`, and monospaced type only for paths and commands. Put
+  destructive actions last, behind a confirmation (`ConfirmDeleteSheet`).
+- **Reuse before inventing:** `SettingsCard`, `sheetCard()`, `ConfirmDeleteSheet`,
+  `Theme.rowSelection`/`chipBackground`, and the Agents pane's list-plus-form are the house
+  style.
+- **Every entry point:** a new per-tab option appears wherever a tab is made. That covers the
+  New form (always visible, defaulted, not hidden until data exists), schedules, MCP
+  `commission`, restore, reload and fork.
+- **Look before you say done:** render every new or changed surface with a probe, in dark and
+  light, and open the PNGs. Fix spacing, alignment and truncation before you report.
+- **Always run `build-review-fix`:** every change to the App's UI goes through the
+  `.claude/workflows/build-review-fix.js` workflow before it is called done or released. Asking
+  for a UI change is the opt-in to run it. It builds the change, renders every affected area
+  with the isolated probes, and loops a UX reviewer, a flow reviewer and an engineering reviewer
+  with a fixer until all three approve. Run it in a worktree and push only after it approves:
+  `Workflow({name: "build-review-fix", args: {worktree: "<abs path>", task: "<the change>",
+  areas: [<the areas it touches>]}})`. Omit `task` to audit the whole app. A run that ends
+  unapproved is not done: report what is still open.
 
 ## Code design review (practice)
 

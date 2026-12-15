@@ -12,8 +12,17 @@ public final class SessionManager: ObservableObject {
     @Published public var selectedID: UUID? {
         didSet {
             guard let id = selectedID else { return }
-            update(id) { if $0.hasUnseenWork { $0.hasUnseenWork = false } }
+            update(id) {
+                if $0.hasUnseenWork { $0.hasUnseenWork = false }
+                if $0.needsAttention { $0.needsAttention = false }
+            }
         }
+    }
+
+    /// The tab asked for the user (`notify`, an AskUserQuestion): flag it until the user
+    /// selects it or answers it.
+    public func raiseAttention(_ id: UUID) {
+        update(id) { if !$0.needsAttention { $0.needsAttention = true } }
     }
     @Published public private(set) var conversations: [UUID: Conversation] = [:]
     /// Each session's chat (its ledger, folded) — what the Chat view draws.
@@ -75,6 +84,13 @@ public final class SessionManager: ObservableObject {
     private var backfilledIDs: Set<UUID> = []
     private let host: TerminalHost
     public let claudeHome: URL
+    /// Settings → Profiles. Consulted at every commission so a profile's folder restriction
+    /// holds on every path into a tab (New form, restore, reload, fork). Nil = no restrictions.
+    public var claudeProfileStore: ClaudeProfileStore?
+    /// Settings → Workspaces. Consulted at every commission: a claude tab opened in a trusted
+    /// workspace's folder is marked trusted in its profile's `.claude.json` before spawn.
+    /// Nil = no workspaces (tests, direct spawns): nothing is marked.
+    public var workspaceStore: WorkspaceStore?
     private let executablePath: String
     /// Environment entries injected into every spawned agent (notably a full PATH, so
     /// a Finder-launched app's node-based `claude` can find `node` and its tools).
@@ -220,6 +236,30 @@ public final class SessionManager: ObservableObject {
         FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".claude")
     }
 
+    /// The claude config dir behind a Claude account profile: `claudeHome` for the default
+    /// (nil), else that profile's `CLAUDE_CONFIG_DIR`. Its `sessions/` holds the tab's pid file
+    /// (status, messaging socket); its `projects/` its transcript.
+    public func claudeHome(profile: String?) -> URL {
+        profile.map { ClaudeProfiles.configDir(slug: $0, defaultHome: claudeHome) } ?? claudeHome
+    }
+
+    public func claudeHome(for session: AgentSession) -> URL { claudeHome(profile: session.claudeProfile) }
+
+    /// The `CLAUDE_CONFIG_DIR` a tab on `profile` is launched with: nil for the default profile
+    /// (claude reads `~/.claude`), else the profile's dir. The one place that string is made —
+    /// claude names the profile's Keychain login after it (`ClaudeCredential.keychainService`),
+    /// so the launch and the usage read must agree byte for byte.
+    nonisolated public func claudeConfigDir(profile: String?) -> String? {
+        profile.map { ClaudeProfiles.configDir(slug: $0, defaultHome: claudeHome).path }
+    }
+
+    /// Every config dir an open tab's claude writes its session file into — the default one
+    /// always, plus each profile in use.
+    var sessionFileHomes: [URL] {
+        let profiles = Set(sessions.compactMap(\.claudeProfile)).sorted()
+        return [claudeHome] + profiles.map { claudeHome(profile: $0) }
+    }
+
     public var selectedSession: AgentSession? {
         guard let id = selectedID else { return nil }
         return sessions.first { $0.id == id }
@@ -235,7 +275,7 @@ public final class SessionManager: ObservableObject {
     public func handle(for id: UUID) -> TerminalHandle? { (drivers[id] as? PTYSessionDriver)?.handle }
 
     /// A PTY tab's driver. It reads the tab's record and `sendPeerMessage` at delivery time.
-    private func ptyDriver(_ id: UUID, handle: TerminalHandle) -> PTYSessionDriver {
+    private func ptyDriver(_ id: UUID, handle: TerminalHandle, claudeHome: URL) -> PTYSessionDriver {
         PTYSessionDriver(
             host: host, handle: handle, claudeHome: claudeHome,
             session: { [weak self] in self?.sessions.first { $0.id == id } },
@@ -333,7 +373,8 @@ public final class SessionManager: ObservableObject {
     ///   flag, so claude's own defaults decide. Only a managed claude session can carry them.
     /// - `clientTools`: an API tool tab. Before spawn, the absolute cwd is marked trusted
     ///   in `~/.claude.json` so Claude Code does not block on the workspace trust dialog.
-    ///   Nil (every other tab) does not touch that file.
+    ///   Nil (every other tab) does not touch that file, unless `cwd` is a trusted saved
+    ///   workspace's folder (`marksFolderTrusted`) — then the tab's profile's file is marked.
     @discardableResult
     public func commission(
         callsign: String, cwd: String, agentType: AgentType? = nil,
@@ -341,7 +382,8 @@ public final class SessionManager: ObservableObject {
         teamName: String? = nil, scratch: Bool = false,
         provider: CCSwitchProvider? = nil,
         model: String? = nil, effort: String? = nil,
-        clientTools: [ClientToolSpec]? = nil
+        clientTools: [ClientToolSpec]? = nil,
+        claudeProfile: String? = nil
     ) -> AgentSession {
         // Fall back to the manager's configured recipe (matches `executablePath`). The
         // provider is consulted fresh so launch-options edits reach the next commission.
@@ -350,9 +392,18 @@ public final class SessionManager: ObservableObject {
         // effort that is not what it claims (a restored record, a runs.jsonl entry, a schedule
         // file) is refused: nothing is spawned, and the returned session carries no claude
         // session id and is never added — callers already treat that as "no tab started".
-        guard Self.launchValuesValid(sessionID: sessionID, model: model, effort: effort) else {
+        // A profile that is not a slug is refused the same way: it becomes a path.
+        guard Self.launchValuesValid(sessionID: sessionID, model: model, effort: effort),
+              claudeProfile.map({ ClaudeProfiles.isValidSlug($0) }) ?? true else {
             return AgentSession(callsign: callsign, agentType: agentType, cwd: cwd, status: .shell)
         }
+        // A profile restricted to some folders opens nowhere else — not on restore, reload or
+        // fork either, so a folder taken off the list stops its tabs coming back there.
+        if let slug = claudeProfile, let refusal = claudeProfileStore?.profile(slug)?.refusal(cwd: cwd) {
+            NSLog("Admiral commission refused for %@: %@", callsign, refusal)
+            return AgentSession(callsign: callsign, agentType: agentType, cwd: cwd, status: .shell)
+        }
+        let home = claudeHome(profile: claudeProfile)
         let sessionID = sessionID ?? UUID().uuidString.lowercased()
         let managesSessionID = agentType.defaultArgs.contains { $0.contains(Self.sessionIDPlaceholder) }
         // claude is launched plainly — `team` is a bridge/Admiral-level label only (used
@@ -392,6 +443,8 @@ public final class SessionManager: ObservableObject {
             avatarSymbol: appearance.symbol,
             scratch: scratch
         )
+        session.claudeProfile = claudeProfile
+        session.neverSleeps = appearance.neverSleeps == true
         // Restore this session's touched-repo footprint (managed sessions only) so a resumed
         // session shows the repos it had written to, not an empty panel.
         if managesSessionID {
@@ -432,6 +485,9 @@ public final class SessionManager: ObservableObject {
         // any UTF-8 locale already in the environment.
         if Self.needsUTF8Locale(env) { env["LANG"] = Self.preferredUTF8Locale }
         for (key, value) in environmentOverrides { env[key] = value }
+        // A Claude account profile is its config dir: claude reads its login, sessions/ and
+        // .claude.json from there. The default profile sets nothing, exactly as before.
+        if let configDir = claudeConfigDir(profile: claudeProfile) { env["CLAUDE_CONFIG_DIR"] = configDir }
         // Color killers often ride in from whatever launched the GUI app (Cursor, a shell
         // with NO_COLOR=1, CI wrappers). chalk / Claude Code treat NO_COLOR or FORCE_COLOR=0
         // as "emit no SGR" — near black-and-white TUI — even when COLORTERM=truecolor is set.
@@ -536,15 +592,16 @@ public final class SessionManager: ObservableObject {
             args[args.count - 1] += " --plugin-dir \(ShellQuote.single(modDir))"
         }
 
-        // API tool tab only. Claude Code shows the workspace trust dialog before it
-        // writes a session file or starts MCP, and that dialog hangs /v1/messages
-        // until turnTimeout. The HTTP client's admiral_cwd is an explicit trust
-        // signal for this folder for this session, so the flag is on disk before
-        // spawn. A normal commission (fleet tabs, the New form) does not write it.
-        // A corrupt config is left untouched and the spawn still happens.
-        if clientTools != nil {
+        // Claude Code shows the workspace trust dialog before it writes a session file or
+        // starts MCP. Two things say this folder is trusted, and then the flag is on disk
+        // before spawn, in the .claude.json of the profile the tab runs under: an API tool
+        // tab (the dialog would hang /v1/messages until turnTimeout; the HTTP client's
+        // admiral_cwd is the trust signal), and a claude tab in a saved workspace's folder
+        // with Trust in Claude Code on. Any other commission does not write it. A corrupt
+        // config is left untouched and the spawn still happens.
+        if marksFolderTrusted(cwd: cwd, managed: managesSessionID, clientTools: clientTools != nil) {
             ClaudeProjectTrust.ensureAccepted(
-                cwd: cwd, claudeConfigURL: ClaudeProjectTrust.configURL(claudeHome: claudeHome))
+                cwd: cwd, claudeConfigURL: ClaudeProfiles.globalConfigURL(slug: claudeProfile, defaultHome: claudeHome))
         }
 
         let id = session.id
@@ -558,7 +615,7 @@ public final class SessionManager: ObservableObject {
             }
         )
         session.claudePID = handle.pid
-        drivers[id] = ptyDriver(id, handle: handle)
+        drivers[id] = ptyDriver(id, handle: handle, claudeHome: home)
         sessions.append(session)
         syncRedactionFlags()
         // A scratch tab must not yank focus from whatever the user is doing (the New form
@@ -574,6 +631,13 @@ public final class SessionManager: ObservableObject {
             await MainActor.run { self?.update(id) { $0.gitBranch = branch } }
         }
         return session
+    }
+
+    /// Whether a commission in `cwd` marks the folder trusted for claude: always for an API tool
+    /// tab; for any other claude tab only when `cwd` is a saved workspace's folder with Trust in
+    /// Claude Code on. A shell (`managed` false) never — it has no claude to ask.
+    func marksFolderTrusted(cwd: String, managed: Bool, clientTools: Bool) -> Bool {
+        clientTools || (managed && workspaceStore?.trusts(cwd: cwd) == true)
     }
 
     /// A tab's name from what the caller passed: sanitized, else the working-dir folder, else a
@@ -600,9 +664,11 @@ public final class SessionManager: ObservableObject {
     private func forkPTY(_ source: AgentSession) {
         let id = source.id
         guard let sourceSID = source.claudeSessionID,
-              hasTranscript(sessionID: sourceSID, cwd: source.cwd) else { return }
+              hasTranscript(sessionID: sourceSID, cwd: source.cwd, profile: source.claudeProfile) else { return }
         let newID = UUID().uuidString.lowercased()
-        let cwd = source.cwd, home = claudeHome, callsign = source.callsign
+        let cwd = source.cwd, home = claudeHome(for: source), callsign = source.callsign
+        // ...and on the same account: the clone sits in that profile's projects/.
+        let profile = source.claudeProfile
         let title = source.displayTitle, color = source.avatarColorHex, symbol = source.avatarSymbol
         // A fork of a Kimi tab is a Kimi tab: the clone continues the same conversation, so it
         // must continue it on the same endpoint.
@@ -614,7 +680,8 @@ public final class SessionManager: ObservableObject {
                 guard let self else { return }
                 let fork = self.commission(
                     callsign: callsign, cwd: cwd, sessionID: newID, resume: true,
-                    provider: sourceProvider)
+                    provider: sourceProvider, claudeProfile: profile)
+                guard fork.claudeSessionID != nil else { return }  // refused: no tab to settle
                 self.settleFork(fork.id, of: id, title: title, color: color, symbol: symbol)
             }
         }
@@ -643,7 +710,7 @@ public final class SessionManager: ObservableObject {
 
     /// Register a session created elsewhere (tests / future adoption).
     public func register(_ session: AgentSession, handle: TerminalHandle? = nil) {
-        if let handle { drivers[session.id] = ptyDriver(session.id, handle: handle) }
+        if let handle { drivers[session.id] = ptyDriver(session.id, handle: handle, claudeHome: claudeHome(for: session)) }
         sessions.append(session)
         if selectedID == nil { selectedID = session.id }
     }
@@ -653,8 +720,8 @@ public final class SessionManager: ObservableObject {
 
     /// Whether claude has written a transcript for this session id in `cwd` — i.e. it can
     /// be `--resume`d. False for an empty session that never had a turn (recreate fresh).
-    public func hasTranscript(sessionID: String, cwd: String) -> Bool {
-        let path = claudeHome.appendingPathComponent("projects")
+    public func hasTranscript(sessionID: String, cwd: String, profile: String? = nil) -> Bool {
+        let path = claudeHome(profile: profile).appendingPathComponent("projects")
             .appendingPathComponent(TranscriptLocator.encodeProjectDir(cwd))
             .appendingPathComponent("\(sessionID).jsonl")
         return FileManager.default.fileExists(atPath: path.path)
@@ -745,14 +812,20 @@ public final class SessionManager: ObservableObject {
         let relaunch: () -> AgentSession
         switch old.backend {
         case .pty:
+            // A profile whose folder rule no longer covers this tab would refuse the relaunch:
+            // leave it running rather than kill it for nothing.
+            if let slug = old.claudeProfile, claudeProfileStore?.profile(slug)?.refusal(cwd: old.cwd) != nil {
+                return nil
+            }
             relaunch = { [unowned self] in
                 // Resuming if a transcript exists (else recreate fresh at that id — the same
                 // rule launch-time restore uses). commission restores the saved
                 // appearance/team/footprint and re-injects the hook settings + bridge MCP + --name.
                 commission(
                     callsign: old.callsign, cwd: old.cwd, agentType: old.agentType,
-                    sessionID: sid, resume: hasTranscript(sessionID: sid, cwd: old.cwd),
-                    teamName: old.teamName, scratch: old.scratch, provider: provider(for: old))
+                    sessionID: sid, resume: hasTranscript(sessionID: sid, cwd: old.cwd, profile: old.claudeProfile),
+                    teamName: old.teamName, scratch: old.scratch, provider: provider(for: old),
+                    claudeProfile: old.claudeProfile)
             }
         case let .acp(agentName):
             guard let agent = acpAgent(named: agentName) else { return nil }
@@ -838,6 +911,92 @@ public final class SessionManager: ObservableObject {
         }
     }
 
+    /// Seconds a tab may sit inactive before `sleepIdleTabs` puts it to sleep. Re-read at every
+    /// sweep, so a Settings → Sessions edit applies live; the app sets it from the setting.
+    public var sleepThresholdProvider: () -> TimeInterval = {
+        TabSleepPolicy.threshold(hours: Double(TabSleepPolicy.defaultHours))
+    }
+
+    /// Put to sleep every tab `TabSleepPolicy` picks (inactive for the threshold, not working,
+    /// not waiting on the user, no open goals). Called on the app tick; `now` is injectable.
+    public func sleepIdleTabs(now: Date = Date()) {
+        let goals = GoalsStore(base: supportDir)
+        let withOpenGoals = Set(sessions.filter { s in
+            guard TabSleepPolicy.canSleep(s), let sid = s.claudeSessionID else { return false }
+            return goals.goals(forSession: sid)?.outstanding.isEmpty == false
+        }.map(\.id))
+        for id in TabSleepPolicy.sleepable(
+            sessions: sessions, selectedID: selectedID, withOpenGoals: withOpenGoals,
+            now: now, threshold: sleepThresholdProvider()
+        ) {
+            sleep(id)
+        }
+    }
+
+    /// Stop a tab's claude (its whole process group) and mark it asleep. The tab keeps its slot,
+    /// name, look, chat and every persisted store; the restore record says asleep, so a
+    /// relaunch brings it back asleep instead of spawning it.
+    public func sleep(_ id: UUID) {
+        guard let s = sessions.first(where: { $0.id == id }), TabSleepPolicy.canSleep(s), !s.asleep,
+              !s.neverSleeps else { return }
+        drivers[id]?.terminate()
+        drivers[id] = nil
+        claudePIDResolved.remove(id)
+        update(id) {
+            $0.asleep = true
+            $0.status = .shell
+            $0.claudePID = nil
+        }
+        if let slept = sessions.first(where: { $0.id == id }) { persistRecord(of: slept) }
+    }
+
+    /// Wake a sleeping tab: relaunch its claude with `--resume` at the same session id, in the
+    /// same slot (`reload`). Returns the awake tab, or nil when it was not asleep or could not
+    /// relaunch (its profile no longer allows the folder) — then it stays asleep.
+    @discardableResult
+    public func awake(_ id: UUID) -> AgentSession? {
+        guard sessions.first(where: { $0.id == id })?.asleep == true else { return nil }
+        guard let fresh = reload(id) else { return nil }
+        update(fresh.id) { $0.lastActivityAt = Date() }
+        return fresh
+    }
+
+    /// Right-click → Never Sleep / Allow Sleep. On: the sleep sweep and the restart overdue
+    /// check skip the tab, and one that is asleep wakes now. Saved with the tab's look, so a
+    /// restart, reload or wake keeps it. Only for a tab that can sleep at all.
+    public func setNeverSleeps(_ id: UUID, _ on: Bool) {
+        guard let s = sessions.first(where: { $0.id == id }), TabSleepPolicy.canSleep(s),
+              s.neverSleeps != on else { return }
+        var target = id
+        if on, s.asleep {
+            guard let woke = awake(id) else { return }
+            target = woke.id
+        }
+        update(target) { $0.neverSleeps = on }
+        persistAppearance(target)
+    }
+
+    /// Bring back a tab that was asleep at quit, still asleep: no process, its saved look, and
+    /// the same restore record. `agentType` is the recipe `awake` will relaunch it with.
+    @discardableResult
+    public func restoreAsleep(_ record: OpenSessionRecord, agentType: AgentType) -> AgentSession {
+        let appearance = appearanceStore.appearance(forSession: record.sessionID)
+        let teamName = record.teamName?.trimmingCharacters(in: .whitespaces)
+        var session = AgentSession(
+            callsign: Self.resolvedCallsign(record.callsign, cwd: record.cwd), agentType: agentType,
+            cwd: record.cwd, teamName: (teamName?.isEmpty ?? true) ? nil : teamName,
+            claudeSessionID: record.sessionID, status: .shell,
+            customName: appearance.name, avatarColorHex: appearance.colorHex,
+            avatarSymbol: appearance.symbol, providerID: record.providerID)
+        session.claudeProfile = record.claudeProfile
+        session.neverSleeps = appearance.neverSleeps == true
+        session.asleep = true
+        session.touchedRepos = touchedReposStore.repos(forSession: record.sessionID)
+        install(session, driver: nil)
+        persistRecord(of: session)   // one restored asleep for being overdue is now saved asleep
+        return session
+    }
+
     /// Reorder: move a session to just before another (drag-to-reorder in the list).
     /// Persists the new order so it survives relaunch.
     public func move(_ id: UUID, before targetID: UUID) {
@@ -900,10 +1059,11 @@ public final class SessionManager: ObservableObject {
     /// reconciles it. A retry queue would only make that race noisier.
     private func pushName(_ name: String, to session: AgentSession) {
         guard let sid = session.claudeSessionID,
-              let file = ClaudeSessionFile.all(claudeHome: claudeHome)
+              case let home = claudeHome(for: session),
+              let file = ClaudeSessionFile.all(claudeHome: home)
                   .first(where: { $0.sessionId == sid && $0.isAddressable })
         else { return }
-        try? ClaudeMessagingSocket.rename(name, on: file, claudeHome: claudeHome)
+        try? ClaudeMessagingSocket.rename(name, on: file, claudeHome: home)
     }
 
     /// Set the avatar's color (`#RRGGBB`) and/or SF Symbol; nil clears that override.
@@ -934,6 +1094,8 @@ public final class SessionManager: ObservableObject {
         var record = OpenSessionRecord(
             cwd: s.cwd, sessionID: sid, callsign: s.callsign, teamName: s.teamName,
             providerID: s.providerID, agentTypeID: s.agentType.id)
+        record.claudeProfile = s.claudeProfile
+        record.asleep = s.asleep ? true : nil
         if case let .acp(agentName) = s.backend {
             guard let acpSessionID = s.acpSessionID else { return }
             record.acpAgentName = agentName
@@ -947,7 +1109,8 @@ public final class SessionManager: ObservableObject {
         // register()-ed test sessions that never got a persistent id.
         guard let s = sessions.first(where: { $0.id == id }), let sid = s.claudeSessionID else { return }
         appearanceStore.setAppearance(
-            SessionAppearance(name: s.customName, colorHex: s.avatarColorHex, symbol: s.avatarSymbol),
+            SessionAppearance(name: s.customName, colorHex: s.avatarColorHex, symbol: s.avatarSymbol,
+                              neverSleeps: s.neverSleeps),
             forSession: sid
         )
     }
@@ -1021,7 +1184,7 @@ public final class SessionManager: ObservableObject {
     @discardableResult
     public func sendTyped(_ id: UUID, text: String) -> Bool {
         guard let driver = drivers[id] else { return false }
-        update(id) { $0.lastActivityAt = Date() }
+        update(id) { $0.lastActivityAt = Date(); $0.needsAttention = false }
         return driver.submitTyped(Self.typedText(text))
     }
 
@@ -1030,7 +1193,7 @@ public final class SessionManager: ObservableObject {
     @discardableResult
     public func answerAsk(_ id: UUID, questions: [AskQuestion], answers: [String]) -> Bool {
         guard let driver = drivers[id] else { return false }
-        update(id) { $0.lastActivityAt = Date() }
+        update(id) { $0.lastActivityAt = Date(); $0.needsAttention = false }
         // Recorded BEFORE the driver: an ACP answer surfaces the agent's next question at once,
         // and this record must close the card it answers, not that one.
         if let sid = sessions.first(where: { $0.id == id })?.claudeSessionID {
@@ -1047,6 +1210,7 @@ public final class SessionManager: ObservableObject {
     /// request was resolved); otherwise the card is closed here, so it does not reopen.
     public func cancelAsk(_ id: UUID) {
         guard let driver = drivers[id] else { return }
+        update(id) { $0.needsAttention = false }
         if !driver.cancelQuestion(), let sid = sessions.first(where: { $0.id == id })?.claudeSessionID {
             ChatLedger.append(ChatEvent(ts: Self.acpChatTimestamp(), kind: .resolved), base: supportDir, session: sid)
         }
@@ -1189,7 +1353,7 @@ public final class SessionManager: ObservableObject {
         // known session id, that means the exact `<sid>.jsonl` — so a creation-date
         // fallback (used before that file appears) UPGRADES to it. Otherwise, resolve once.
         if let spawnedSid = session.claudeSessionID, session.spawnedAt != nil {
-            let exact = claudeHome.appendingPathComponent("projects")
+            let exact = claudeHome(for: session).appendingPathComponent("projects")
                 .appendingPathComponent(TranscriptLocator.encodeProjectDir(session.cwd))
                 .appendingPathComponent("\(spawnedSid).jsonl").path
             guard session.transcriptPath != exact else { return }
@@ -1200,7 +1364,7 @@ public final class SessionManager: ObservableObject {
         // thread — they froze the UI every tick. Resolve off-main, then hop back.
         resolvingIDs.insert(id)
         let cwd = session.cwd
-        let home = claudeHome
+        let home = claudeHome(for: session)
         let sessionID = session.claudeSessionID
         let spawnedAt = session.spawnedAt
         let isOwnSpawn = spawnedAt != nil
@@ -1370,21 +1534,25 @@ public final class SessionManager: ObservableObject {
     /// (no sessionId) fall back to the pid file.
     public func refreshStatuses() {
         var bySession: [String: ClaudeSessionFile] = [:]
-        for f in ClaudeSessionFile.all(claudeHome: claudeHome) {
+        // Each profile's claude writes its session file in its own config dir.
+        for f in sessionFileHomes.flatMap({ ClaudeSessionFile.all(claudeHome: $0) }) {
             guard let sid = f.sessionId else { continue }
             if let cur = bySession[sid], (cur.updatedAt ?? 0) >= (f.updatedAt ?? 0) { continue }
             bySession[sid] = f
         }
-        for session in sessions where session.backend.readsClaudeFiles {
+        // A sleeping tab has no claude: a session file it left behind must not wake its status.
+        for session in sessions where session.backend.readsClaudeFiles && !session.asleep {
             let status: String?
             if let sid = session.claudeSessionID, let file = bySession[sid] {
                 status = file.status
-                // `updatedAt` advancing = claude produced output or changed state.
-                // Stamp it as activity for the scratch-tab idle clock.
+                // `updatedAt` advancing while claude works (or as a turn ends) is activity, for
+                // the scratch-tab and sleep idle clocks. A write while idle is not: claude writes
+                // its file once as it starts, and counting that reset every restored tab's clock.
                 if let updated = file.updatedAt, updated != session.lastFileUpdatedAt {
+                    let working = Self.countsAsActivity(fileStatus: file.status, was: session.status)
                     update(session.id) {
                         $0.lastFileUpdatedAt = updated
-                        $0.lastActivityAt = Date()
+                        if working { $0.lastActivityAt = Date() }
                     }
                 }
                 // Claude renamed itself (`/rename`, or a peer's control frame). The registry
@@ -1394,13 +1562,51 @@ public final class SessionManager: ObservableObject {
                     adoptName(session.id, claudeName)
                 }
             } else if let pid = session.claudePID,
-                      let file = ClaudeSessionFile.read(pid: pid, claudeHome: claudeHome) {
+                      let file = ClaudeSessionFile.read(pid: pid, claudeHome: claudeHome(for: session)) {
                 status = file.status
             } else {
                 status = nil
             }
             guard let status else { continue }
             applyStatus(SessionStatus(raw: status), to: session.id)
+        }
+    }
+
+    /// Whether a session-file write is activity: anything but an idle write, or the idle write
+    /// that ends a turn (the tab was busy). Claude's startup write after a launch or resume is
+    /// idle with no turn before it, so it leaves the idle clock alone.
+    nonisolated static func countsAsActivity(fileStatus: String?, was: SessionStatus) -> Bool {
+        fileStatus != "idle" || was == .busy
+    }
+
+    /// When this session's transcript was last written — its last real activity, read before a
+    /// restore spawns anything. Nil when it has none (a session that never had a turn).
+    public func transcriptModified(sessionID: String, cwd: String, profile: String? = nil) -> Date? {
+        let path = claudeHome(profile: profile).appendingPathComponent("projects")
+            .appendingPathComponent(TranscriptLocator.encodeProjectDir(cwd))
+            .appendingPathComponent("\(sessionID).jsonl")
+        return (try? FileManager.default.attributesOfItem(atPath: path.path))?[.modificationDate] as? Date
+    }
+
+    /// How a saved tab comes back across a restart: its last real activity (the transcript's
+    /// last write, for `seedActivity`), and whether it comes back asleep — it was asleep at quit,
+    /// or it has been inactive past the sleep threshold, so no claude is started only to be
+    /// stopped a tick later. Bash tabs never sleep and carry no stamp.
+    public func restoreSleepPlan(for record: OpenSessionRecord, now: Date = Date()) -> (lastActivity: Date?, asleep: Bool) {
+        guard !record.isBash, record.acpAgentName == nil else { return (nil, false) }
+        let last = transcriptModified(sessionID: record.sessionID, cwd: record.cwd, profile: record.claudeProfile)
+        // A never-sleeps tab comes back awake however long it sat, even from a record saved asleep.
+        if appearanceStore.appearance(forSession: record.sessionID).neverSleeps == true { return (last, false) }
+        let overdue = last.map { now.timeIntervalSince($0) >= sleepThresholdProvider() } ?? false
+        return (last, record.asleep == true || overdue)
+    }
+
+    /// Carry a restored tab's idle clock over the restart: its last activity is `date` (from
+    /// `transcriptModified`), not the launch. Never moves the clock forward past what it has.
+    public func seedActivity(_ id: UUID, at date: Date?) {
+        guard let date else { return }
+        update(id) { s in
+            if s.lastActivityAt.map({ $0 < date }) ?? true { s.lastActivityAt = date }
         }
     }
 
@@ -1416,6 +1622,27 @@ public final class SessionManager: ObservableObject {
             }
             s.status = new
         }
+    }
+
+    /// How a message to a woken tab waits for its claude and confirms it landed (`TabRun`).
+    public var wakeDeliveryConfig = TabRun.Config()
+    /// The latest wake delivery, so tests can await it.
+    public private(set) var lastWakeDelivery: Task<Bool, Never>?
+
+    /// Wake a sleeping tab to deliver `prompt` (a hail, an inject): Awake now, then type the
+    /// prompt once the resumed claude has booted, re-typing until its transcript shows it —
+    /// keys typed into a claude still starting are dropped (`TabRun.deliver`). Returns the woken
+    /// tab, or nil when it was not asleep or could not wake — then nothing is sent.
+    @discardableResult
+    public func wake(_ id: UUID, toDeliver prompt: TerminalPrompt) -> AgentSession? {
+        guard let woke = awake(id) else { return nil }
+        let path = transcriptPath(tabID: woke.id) ?? ""
+        let baseline = (try? Data(contentsOf: URL(fileURLWithPath: path))).map { TurnCapture.userTexts(in: $0).count } ?? 0
+        let run = TabRun(backend: self, config: wakeDeliveryConfig)
+        lastWakeDelivery = Task { @MainActor in
+            await run.deliver(prompt.text, tabID: woke.id, path: path, baselineUserCount: baseline)
+        }
+        return woke
     }
 
     /// Re-resolve a session's current git branch — for the session cwd AND every repo in its
