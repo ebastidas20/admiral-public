@@ -290,8 +290,13 @@ exactly what `commission` injected, then remove it. Use a scratch dir under your
   `AttentionInstructions`, tell every session to call it whenever it needs the user's input),
   the built-in AskUserQuestion (via the hook's `notify`), the chat mirror (`notifyAsking`) and an
   ACP question all raise `AgentSession.needsAttention` (`NotificationKind.raisesAttention`), whatever
-  the toggles say. It draws the amber "!" badge on the tab's avatar and on the Dock icon
-  (`DockAttention`), and clears when the tab is selected or the user types or answers in it.
+  the toggles say. It draws the amber "!" badge on the tab's avatar and, on the Dock icon, the
+  number of tabs that need the user (`DockAttention`), and clears when the tab is selected or the
+  user types or answers in it. Settings → Notifications "Notify with" (`NotificationStyle`,
+  `admiral.notify.style`: banners / badge / both, default both; Off is the master switch) picks the
+  channels: banners, and/or the badge — with the badge on, any notification that passes the gate
+  also raises the flag (`NotificationService.onAttention`) unless that tab is being viewed. The flag
+  is always kept (tab sleep reads it); only drawing it obeys the setting (`NotificationStyle.badgeShown`).
 - **Goal guidance is data, not a literal** — `GoalGuidance` reads
   `<supportDir>/goal-guidance.txt` (plain prose; absent or blank = the built-in), and
   `tools/list` splices it into both `set_goal` descriptions *as it answers*, so an edit lands

@@ -16,20 +16,23 @@ struct NotificationsSettingsView: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 20) {
                 SettingsCard("Notifications",
-                             "Master switch for every native notification Admiral posts to "
-                                + "Notification Center — terminal, hook, `notify` tool, "
-                                + "watchdog and goals nudges. Clicking one focuses that "
-                                + "session. Requires Admiral to have notification permission "
-                                + "in System Settings. Existing tabs pick up hook changes "
-                                + "when restarted.") {
-                    Toggle("Notifications", isOn: $model.notificationsEnabled)
-                        .toggleStyle(.switch)
-                        .accessibilityIdentifier("settings-notifications-toggle")
+                             "How Admiral tells you a tab needs you. Banners are macOS "
+                                + "notifications (they need Admiral's notification permission in "
+                                + "System Settings); clicking one focuses that tab. Badge is the "
+                                + "amber \"!\" on the tab and, on the Dock icon, the number of tabs "
+                                + "that need you; it clears when you select the tab or type in it. "
+                                + "Off posts nothing. Existing tabs pick up hook changes when "
+                                + "restarted.") {
+                    Picker("Notify with", selection: $model.notifyChoice) {
+                        ForEach(AppModel.NotifyChoice.allCases) { Text($0.label).tag($0) }
+                    }
+                    .pickerStyle(.radioGroup)
+                    .accessibilityIdentifier("settings-notifications-style")
                 }
                 SettingsCard("What to notify about",
                              "A question always notifies. Permission/input and terminal "
                                 + "notifications are skipped while Admiral is frontmost and that "
-                                + "tab is selected. All are off when the master switch is.") {
+                                + "tab is selected. All are off when Notify with is Off.") {
                     VStack(alignment: .leading, spacing: 8) {
                         Toggle("Claude asks a question (AskUserQuestion)", isOn: $question)
                             .accessibilityIdentifier("settings-notify-question")

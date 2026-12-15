@@ -258,8 +258,41 @@ final class AppModel: ObservableObject {
     /// Persisted; default on.
     @Published var notificationsEnabled: Bool =
         UserDefaults.standard.object(forKey: NotificationPolicy.masterKey) as? Bool ?? true {
-        didSet { UserDefaults.standard.set(notificationsEnabled, forKey: NotificationPolicy.masterKey) }
+        didSet {
+            UserDefaults.standard.set(notificationsEnabled, forKey: NotificationPolicy.masterKey)
+            badgeShown = NotificationStyle.badgeShown()
+        }
     }
+    /// Settings → Notifications "Notify with": Off is the master switch; the rest is the style.
+    enum NotifyChoice: String, CaseIterable, Identifiable {
+        case banners, badge, both, off
+        var id: String { rawValue }
+        var label: String {
+            switch self {
+            case .banners: "Banners"
+            case .badge: "Badge"
+            case .both: "Banners and badge"
+            case .off: "Off"
+            }
+        }
+    }
+
+    var notifyChoice: NotifyChoice {
+        get {
+            guard notificationsEnabled else { return .off }
+            return NotifyChoice(rawValue: NotificationStyle.current().rawValue) ?? .both
+        }
+        set {
+            if let style = NotificationStyle(rawValue: newValue.rawValue) {
+                UserDefaults.standard.set(style.rawValue, forKey: NotificationStyle.key)
+            }
+            notificationsEnabled = newValue != .off
+            badgeShown = NotificationStyle.badgeShown()
+        }
+    }
+    /// Is the amber "!" drawn (tab avatars, the Dock)? Published so a change in Settings
+    /// redraws the sidebar and the Dock at once.
+    @Published private(set) var badgeShown = NotificationStyle.badgeShown()
     /// Cycle auto → light → dark → auto.
     func cycleTheme() {
         switch themeMode { case .auto: themeMode = .light; case .light: themeMode = .dark; case .dark: themeMode = .auto }
@@ -984,11 +1017,13 @@ final class AppModel: ObservableObject {
         manager.objectWillChange
             .sink { [weak self] in self?.objectWillChange.send() }
             .store(in: &bag)
-        // The Dock icon carries the amber "!" while any tab needs the user.
+        // The Dock icon carries the number of tabs that need the user, unless Settings hide the badge.
         manager.$sessions
-            .map { $0.contains(where: \.needsAttention) }
+            .map { $0.filter(\.needsAttention).count }
+            .combineLatest($badgeShown)
+            .map { count, shown in shown ? count : 0 }
             .removeDuplicates()
-            .sink { DockAttention.show($0) }
+            .sink { DockAttention.show(count: $0) }
             .store(in: &bag)
         // Same for goals, which the panel draws from their file: without this a goal changed
         // from the panel's menu, or over the bridge, shows only once something else redraws.
@@ -1139,6 +1174,8 @@ final class AppModel: ObservableObject {
         notifications.onActivate = { [weak self] id in
             self?.sessions.selectedID = id
         }
+        // With the badge on, any notification that went out also flags its tab.
+        notifications.onAttention = { [weak self] id in self?.sessions.raiseAttention(id) }
         // Hook- and tool-driven notifications ride the bridge: `notify` → the one gated post.
         notifications.isViewing = { [weak self] id in
             guard let self else { return false }
