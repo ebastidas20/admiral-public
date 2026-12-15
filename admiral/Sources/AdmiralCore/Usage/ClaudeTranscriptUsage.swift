@@ -31,6 +31,15 @@ public enum ClaudeTranscriptUsage {
         return ContextUsage(used: row.input + row.cacheRead + row.cacheWrite, size: 0, model: row.model, asOf: at)
     }
 
+    /// Whether `reading` becomes the conversation's context after `previous`. Not a side-model
+    /// request: one on another model that carried under 10% of the last main reading (a Haiku
+    /// title or summary call), which says nothing about this conversation's window and would make
+    /// the chip flicker down to it.
+    public static func replaces(_ previous: ContextUsage?, with reading: ContextUsage) -> Bool {
+        guard let previous, reading.model != previous.model else { return true }
+        return reading.used * 10 >= previous.used
+    }
+
     /// One turn's requests, from its prompt to its `turn_duration` line.
     struct Turn {
         /// Each message's row by its id (a later line for the same id replaces it), in first-seen order.

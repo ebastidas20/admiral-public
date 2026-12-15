@@ -154,10 +154,13 @@ extension SessionManager {
     /// carries nothing else.
     func acpUpdate(_ id: UUID, _ event: AcpUpdate, replayed: Bool = false) {
         if case var .usage(context, weekly) = event {
-            // Stamped as it arrives, so the hover can say "as of". Each reading publishes (one per
-            // model query): the same numbers still move the time.
-            context.asOf = Date()
-            update(id) { $0.contextUsage = context }
+            // Stamped as it arrives, so the hover can say "as of"; a replay's has no time of its own.
+            let now = Date()
+            context.asOf = replayed ? .distantPast : now
+            let stored = sessions.first(where: { $0.id == id })?.contextUsage
+            if !Self.contextIsCurrent(stored, given: context, replayed: replayed, now: now) {
+                update(id) { $0.contextUsage = context }
+            }
             // A replay's rate limit is history. The agent passes a reading on only when Claude Code
             // emits a rate-limit event, which can be rare; the pills hide once it is stale.
             if !replayed, let weekly,
@@ -200,6 +203,17 @@ extension SessionManager {
             if compacted { $0.lastCompactionAt = Date() }
         }
     }
+
+    /// The stored reading already says what `reading` says: the same numbers, and — for a live
+    /// reading — a time under `contextRestamp` old. Then nothing publishes: an agent reports usage
+    /// after every model query, and the "as of" in the hover only needs to move once a minute.
+    nonisolated static func contextIsCurrent(_ stored: ContextUsage?, given reading: ContextUsage, replayed: Bool,
+                                             now: Date) -> Bool {
+        guard let stored, stored.sameReading(reading) else { return false }
+        return replayed || now.timeIntervalSince(stored.asOf) < contextRestamp
+    }
+
+    nonisolated static let contextRestamp: TimeInterval = 60
 
     /// Publishes the output buffered since the last flush, each call kept to its last 8 KB.
     func acpFlushLiveOutput(_ id: UUID) {

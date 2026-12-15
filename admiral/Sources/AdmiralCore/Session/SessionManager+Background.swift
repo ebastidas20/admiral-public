@@ -54,12 +54,12 @@ extension SessionManager {
         update(id) { $0.backgroundWork = [] }
     }
 
-    /// The tick for a tab's background work (and a PTY tab's context). ACP: lingering rows go. PTY:
-    /// the transcript is read
-    /// from where the last read stopped — off the main thread, one read in flight per tab, and
-    /// cheap when nothing was appended — and lingering rows go. A new transcript file (a resume
-    /// that moved it) starts over. Rows its claude can no longer be running — started before the
-    /// process was spawned, or open once it exited — end `stopped`. Publishes only when something changed.
+    /// The tick for a tab's background work (and a PTY tab's context). ACP: lingering rows go.
+    /// PTY: the transcript is read from where the last read stopped — off the main thread, one read
+    /// in flight per tab, and cheap when nothing was appended — and lingering rows go. A new
+    /// transcript file (a resume that moved it) starts over. Rows its claude can no longer be
+    /// running — started before the process was spawned, or open once it exited — end `stopped`.
+    /// Publishes only when something changed.
     public func refreshBackgroundWork(_ id: UUID, now: Date = Date()) {
         guard let session = sessions.first(where: { $0.id == id }) else { return }
         guard !session.backend.isACP else {

@@ -125,7 +125,10 @@ public struct TranscriptBackgroundFolder: Sendable {
         let content = (obj["message"] as? [String: Any])?["content"]
         switch obj["type"] as? String {
         case "assistant":
-            if let reading = ClaudeTranscriptUsage.context(obj) { context = reading }
+            if let reading = ClaudeTranscriptUsage.context(obj),
+               ClaudeTranscriptUsage.replaces(context, with: reading) {
+                context = reading
+            }
             for block in content as? [[String: Any]] ?? [] where block["type"] as? String == "tool_use" {
                 started(block, at: ts)
             }

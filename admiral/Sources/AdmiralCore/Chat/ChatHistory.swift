@@ -210,8 +210,10 @@ public enum ChatHistory {
         var events: [ChatEvent] = []
         /// Each open tool call's event, by its tool_use id, for its result to complete.
         var openTools: [String: Int] = [:]
-        /// A Claude transcript's turn since its prompt; nil before the first prompt read (a page
-        /// that starts mid-turn never sums part of one).
+        /// A Claude transcript's turn since its prompt; nil before the first prompt read, so a page
+        /// that starts mid-turn never sums part of one. The accepted gap: the turn that straddles a
+        /// read's first line (the live tail's, or a history page's) shows no tokens row at all —
+        /// a missing row, never a wrong one.
         var turn: ClaudeTranscriptUsage.Turn?
         for (offset, line) in lines.enumerated() {
             guard line.contains(#""type":"user""#) || line.contains(#""type":"assistant""#)

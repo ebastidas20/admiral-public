@@ -46,6 +46,37 @@ public struct ContextUsage: Hashable, Sendable {
     /// How long a compaction is mentioned after it completed.
     public static let compactionShown: TimeInterval = 10 * 60
 
+    /// What runs the conversation, for the hover's "isn't running" line: decided once, from the
+    /// tab's backend.
+    public enum Runner: Sendable {
+        /// An ACP tab's agent.
+        case agent
+        /// A Claude (PTY) tab's claude.
+        case claude
+
+        var notRunning: String {
+            switch self {
+            case .agent: return "the agent isn't running"
+            case .claude: return "claude isn't running"
+            }
+        }
+    }
+
+    /// A reading with no time of its own: a `session/load` replay's, from an earlier session.
+    public var hasTime: Bool { asOf != .distantPast }
+
+    /// The reading was taken before the last compaction, so its numbers are no longer the window's.
+    public func predates(compactedAt: Date?) -> Bool {
+        compactedAt.map { $0 > asOf } ?? false
+    }
+
+    /// The near-compact warning is on for this reading: the warning is switched on (`warnPercent`),
+    /// the window is that full, and no compaction has happened since the reading.
+    public func warns(warnPercent: Int?, compactedAt: Date?) -> Bool {
+        guard let warnPercent, !predates(compactedAt: compactedAt) else { return false }
+        return nearCompact(warnPercent: warnPercent)
+    }
+
     /// The chip's tooltip and accessibility label (and the sidebar's), one fact per line:
     ///
     ///     Context — this conversation
@@ -53,34 +84,57 @@ public struct ContextUsage: Hashable, Sendable {
     ///     ~770k left before auto-compact
     ///     Model: Opus · as of 13:02
     ///
-    /// Near compact (`warnPercent`, nil = the warning is off) line 3 says the agent will compact
-    /// soon; within `compactionShown` of a compaction line 2 says when, and line 3 goes; an unknown
-    /// size says what was in the last request and that no warning is possible; an agent that is not
-    /// running makes the last line the reading's time and that.
-    public func hoverText(now: Date, compactedAt: Date?, running: Bool, warnPercent: Int?,
+    /// Near compact (`warns`) line 3 says the agent will compact soon; within `compactionShown` of a
+    /// compaction line 2 says when; line 3 goes then, and whenever the reading predates the last
+    /// compaction. An unknown size says what was in the last request and that no warning is
+    /// possible. A runner that is not running makes the last line the reading's time and that. A
+    /// reading with no time (`hasTime`) says no "as of".
+    public func hoverText(now: Date, compactedAt: Date?, running: Bool, runner: Runner, warnPercent: Int?,
                           formatTime: (Date) -> String) -> String {
         var lines = ["Context \u{2014} this conversation"]
         let compacted = compactedAt.flatMap { now.timeIntervalSince($0) <= Self.compactionShown ? $0 : nil }
         let suffix = compacted.map { " \u{2014} compacted \(formatTime($0))" } ?? ""
+        let headroom = compacted == nil && !predates(compactedAt: compactedAt)
         if let percent {
             lines.append("\(Self.tokens(used)) of \(Self.tokens(size)) tokens used (\(percent)%)" + suffix)
-            if compacted == nil {
-                lines.append(warnPercent.map(nearCompact) == true
+            if headroom {
+                lines.append(warns(warnPercent: warnPercent, compactedAt: compactedAt)
                     ? "~\(Self.tokens(left)) left \u{2014} the agent will compact soon"
                     : "~\(Self.tokens(left)) left before auto-compact")
             }
         } else {
             lines.append("\(Self.tokens(used)) tokens in the last request" + suffix)
-            if compacted == nil { lines.append("Window size unknown, so no compact warning") }
+            if headroom { lines.append("Window size unknown, so no compact warning") }
         }
+        let time = hasTime ? formatTime(asOf) : nil
         if !running {
-            lines.append("Last reading \(formatTime(asOf)) \u{00B7} the agent isn't running")
+            lines.append("Last reading \(time ?? "from an earlier session") \u{00B7} \(runner.notRunning)")
         } else if let model = Self.modelLabel(model) {
-            lines.append("Model: \(model) \u{00B7} as of \(formatTime(asOf))")
-        } else {
-            lines.append("As of \(formatTime(asOf))")
+            lines.append("Model: \(model)" + (time.map { " \u{00B7} as of \($0)" } ?? ""))
+        } else if let time {
+            lines.append("As of \(time)")
         }
         return lines.joined(separator: "\n")
+    }
+
+    /// When a reading or a compaction happened, for the hover: the time today ("13:02"),
+    /// "yesterday 13:02", else the date and time ("Dec 12, 13:02"; with the year when not this one).
+    public static func timeLabel(_ date: Date, now: Date, calendar: Calendar = .current,
+                                 locale: Locale = .current) -> String {
+        func format(_ template: String) -> String {
+            let f = DateFormatter()
+            f.locale = locale
+            f.timeZone = calendar.timeZone
+            f.calendar = calendar
+            f.setLocalizedDateFormatFromTemplate(template)
+            return f.string(from: date)
+        }
+        let time = format("jmm")
+        if calendar.isDate(date, inSameDayAs: now) { return time }
+        if let yesterday = calendar.date(byAdding: .day, value: -1, to: now),
+           calendar.isDate(date, inSameDayAs: yesterday) { return "yesterday \(time)" }
+        let sameYear = calendar.component(.year, from: date) == calendar.component(.year, from: now)
+        return "\(format(sameYear ? "MMMd" : "yMMMd")), \(time)"
     }
 
     /// 999, 1.2k, 230k, 1M, 1.5M.

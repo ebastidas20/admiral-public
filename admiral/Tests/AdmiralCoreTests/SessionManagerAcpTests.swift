@@ -1386,6 +1386,44 @@ final class SessionManagerAcpTests: XCTestCase {
         XCTAssertEqual(session(s.id)?.contextUsage?.used, 4, "replaced, never accumulated (a compaction drops it)")
     }
 
+    /// An agent reports usage after every model query: the same numbers publish once, and again only
+    /// once the stored time is a minute old (so the hover's "as of" moves).
+    func testTheSameReadingPublishesOnceAMinute() async {
+        let s = await readyTab()
+        var publishes = 0
+        let sub = manager.$sessions.dropFirst().sink { _ in publishes += 1 }
+        defer { sub.cancel() }
+        let reading = ContextUsage(used: 10, size: 100, model: "claude-opus-5-5")
+        manager.acpUpdate(s.id, .usage(context: reading, weekly: nil))
+        manager.acpUpdate(s.id, .usage(context: reading, weekly: nil))
+        XCTAssertEqual(publishes, 1, "two identical readings in quick succession publish once")
+        manager.acpUpdate(s.id, .usage(context: ContextUsage(used: 11, size: 100, model: "claude-opus-5-5"),
+                                       weekly: nil))
+        XCTAssertEqual(publishes, 2, "new numbers publish at once")
+        let now = Date()
+        var old = reading
+        old.asOf = now.addingTimeInterval(-61)
+        XCTAssertFalse(SessionManager.contextIsCurrent(old, given: reading, replayed: false, now: now),
+                       "a minute-old time is refreshed")
+        old.asOf = now.addingTimeInterval(-30)
+        XCTAssertTrue(SessionManager.contextIsCurrent(old, given: reading, replayed: false, now: now))
+    }
+
+    /// A replay's reading is history: stored with no time, so the hover claims no "as of".
+    func testAReplayedReadingCarriesNoTime() async {
+        let s = await readyTab()
+        manager.acpUpdate(s.id, .usage(context: ContextUsage(used: 7, size: 10, model: nil), weekly: nil),
+                          replayed: true)
+        XCTAssertEqual(session(s.id)?.contextUsage?.asOf, .distantPast)
+        XCTAssertFalse(session(s.id)?.contextUsage?.hasTime ?? true)
+        XCTAssertTrue(SessionManager.contextIsCurrent(session(s.id)?.contextUsage,
+                                                      given: ContextUsage(used: 7, size: 10, model: nil),
+                                                      replayed: true, now: Date()),
+                      "the same replayed reading again publishes nothing")
+        manager.acpUpdate(s.id, .usage(context: ContextUsage(used: 7, size: 10, model: nil), weekly: nil))
+        XCTAssertTrue(session(s.id)?.contextUsage?.hasTime ?? false, "a live reading of the same numbers gets a time")
+    }
+
     func testACompletedCompactionStampsTheTab() async {
         let s = await readyTab()
         manager.acpUpdate(s.id, .compaction(status: "in_progress", error: nil))
