@@ -6,14 +6,18 @@ public struct SessionAppearance: Codable, Equatable, Sendable {
     public var name: String?
     public var colorHex: String?
     public var symbol: String?
+    /// The tab never goes to sleep (`AgentSession.neverSleeps`). Kept with the look so a
+    /// restart, a reload and a wake from sleep all bring it back. Absent = false.
+    public var neverSleeps: Bool?
 
-    public init(name: String? = nil, colorHex: String? = nil, symbol: String? = nil) {
+    public init(name: String? = nil, colorHex: String? = nil, symbol: String? = nil, neverSleeps: Bool = false) {
         self.name = name
         self.colorHex = colorHex
         self.symbol = symbol
+        self.neverSleeps = neverSleeps ? true : nil
     }
 
-    public var isEmpty: Bool { name == nil && colorHex == nil && symbol == nil }
+    public var isEmpty: Bool { name == nil && colorHex == nil && symbol == nil && neverSleeps == nil }
 }
 
 /// UserDefaults-backed store of `SessionAppearance` keyed by the session's persistent id

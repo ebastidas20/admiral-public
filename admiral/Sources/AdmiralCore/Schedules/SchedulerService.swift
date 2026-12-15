@@ -25,7 +25,8 @@ public struct ScheduleLaunchError: Error, Equatable {
 /// What a run's tab is, decided once per run (`SchedulerService.start`): claude in a PTY with its
 /// launch flags, or an ACP agent — which takes its own starting options and none of claude's flags.
 public enum ScheduleRunTarget: Sendable, Equatable {
-    case claude(provider: String?, model: String, effort: String?)
+    /// `profile`: the schedule's Claude account, resolved at launch (nil = the fallback profile).
+    case claude(provider: String?, model: String, effort: String?, profile: String? = nil)
     case agent(AcpAgentConfig)
 }
 
@@ -55,6 +56,9 @@ public struct ScheduleSpec: Sendable {
     public var scratch: Bool?
     public var outputSchema: String?
     public var provider: String?
+    /// A Claude account profile's slug; "default" = the ~/.claude login; empty = unset (each
+    /// run takes the profile marked as the fallback). nil = keep the schedule's current one.
+    public var profile: String?
     public var model: String?
     public var effort: String?
     /// An ACP agent by name (case-insensitive) or id; empty = Claude Code; nil keeps the current one.
@@ -109,6 +113,8 @@ public final class SchedulerService {
     private let runConfig: TabRun.Config
     /// The CC Switch providers a schedule may run on — its custom model.
     private let providers: () -> [CCSwitchProvider]
+    /// Settings → Profiles: the accounts a schedule may run on, with their folder rules.
+    public var profiles: () -> [ClaudeProfile] = { [] }
     /// The ACP agents a schedule may run on (Settings → Agents).
     private let agents: () -> [AcpAgentConfig]
     /// The run in flight per schedule.
@@ -230,7 +236,8 @@ public final class SchedulerService {
         if let effort, ScheduleEffort(rawValue: effort) == nil {
             return .failure(ScheduleLaunchError(message: "the effort is not one of \(ScheduleEffort.spelling)"))
         }
-        return .success(.claude(provider: schedule.provider, model: model.rawValue, effort: effort))
+        return .success(.claude(provider: schedule.provider, model: model.rawValue, effort: effort,
+                                profile: schedule.profile))
     }
 
     static let agentGone = "the schedule's agent is no longer configured (Settings → Agents)"
@@ -529,14 +536,17 @@ public final class SchedulerService {
 
         // claude's launch flags: an agent takes its own starting options instead (Settings → Agents).
         var provider = existing?.provider
+        var profile = existing?.profile
         var model = existing?.model
         var effort = existing?.effort
         if agentID != nil {
-            let claudeOnly = [("model", spec.model), ("effort", spec.effort), ("custom model", spec.provider)]
+            let claudeOnly = [("model", spec.model), ("effort", spec.effort), ("custom model", spec.provider),
+                              ("profile", spec.profile)]
             for (field, value) in claudeOnly where !(value?.trimmingCharacters(in: .whitespaces).isEmpty ?? true) {
                 problems.append("\(field) applies only to Claude Code runs; an agent's runs use its starting options")
             }
             provider = nil
+            profile = nil
             model = nil
             effort = nil
         } else {
@@ -550,6 +560,27 @@ public final class SchedulerService {
                 } else {
                     provider = key
                 }
+            }
+            // The Claude account every run bills: a listed profile, and — when it is held to some
+            // folders — this schedule's folder must be one of them, or every run would be refused.
+            if let key = spec.profile?.trimmingCharacters(in: .whitespacesAndNewlines) {
+                if key.isEmpty {
+                    profile = nil  // unset: each run takes the fallback profile, as it stands then
+                } else if key == ClaudeProfiles.defaultName {
+                    profile = key  // pinned to the ~/.claude login, whatever the fallback
+                } else if let match = profiles().first(where: { $0.slug == key }) {
+                    if let cwd, let refusal = match.refusal(cwd: cwd) {
+                        problems.append(refusal)
+                    } else {
+                        profile = key
+                    }
+                } else {
+                    let known = profiles().map { $0.slug }.joined(separator: ", ")
+                    problems.append("unknown profile '\(key)' — known: \(known.isEmpty ? "(none)" : known)")
+                }
+            } else if let current = profile, let cwd,
+                      let refusal = profiles().first(where: { $0.slug == current })?.refusal(cwd: cwd) {
+                problems.append(refusal)  // a new folder for a schedule already on a restricted profile
             }
             // The claude model and effort every run launches with, by the CLI's own spellings.
             if let text = spec.model?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() {
@@ -583,6 +614,7 @@ public final class SchedulerService {
         schedule.scratch = spec.scratch ?? schedule.scratch
         schedule.outputSchema = schema
         schedule.provider = provider
+        schedule.profile = profile
         schedule.model = model
         schedule.effort = effort
         schedule.agentID = agentID

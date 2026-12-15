@@ -102,11 +102,27 @@ extension AppModel {
 
             /// The presented sheet as the OS drew it — the system's own Close included, which the
             /// offscreen renders below can't show.
-            func capture(_ sheet: NSWindow, to file: String) {
+            func capture(_ sheet: NSWindow, to file: String) -> NSBitmapImageRep? {
                 guard let view = sheet.contentView?.superview ?? sheet.contentView,
-                      let rep = view.bitmapImageRepForCachingDisplay(in: view.bounds) else { return }
+                      let rep = view.bitmapImageRepForCachingDisplay(in: view.bounds) else { return nil }
                 view.cacheDisplay(in: view.bounds, to: rep)
                 try? rep.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: dir + "/" + file))
+                return rep
+            }
+            func hex(_ c: NSColor?) -> String {
+                guard let c = c?.usingColorSpace(.sRGB) else { return "none" }
+                return String(format: "#%02X%02X%02X", Int((c.redComponent * 255).rounded()),
+                              Int((c.greenComponent * 255).rounded()), Int((c.blueComponent * 255).rounded()))
+            }
+            /// The OS's button bar under the content must carry the theme's surface, as the panes
+            /// do: sampled left of Close, against the pane just above the bar (same capture).
+            func checkBar(_ rep: NSBitmapImageRep, sheet name: String, content: CGFloat, height: CGFloat) {
+                let scale = CGFloat(rep.pixelsHigh) / height
+                let barY = Int((content + (height - content) / 2) * scale)   // from the top
+                let paneY = Int((content - 20) * scale)
+                let x = Int(CGFloat(rep.pixelsWide) * 0.6)
+                let bar = hex(rep.colorAt(x: x, y: barY)), pane = hex(rep.colorAt(x: x, y: paneY))
+                check("\(name): button bar matches the theme", bar == pane, "bar \(bar), pane \(pane)")
             }
 
             let sheets: [(name: String, open: () -> Void, isOpen: () -> Bool, shut: () -> Void)] = [
@@ -117,13 +133,18 @@ extension AppModel {
                 for way in ["Close", "Esc"] {
                     sheet.open()
                     guard let shown = await presented() else {
-                        check("\(sheet.name) opens", false, "no sheet attached to the window")
+                        let s = window.attachedSheet
+                        check("\(sheet.name) opens", false, s == nil ? "no sheet attached to the window"
+                              : "sheet attached but visible=\(s!.isVisible) key=\(s!.isKeyWindow) open flag \(sheet.isOpen())")
                         continue
                     }
                     try? await Task.sleep(for: .milliseconds(500))   // let the slide-in finish
                     var how = "Esc"
                     if way == "Close" {
-                        capture(shown, to: "live-\(sheet.name.lowercased()).png")
+                        if let rep = capture(shown, to: "live-\(sheet.name.lowercased()).png"),
+                           shown.frame.height > 600 {
+                            checkBar(rep, sheet: sheet.name, content: 600, height: shown.frame.height)
+                        }
                         // Both sheets' own content is 600 pt tall; the bar is what the OS adds.
                         if let p = systemClose(in: shown, content: 600) {
                             click(p, in: shown)
@@ -142,7 +163,7 @@ extension AppModel {
                         sheet.shut()
                         _ = await gone()
                     }
-                    try? await Task.sleep(for: .milliseconds(300))   // let the dismissal settle
+                    try? await Task.sleep(for: .milliseconds(1000))   // let the dismissal settle
                 }
             }
 

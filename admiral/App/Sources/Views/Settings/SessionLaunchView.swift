@@ -11,6 +11,8 @@ struct SessionLaunchView: View {
     @State private var bashRestore: BashRestoreSettings
     /// Re-read when the pane appears: CC Switch is a separate app, edited while Admiral runs.
     @State private var providers: [CCSwitchProvider] = []
+    @EnvironmentObject private var model: AppModel
+    @State private var sleepHoursText = ""
 
     init(store: LaunchOptionsStore, bashRestoreStore: BashRestoreSettingsStore) {
         self.store = store
@@ -35,6 +37,17 @@ struct SessionLaunchView: View {
                     Toggle("Admiral manages claude's launch flags", isOn: bind(\.managed))
                         .toggleStyle(.switch)
                         .accessibilityIdentifier("launch-managed-toggle")
+                }
+
+                SettingsCard("Tab sleep",
+                        "A Claude tab with no activity for this many hours goes to sleep: its "
+                            + "claude is stopped to free memory, and the tab shows a zZ until you "
+                            + "open it and press Awake, which resumes the same conversation. A tab "
+                            + "that is working, waiting on you, has open goals or is selected stays "
+                            + "awake. At least 1 hour.") {
+                    SettingsField(label: "Sleep after (h)", text: $sleepHoursText,
+                                  identifier: "settings-tab-sleep-hours", onCommit: commitSleepHours)
+                        .frame(maxWidth: 280)
                 }
 
                 SettingsCard("Messages from Admiral",
@@ -166,7 +179,19 @@ struct SessionLaunchView: View {
         .onAppear {
             providers = CCSwitchCatalog.load(bookmark: options.ccSwitchBookmark)
             bashRestore = bashRestoreStore.load()
+            sleepHoursText = String(model.tabSleepHours)
         }
+    }
+
+    /// A whole number of hours, at least `TabSleepPolicy.minimumHours`: anything lower is
+    /// raised to it; text that is not a number puts the current value back.
+    private func commitSleepHours() {
+        guard let hours = Int(sleepHoursText.trimmingCharacters(in: .whitespaces)) else {
+            sleepHoursText = String(model.tabSleepHours)
+            return
+        }
+        model.tabSleepHours = max(hours, TabSleepPolicy.minimumHours)
+        sleepHoursText = String(model.tabSleepHours)
     }
 
     private func bind<T>(_ keyPath: WritableKeyPath<LaunchOptions, T>) -> Binding<T> {

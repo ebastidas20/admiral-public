@@ -636,8 +636,8 @@ struct ReplyView: View {
     var windowTitle: String = "Message"
 
     init(text: String, ts: String, session: AgentSession) {
-        self.init(text: text, ts: ts, avatar: Avatar(session: session, size: ChatMetrics.avatar), cwd: session.cwd,
-                  windowTitle: session.displayTitle)
+        self.init(text: text, ts: ts, avatar: Avatar(session: session, size: ChatMetrics.avatar, showsAttention: false),
+                  cwd: session.cwd, windowTitle: session.displayTitle)
     }
 
     init(text: String, ts: String, avatar: Avatar, name: String? = nil, cwd: String,
@@ -697,7 +697,7 @@ enum ChatMetrics {
 private struct SessionAvatarDot: View {
     let session: AgentSession
 
-    var body: some View { Avatar(session: session, size: ChatMetrics.avatar) }
+    var body: some View { Avatar(session: session, size: ChatMetrics.avatar, showsAttention: false) }
 }
 
 /// The working capsule's own content: the pulse, a label, and the elapsed time.

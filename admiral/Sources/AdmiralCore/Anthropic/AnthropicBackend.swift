@@ -104,7 +104,7 @@ extension SessionManager: AnthropicBackend {
         // inject into and then poll — injecting the first message is what creates it.
         if let resolved = s.transcriptPath { return resolved }
         guard let sid = s.claudeSessionID else { return nil }
-        return claudeHome.appendingPathComponent("projects")
+        return claudeHome(for: s).appendingPathComponent("projects")
             .appendingPathComponent(TranscriptLocator.encodeProjectDir(s.cwd))
             .appendingPathComponent("\(sid).jsonl").path
     }

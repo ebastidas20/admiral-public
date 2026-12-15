@@ -766,6 +766,8 @@ final class FakeScheduleBackend: ScheduleBackend {
 
     let dir: URL
     private(set) var opened: [Opened] = []
+    /// The profile each run's tab was asked to open under.
+    private(set) var openedProfiles: [String?] = []
     private(set) var typed: [String] = []
     private(set) var closed: [UUID] = []
     private(set) var openTabs: [ScheduleTab] = []
@@ -789,12 +791,13 @@ final class FakeScheduleBackend: ScheduleBackend {
 
     func openRunTab(name: String, cwd: String, scratch: Bool, target: ScheduleRunTarget,
                     outputSchema: JSONValue?) -> Result<ScheduleTab, ScheduleLaunchError> {
+        if case let .claude(_, _, _, profile) = target { openedProfiles.append(profile) }
         if let launchError { return .failure(ScheduleLaunchError(message: launchError)) }
         let tab = addTab(name: name, scratch: scratch)
         let sid = tab.sessionID!
         var provider: String?, model: String?, effort: String?, agent: String?
         switch target {
-        case let .claude(p, m, e): (provider, model, effort) = (p, m, e)
+        case let .claude(p, m, e, _): (provider, model, effort) = (p, m, e)
         case let .agent(config): agent = config.name
         }
         opened.append(Opened(name: name, cwd: cwd, scratch: scratch, provider: provider, model: model,

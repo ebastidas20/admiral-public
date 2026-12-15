@@ -40,6 +40,10 @@ enum Theme {
 
     static let chipBackground = lifted(light: 0xF0F0F3, dark: 0x222222)
 
+    /// A drop-down drawn by us (the New form's workspace menu): above the fields it opens over.
+    static let menuBackground = lifted(light: 0xFFFFFF, dark: 0x262629)
+    static let menuBorder = lifted(light: 0xD8D8DE, dark: 0x3A3A40)
+
     static let checkGreen = adaptive(light: 0x2BA84A, dark: 0x46D16B)
     static let inProgressBlue = adaptive(light: 0x2F6BFF, dark: 0x5B8CFF)
     static let pendingGray = adaptive(light: 0xBFBFC7, dark: 0x5A5A62)

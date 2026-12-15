@@ -485,6 +485,20 @@ struct SessionRow: View {
             if session.claudeSessionID != nil {
                 Button("Reload Tab") { model.reload(session.id) }
             }
+            // Sleep now instead of waiting out the idle hours; Awake brings the same conversation back.
+            if session.asleep {
+                Button("Awake Tab") { model.awake(session.id) }
+            } else if TabSleepPolicy.canSleep(session), !session.neverSleeps {
+                Button("Sleep Tab") { model.sessions.sleep(session.id) }
+                    .accessibilityIdentifier("session-sleep-menu")
+            }
+            // Never Sleep exempts the tab from idle sleep (and wakes it if asleep); a coffee cup marks it.
+            if TabSleepPolicy.canSleep(session) {
+                Button(session.neverSleeps ? "Allow Sleep" : "Never Sleep") {
+                    model.sessions.setNeverSleeps(session.id, !session.neverSleeps)
+                }
+                .accessibilityIdentifier("session-never-sleeps-menu")
+            }
             // Watchdog opt-out is per tab; arming stays automatic (trigger phrase in a prompt).
             if let sid = session.claudeSessionID {
                 Button(model.watchdog.sessionEnabled(sid) ? "Disable Watchdog" : "Enable Watchdog") {
@@ -550,8 +564,7 @@ private struct MiniSessionRow: View {
 
     var body: some View {
         HStack(spacing: 6) {
-            Avatar(colorHex: session.avatarColorHex, symbol: session.avatarSymbolName,
-                   size: SidebarMetrics.miniIcon)
+            Avatar(session: session, size: SidebarMetrics.miniIcon)
                 .overlay { if session.status == .busy { CometRing(size: SidebarMetrics.miniIcon + 5) } }
             if !collapsed {
                 Text(session.displayTitle)
@@ -729,17 +742,31 @@ struct Avatar: View {
     let tint: Color
     let symbol: String
     var size: CGFloat = 30
+    /// The Claude profile the tab runs under; non-nil cuts its color into the top-left corner
+    /// (`ProfileCornerMark`), wherever the tab's avatar is drawn.
+    var profile: String? = nil
     @Environment(\.self) private var environment
 
-    init(tint: Color, symbol: String, size: CGFloat = 30) {
-        self.tint = tint; self.symbol = symbol; self.size = size
+    init(tint: Color, symbol: String, size: CGFloat = 30, profile: String? = nil) {
+        self.tint = tint; self.symbol = symbol; self.size = size; self.profile = profile
     }
-    init(colorHex: String?, symbol: String, size: CGFloat = 30) {
-        self.init(tint: colorHex.flatMap(Color.init(hexString:)) ?? Theme.accent, symbol: symbol, size: size)
+    init(colorHex: String?, symbol: String, size: CGFloat = 30, profile: String? = nil) {
+        self.init(tint: colorHex.flatMap(Color.init(hexString:)) ?? Theme.accent, symbol: symbol, size: size,
+                  profile: profile)
     }
-    init(session: AgentSession, size: CGFloat = 30) {
-        self.init(colorHex: session.avatarColorHex, symbol: session.avatarSymbolName, size: size)
+    /// What the bottom-right corner carries (`TabBadge`): the amber "!" when the tab asked for
+    /// the user, the blue "zZ" when it is asleep. Off for chat message avatars, which repeat.
+    var badge: TabBadge? = nil
+
+    /// A tab's avatar. `showsAttention: false` where the avatar marks a message, not the tab.
+    init(session: AgentSession, size: CGFloat = 30, showsAttention: Bool = true) {
+        self.init(colorHex: session.avatarColorHex, symbol: session.avatarSymbolName, size: size,
+                  profile: session.claudeProfile)
+        self.badge = showsAttention ? TabBadge(session: session) : nil
     }
+
+    /// A sleeping tab's tile is drawn faded, so the row reads as off at a glance.
+    private var asleep: Bool { badge == .asleep }
 
     /// A faint sheen at the top-left, a touch of depth at the bottom-right, opaque at both
     /// ends. Fading to 55% opacity let the background through: orange went brown on the dark
@@ -769,6 +796,10 @@ struct Avatar: View {
                 .foregroundStyle(glyph)
         }
         .frame(width: size, height: size)
+        .saturation(asleep ? 0.25 : 1)
+        .opacity(asleep ? 0.7 : 1)
+        .profileCornerMark(profile, size: size)
+        .tabBadge(badge, size: size)
     }
 }
 

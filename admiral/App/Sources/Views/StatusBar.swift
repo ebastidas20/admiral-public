@@ -14,13 +14,33 @@ struct StatusBar: View {
     var onMerge: () -> Void = {}
     /// Drives the merge-confirm popover — owned by the model so the ⇧⌘M command can open it too.
     @Binding var confirmingMerge: Bool
+    /// The weekly usage of this tab's Claude profile (`UsageService.reading(for:)`); nil, or a
+    /// login with no usage data, shows no usage pills.
+    var usage: ProfileUsage? = nil
     @State private var showingTeam = false
+    @Environment(\.statusBarRecorder) private var recorder
 
     var body: some View {
-        HStack(spacing: 8) {
+        // One line at any width (StatusBarFit): the left chips are cut to about 20 characters,
+        // then the right end gives up the pace's words, the percent pill and the PR's status
+        // chips in turn, then the left chips are cut further.
+        StatusBarRow(recorder: recorder) {
+            // The Claude account this tab bills, first: tabs on different profiles otherwise
+            // look the same. Only where a profile applies — a claude tab on this Mac.
+            if session.agentType.isManaged, case .pty = session.backend {
+                chip("person.crop.circle", session.claudeProfile ?? "default")
+                    .help(session.claudeProfile.map { "Runs under the Claude profile \u{201C}\($0)\u{201D} (~/.claude-\($0))" }
+                          ?? "Runs under the default Claude profile (~/.claude)")
+                    .accessibilityIdentifier("status-profile")
+                    .layoutValue(key: StatusBarRole.self, value: "profile")
+            }
             chip("folder", shortCwd)
+                .help(session.cwd)
+                .layoutValue(key: StatusBarRole.self, value: "cwd")
             if let branch = session.gitBranch {
                 chip("arrow.triangle.branch", branch)
+                    .help(branch)
+                    .layoutValue(key: StatusBarRole.self, value: "branch")
             }
             // A tab on a third-party endpoint is otherwise indistinguishable from one on
             // Anthropic. The tag says that it is; hovering names the config.
@@ -41,12 +61,23 @@ struct StatusBar: View {
                     .popover(isPresented: $showingTeam, arrowEdge: .top) { teamPopover(team) }
             }
             if let plan = conversation.plan {
-                chip("list.bullet", "\(plan.progress.done)/\(plan.progress.total)")
+                // A count is never cut: "2/…" would say nothing.
+                let progress = "\(plan.progress.done)/\(plan.progress.total)"
+                chip("list.bullet", progress, cut: false)
+                    .help("Checklist: \(plan.progress.done) of \(plan.progress.total) done")
+                    .accessibilityIdentifier("status-checklist")
+                    .layoutValue(key: StatusBarRole.self, value: "checklist")
             }
-            if let pr = prStatus {
-                PRChipsView(pr: pr, confirmingMerge: $confirmingMerge, onMerge: onMerge)
+            // The PR chips, then the weekly pace and percent of this tab's own profile (any
+            // login whose usage endpoint reports a week), at the right end. Whether they show
+            // is Core's call.
+            let shownUsage = usage.flatMap { $0.display(now: Date()) == .hidden ? nil : $0 }
+            if prStatus != nil || shownUsage != nil {
+                StatusBarTrailing(pr: prStatus, usage: shownUsage,
+                                  profile: session.claudeProfile ?? ClaudeProfiles.defaultName,
+                                  confirmingMerge: $confirmingMerge, onMerge: onMerge)
+                    .layoutValue(key: StatusBarRole.self, value: StatusBarRole.trailing)
             }
-            Spacer()
         }
         .padding(.horizontal, 14)
         .padding(.vertical, 8)
@@ -83,14 +114,170 @@ struct StatusBar: View {
         "Custom model — \(name)"
     }
 
-    private func chip(_ icon: String, _ text: String) -> some View {
-        HStack(spacing: 5) {
+    /// A chip on the left. `cut`: short of room it is drawn smaller (`StatusBarFit`): its text cut
+    /// in the middle down to `cutFloor` (a word of 8 characters or fewer is never cut), and under
+    /// that its icon alone, the value in its tooltip. Without `cut` it never shrinks.
+    @ViewBuilder
+    private func chip(_ icon: String, _ text: String, cut: Bool = true) -> some View {
+        let whole = HStack(spacing: 5) {
             Image(systemName: icon).font(.system(size: 10))
-            Text(text).font(.system(size: 11))
+            Text(text).font(.system(size: 11)).lineLimit(1).fixedSize()
         }
-        .foregroundStyle(Theme.secondaryText)
-        .padding(.horizontal, 9)
-        .padding(.vertical, 5)
-        .background(Rectangle().fill(Theme.chipBackground))
+        .statusChip()
+        if cut {
+            // The first that fits the width the row gives it. The cut form's ideal is its floor,
+            // so it is taken at any width from the floor up.
+            ViewThatFits(in: .horizontal) {
+                whole
+                if StatusBarFit.isCut(text) {
+                    HStack(spacing: 5) {
+                        Image(systemName: icon).font(.system(size: 10))
+                        Text(text).font(.system(size: 11)).lineLimit(1).truncationMode(.middle)
+                    }
+                    .statusChip()
+                    .frame(idealWidth: StatusBarFit.cutFloor)
+                }
+                HStack(spacing: 0) {
+                    Image(systemName: icon).font(.system(size: 10))
+                    // Holds the text's line height, so the chip stays as tall as its neighbours.
+                    Text(" ").font(.system(size: 11)).frame(width: 0).hidden()
+                }
+                .statusChip()
+            }
+        } else {
+            whole
+        }
+    }
+}
+
+/// The status bar's right end: the PR chips, then the weekly usage pills. It draws the widest
+/// of `StatusBarFit.steps` that fits the room `StatusBarRow` offers it, and redraws every 30 s
+/// so the pace's projection moves between polls.
+struct StatusBarTrailing: View {
+    let pr: PRStatus?
+    /// The profile's weekly usage; nil draws no pills.
+    let usage: ProfileUsage?
+    let profile: String
+    @Binding var confirmingMerge: Bool
+    var onMerge: () -> Void
+    @Environment(\.statusBarRecorder) private var recorder
+
+    var body: some View {
+        let steps = StatusBarFit.steps(hasPR: pr != nil, showsUsage: usage != nil)
+        TimelineView(.periodic(from: .now, by: 30)) { context in
+            ViewThatFits(in: .horizontal) {
+                ForEach(steps, id: \.self) { step in row(step, now: context.date) }
+            }
+        }
+    }
+
+    private func row(_ step: StatusBarFit.Step, now: Date) -> some View {
+        HStack(spacing: StatusBarFit.spacing) {
+            if let pr {
+                PRChipsView(pr: pr, confirmingMerge: $confirmingMerge, onMerge: onMerge, folded: step.prFolded)
+                    .fixedSize(horizontal: true, vertical: false)
+            }
+            if let usage {
+                UsagePills(usage: usage, profile: profile, now: now, step: step)
+            }
+        }
+        .fixedSize()
+        .onAppear { recorder?.step = step }
+    }
+}
+
+/// Which slot of the status bar a subview fills: a left chip's role ("branch", "checklist",
+/// for the probe's record), or `trailing` for the right end.
+struct StatusBarRole: LayoutValueKey {
+    static let defaultValue = "chip"
+    static let trailing = "trailing"
+}
+
+/// Lays the status bar out on one line with `StatusBarFit`: the left chips from the leading
+/// edge, the right end against the trailing edge, each chip given its width by the fit.
+struct StatusBarRow: Layout {
+    var recorder: StatusBarRecorder?
+
+    private struct Plan {
+        var widths: [Double]
+        var trailingRoom: Double
+        var trailingWidth: Double
+        var needed: Double
+        var height: Double
+    }
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let plan = plan(proposal.width, subviews)
+        let width = proposal.width.map { $0.isFinite ? $0 : plan.needed } ?? plan.needed
+        return CGSize(width: width, height: plan.height)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        let plan = plan(bounds.width, subviews)
+        var x = bounds.minX
+        var i = 0
+        for view in subviews {
+            if view[StatusBarRole.self] == StatusBarRole.trailing {
+                view.place(at: CGPoint(x: bounds.maxX - plan.trailingWidth, y: bounds.midY), anchor: .leading,
+                           proposal: ProposedViewSize(width: plan.trailingRoom, height: bounds.height))
+                continue
+            }
+            let width = plan.widths[i]
+            view.place(at: CGPoint(x: x, y: bounds.midY), anchor: .leading,
+                       proposal: ProposedViewSize(width: width, height: bounds.height))
+            x += width + StatusBarFit.spacing
+            i += 1
+        }
+        guard let recorder else { return }
+        recorder.needed = plan.needed
+        recorder.given = bounds.width
+        recorder.rowHeight = bounds.height
+        recorder.trailingOrigin = CGPoint(x: bounds.maxX - plan.trailingWidth, y: bounds.midY)
+        let chips = subviews.filter { $0[StatusBarRole.self] != StatusBarRole.trailing }
+        for (n, view) in chips.enumerated() {
+            let chip = Self.chip(view)
+            recorder.chips[view[StatusBarRole.self]] = .init(given: plan.widths[n], least: chip.least, floor: chip.floor,
+                                                            comfort: chip.comfort, ideal: chip.ideal)
+        }
+    }
+
+    /// A chip's widths as it draws them: its least (its icon alone, or whole for one that never
+    /// shrinks), its whole width, and its floor: `cutFloor` when its text is drawn there, else
+    /// (a short word) its whole width.
+    private static func chip(_ view: LayoutSubview) -> StatusBarFit.Chip {
+        let least = view.sizeThatFits(ProposedViewSize(width: 0, height: nil)).width
+        let ideal = view.sizeThatFits(.unspecified).width
+        let atFloor = view.sizeThatFits(ProposedViewSize(width: StatusBarFit.cutFloor, height: nil)).width
+        return StatusBarFit.Chip(least: least, ideal: ideal, floor: atFloor > least + 0.5 ? StatusBarFit.cutFloor : ideal)
+    }
+
+    /// `width` nil or infinite: every chip whole and the widest right end (the row's ideal).
+    private func plan(_ width: CGFloat?, _ subviews: Subviews) -> Plan {
+        let trailing = subviews.first { $0[StatusBarRole.self] == StatusBarRole.trailing }
+        let left = subviews.filter { $0[StatusBarRole.self] != StatusBarRole.trailing }
+        let chips = left.map(Self.chip)
+        let gaps = StatusBarFit.spacing * Double(max(0, left.count - 1))
+            + (trailing != nil && !left.isEmpty ? StatusBarFit.trailingGap : 0)
+        var room: Double? = width.flatMap { $0.isFinite ? Double($0) - gaps : nil }
+        var trailingRoom: Double? = nil, trailingWidth = 0.0
+        if let trailing {
+            // Nil room (the row's ideal): the widest right end.
+            trailingRoom = room.map { StatusBarFit.trailingRoom($0, chips: chips) }
+            trailingWidth = trailing.sizeThatFits(ProposedViewSize(width: trailingRoom.map { CGFloat($0) },
+                                                                   height: nil)).width
+            room = room.map { $0 - trailingWidth }
+        }
+        let widths = room.map { StatusBarFit.widths($0, chips: chips) } ?? chips.map(\.ideal)
+        let needed = widths.reduce(0, +) + gaps + trailingWidth
+        var height = 0.0
+        for (view, w) in zip(left, widths) {
+            height = max(height, view.sizeThatFits(ProposedViewSize(width: w, height: nil)).height)
+        }
+        if let trailing {
+            height = max(height, trailing.sizeThatFits(ProposedViewSize(width: trailingRoom.map { CGFloat($0) },
+                                                                        height: nil)).height)
+        }
+        return Plan(widths: widths, trailingRoom: trailingRoom ?? trailingWidth,
+                    trailingWidth: trailingWidth, needed: needed, height: height)
     }
 }

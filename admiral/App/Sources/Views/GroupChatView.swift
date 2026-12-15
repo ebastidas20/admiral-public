@@ -139,17 +139,22 @@ extension GroupMessage {
 struct AvatarLook: Equatable {
     var colorHex: String?
     var symbol: String
+    /// The tab's Claude profile (nil = the default login); only a live tab knows it.
+    var profile: String?
 
-    init(colorHex: String?, symbol: String?) {
+    init(colorHex: String?, symbol: String?, profile: String? = nil) {
         self.colorHex = colorHex
         self.symbol = symbol ?? AgentType.claudeCode.symbolName
+        self.profile = profile
     }
 
     init(session: AgentSession) {
-        self.init(colorHex: session.avatarColorHex, symbol: session.avatarSymbolName)
+        self.init(colorHex: session.avatarColorHex, symbol: session.avatarSymbolName, profile: session.claudeProfile)
     }
 
-    func avatar(_ size: CGFloat) -> Avatar { Avatar(colorHex: colorHex, symbol: symbol, size: size) }
+    func avatar(_ size: CGFloat) -> Avatar {
+        Avatar(colorHex: colorHex, symbol: symbol, size: size, profile: profile)
+    }
 }
 
 /// Overlapping avatars, each ringed in the pane color so the overlap reads.
