@@ -40,6 +40,28 @@ public enum ClaudeTranscriptUsage {
         return reading.used * 10 >= previous.used
     }
 
+    /// A Claude tab's context across its transcript's requests: each reading replaces the last
+    /// (`replaces`), except a side-model one. A side model seen on two readings in a row is the
+    /// conversation's model now (a `/clear` then `/model haiku`): it is taken, so the chip never
+    /// freezes on the old, larger value.
+    public struct ContextTracker: Sendable, Equatable {
+        public private(set) var context: ContextUsage?
+        /// The model of a side-model reading just skipped; taken if the next reading is on it too.
+        private var skippedModel: String?
+
+        public init() {}
+
+        public mutating func read(_ reading: ContextUsage) {
+            if ClaudeTranscriptUsage.replaces(context, with: reading)
+                || (skippedModel != nil && reading.model == skippedModel) {
+                context = reading
+                skippedModel = nil
+            } else {
+                skippedModel = reading.model
+            }
+        }
+    }
+
     /// One turn's requests, from its prompt to its `turn_duration` line.
     struct Turn {
         /// Each message's row by its id (a later line for the same id replaces it), in first-seen order.

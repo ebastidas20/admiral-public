@@ -70,11 +70,34 @@ public struct ContextUsage: Hashable, Sendable {
         compactedAt.map { $0 > asOf } ?? false
     }
 
-    /// The near-compact warning is on for this reading: the warning is switched on (`warnPercent`),
-    /// the window is that full, and no compaction has happened since the reading.
-    public func warns(warnPercent: Int?, compactedAt: Date?) -> Bool {
-        guard let warnPercent, !predates(compactedAt: compactedAt) else { return false }
+    /// The near-compact warning is on for this reading: what runs the tab is running (a stopped
+    /// one compacts nothing), the warning is switched on (`warnPercent`), the window is that full,
+    /// and no compaction has happened since the reading.
+    public func warns(warnPercent: Int?, compactedAt: Date?, running: Bool) -> Bool {
+        guard running, let warnPercent, !predates(compactedAt: compactedAt) else { return false }
         return nearCompact(warnPercent: warnPercent)
+    }
+
+    /// What every surface shows for a tab's context, decided once (`display`): the status bar chip,
+    /// the sidebar mark and the hover all read this, so they cannot disagree.
+    public struct Display: Equatable, Sendable {
+        public let context: ContextUsage
+        /// Close to auto-compact (`warns`): the chip amber and heavier, the sidebar's mark shown.
+        /// Never for a stopped tab.
+        public let warns: Bool
+        /// What runs the tab is not running: the reading is old, the chip dimmed.
+        public let stale: Bool
+        /// `hoverText`: the chip's and the sidebar's tooltip and the chip's accessibility label.
+        public let hover: String
+    }
+
+    /// The tab's `Display`, from the one decision of whether it is running.
+    public func display(now: Date, compactedAt: Date?, running: Bool, runner: Runner, warnPercent: Int?,
+                        formatTime: (Date) -> String) -> Display {
+        Display(context: self, warns: warns(warnPercent: warnPercent, compactedAt: compactedAt, running: running),
+                stale: !running,
+                hover: hoverText(now: now, compactedAt: compactedAt, running: running, runner: runner,
+                                 warnPercent: warnPercent, formatTime: formatTime))
     }
 
     /// The chip's tooltip and accessibility label (and the sidebar's), one fact per line:
@@ -84,7 +107,7 @@ public struct ContextUsage: Hashable, Sendable {
     ///     ~770k left before auto-compact
     ///     Model: Opus · as of 13:02
     ///
-    /// Near compact (`warns`) line 3 says the agent will compact soon; within `compactionShown` of a
+    /// Near compact (`warns`: a running tab only) line 3 says the agent will compact soon; within `compactionShown` of a
     /// compaction line 2 says when; line 3 goes then, and whenever the reading predates the last
     /// compaction. An unknown size says what was in the last request and that no warning is
     /// possible. A runner that is not running makes the last line the reading's time and that. A
@@ -98,7 +121,7 @@ public struct ContextUsage: Hashable, Sendable {
         if let percent {
             lines.append("\(Self.tokens(used)) of \(Self.tokens(size)) tokens used (\(percent)%)" + suffix)
             if headroom {
-                lines.append(warns(warnPercent: warnPercent, compactedAt: compactedAt)
+                lines.append(warns(warnPercent: warnPercent, compactedAt: compactedAt, running: running)
                     ? "~\(Self.tokens(left)) left \u{2014} the agent will compact soon"
                     : "~\(Self.tokens(left)) left before auto-compact")
             }
@@ -122,12 +145,7 @@ public struct ContextUsage: Hashable, Sendable {
     public static func timeLabel(_ date: Date, now: Date, calendar: Calendar = .current,
                                  locale: Locale = .current) -> String {
         func format(_ template: String) -> String {
-            let f = DateFormatter()
-            f.locale = locale
-            f.timeZone = calendar.timeZone
-            f.calendar = calendar
-            f.setLocalizedDateFormatFromTemplate(template)
-            return f.string(from: date)
+            formatter(template, calendar: calendar, locale: locale).string(from: date)
         }
         let time = format("jmm")
         if calendar.isDate(date, inSameDayAs: now) { return time }
@@ -135,6 +153,38 @@ public struct ContextUsage: Hashable, Sendable {
            calendar.isDate(date, inSameDayAs: yesterday) { return "yesterday \(time)" }
         let sameYear = calendar.component(.year, from: date) == calendar.component(.year, from: now)
         return "\(format(sameYear ? "MMMd" : "yMMMd")), \(time)"
+    }
+
+    /// One formatter per template, locale, calendar and time zone: the hover is composed for the
+    /// chip and every sidebar row on each publish, and building one (a localized template) is the
+    /// costly part. `DateFormatter` is thread-safe for formatting; the cache is locked.
+    private static let formatters = FormatterCache()
+
+    private final class FormatterCache: @unchecked Sendable {
+        private let lock = NSLock()
+        private var cache: [String: DateFormatter] = [:]
+
+        func formatter(_ key: String, make: () -> DateFormatter) -> DateFormatter {
+            lock.lock()
+            defer { lock.unlock() }
+            if let f = cache[key] { return f }
+            let f = make()
+            cache[key] = f
+            return f
+        }
+    }
+
+    static func formatter(_ template: String, calendar: Calendar, locale: Locale) -> DateFormatter {
+        let key = [template, locale.identifier, "\(calendar.identifier)", calendar.timeZone.identifier]
+            .joined(separator: "|")
+        return formatters.formatter(key) {
+            let f = DateFormatter()
+            f.locale = locale
+            f.timeZone = calendar.timeZone
+            f.calendar = calendar
+            f.setLocalizedDateFormatFromTemplate(template)
+            return f
+        }
     }
 
     /// 999, 1.2k, 230k, 1M, 1.5M.

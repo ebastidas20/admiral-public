@@ -65,10 +65,10 @@ final class ContextHoverTests: XCTestCase {
         let compacted = asOf.addingTimeInterval(60)
         let stale = known(870_000)
         XCTAssertTrue(stale.predates(compactedAt: compacted))
-        XCTAssertFalse(stale.warns(warnPercent: 15, compactedAt: compacted), "no amber after the compaction")
-        XCTAssertTrue(stale.warns(warnPercent: 15, compactedAt: asOf.addingTimeInterval(-60)), "an older one counts")
-        XCTAssertTrue(stale.warns(warnPercent: 15, compactedAt: nil))
-        XCTAssertFalse(stale.warns(warnPercent: nil, compactedAt: nil), "the warning switched off")
+        XCTAssertFalse(stale.warns(warnPercent: 15, compactedAt: compacted, running: true), "no amber after the compaction")
+        XCTAssertTrue(stale.warns(warnPercent: 15, compactedAt: asOf.addingTimeInterval(-60), running: true), "an older one counts")
+        XCTAssertTrue(stale.warns(warnPercent: 15, compactedAt: nil, running: true))
+        XCTAssertFalse(stale.warns(warnPercent: nil, compactedAt: nil, running: true), "the warning switched off")
         // Past the 10 minutes the compaction is not mentioned, and still no line 3.
         let text = hover(stale, now: compacted.addingTimeInterval(20 * 60), compactedAt: compacted)
         XCTAssertEqual(text, """
@@ -76,6 +76,35 @@ final class ContextHoverTests: XCTestCase {
         870k of 1M tokens used (87%)
         Model: Opus · as of 13:02
         """)
+    }
+
+    /// A stopped tab is never amber anywhere: the chip and the sidebar mark read `Display.warns`, and
+    /// the hover never says it will compact soon. One decision of "running" feeds all three.
+    func testAStoppedTabNeverWarnsOnTheChipTheSidebarOrTheHover() {
+        let near = known(870_000)
+        func display(running: Bool) -> ContextUsage.Display {
+            near.display(now: asOf, compactedAt: nil, running: running, runner: .agent, warnPercent: 15,
+                         formatTime: time)
+        }
+        let live = display(running: true), stopped = display(running: false)
+        XCTAssertTrue(live.warns, "running: the chip is amber and the sidebar mark shows")
+        XCTAssertFalse(live.stale)
+        XCTAssertTrue(live.hover.contains("the agent will compact soon"))
+        XCTAssertFalse(stopped.warns, "stopped: no amber chip, no sidebar mark")
+        XCTAssertTrue(stopped.stale, "stopped: the chip is dimmed")
+        XCTAssertEqual(stopped.hover, """
+        Context — this conversation
+        870k of 1M tokens used (87%)
+        ~130k left before auto-compact
+        Last reading 13:02 · the agent isn't running
+        """)
+        XCTAssertFalse(near.warns(warnPercent: 15, compactedAt: nil, running: false))
+    }
+
+    func testTimeLabelReusesItsFormatter() {
+        let a = ContextUsage.formatter("jmm", calendar: .current, locale: .current)
+        XCTAssertTrue(a === ContextUsage.formatter("jmm", calendar: .current, locale: .current))
+        XCTAssertFalse(a === ContextUsage.formatter("jmm", calendar: .current, locale: Locale(identifier: "en_GB")))
     }
 
     func testUnknownSize() {

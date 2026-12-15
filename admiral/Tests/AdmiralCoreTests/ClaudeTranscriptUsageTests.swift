@@ -176,6 +176,27 @@ final class ClaudeTranscriptUsageTests: XCTestCase {
         XCTAssertEqual(folder.context?.used, 458_002)
     }
 
+    /// The side-model rule must not stick: after `/clear` and `/model haiku` every reading is small
+    /// and on the new model; the second in a row is taken. One between two main readings is not.
+    func testANewModelOnTwoReadingsInARowIsTaken() {
+        func r(_ used: Int, _ model: String) -> ContextUsage { ContextUsage(used: used, size: 0, model: model) }
+        var tracker = ClaudeTranscriptUsage.ContextTracker()
+        tracker.read(r(458_000, "claude-opus-5-5"))
+        tracker.read(r(1_200, "claude-haiku-5"))
+        XCTAssertEqual(tracker.context?.used, 458_000, "one side-model reading is skipped")
+        tracker.read(r(1_500, "claude-haiku-5"))
+        XCTAssertEqual(tracker.context?.used, 1_500, "the second in a row on it: the conversation's model now")
+        tracker.read(r(1_900, "claude-haiku-5"))
+        XCTAssertEqual(tracker.context?.used, 1_900)
+
+        var interleaved = ClaudeTranscriptUsage.ContextTracker()
+        interleaved.read(r(458_000, "claude-opus-5-5"))
+        interleaved.read(r(1_200, "claude-haiku-5"))
+        interleaved.read(r(459_000, "claude-opus-5-5"))
+        interleaved.read(r(1_300, "claude-haiku-5"))
+        XCTAssertEqual(interleaved.context?.used, 459_000, "side calls between main readings never count")
+    }
+
     /// The folder that reads the transcript on the tick keeps the last reading, bytes appended
     /// since the last read only.
     func testTheTranscriptFolderKeepsTheLastReading() throws {

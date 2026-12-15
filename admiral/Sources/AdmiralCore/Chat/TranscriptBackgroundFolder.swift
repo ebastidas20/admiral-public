@@ -9,7 +9,8 @@ public struct TranscriptBackgroundFolder: Sendable {
     public private(set) var items: [BackgroundItem] = []
     /// The conversation's context as its last request carried it (`ClaudeTranscriptUsage.context`),
     /// read from the same appended bytes: the tab's `contextUsage`. Nil until a request is read.
-    public private(set) var context: ContextUsage?
+    public var context: ContextUsage? { contextTracker.context }
+    private var contextTracker = ClaudeTranscriptUsage.ContextTracker()
     /// Bytes of the transcript already folded.
     public private(set) var offset: UInt64 = 0
     /// The session's subagent transcripts: `<transcript minus .jsonl>/subagents`.
@@ -105,7 +106,7 @@ public struct TranscriptBackgroundFolder: Sendable {
         items = []
         stops = []
         offset = 0
-        context = nil
+        contextTracker = ClaudeTranscriptUsage.ContextTracker()
         return had
     }
 
@@ -125,10 +126,7 @@ public struct TranscriptBackgroundFolder: Sendable {
         let content = (obj["message"] as? [String: Any])?["content"]
         switch obj["type"] as? String {
         case "assistant":
-            if let reading = ClaudeTranscriptUsage.context(obj),
-               ClaudeTranscriptUsage.replaces(context, with: reading) {
-                context = reading
-            }
+            if let reading = ClaudeTranscriptUsage.context(obj) { contextTracker.read(reading) }
             for block in content as? [[String: Any]] ?? [] where block["type"] as? String == "tool_use" {
                 started(block, at: ts)
             }
