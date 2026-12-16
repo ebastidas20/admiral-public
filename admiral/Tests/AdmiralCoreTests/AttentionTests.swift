@@ -53,7 +53,7 @@ final class AttentionTests: XCTestCase {
 
     func testEverySessionIsToldToNotifyWhenItNeedsTheUser() {
         let instructions = rpc("initialize")["instructions"] as? String ?? ""
-        XCTAssertTrue(instructions.contains(AttentionInstructions.text))
+        XCTAssertTrue(instructions.contains(AttentionInstructions.builtIn))
         XCTAssertTrue(instructions.contains("Whenever you need the user's input"))
         XCTAssertTrue(instructions.contains("call notify"))
     }

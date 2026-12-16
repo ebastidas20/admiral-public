@@ -288,7 +288,10 @@ exactly what `commission` injected, then remove it. Use a scratch dir under your
   goals `.notifyAllDone`); the nag/probe nudges are typed into the tab and post nothing — `.nudge`
   (default off) is reserved so any future nudge notification is opt-in. Existing tabs keep old hook files
   until restarted. **Asking for the user is one routine**: `notify` (the standing instructions,
-  `AttentionInstructions`, tell every session to call it whenever it needs the user's input),
+  `AttentionInstructions`, tell every session to call it whenever it needs the user's input; the text is
+  editable at `<support>/attention-instructions.txt` — absent or blank = the built-in, like `GoalGuidance` —
+  and a `<support>/attention-off` marker switches the paragraph off, both in Settings → Notifications → Asking
+  for you, read as `initialize` answers so they apply to the next session, not a running one),
   the built-in AskUserQuestion (via the hook's `notify`), the chat mirror (`notifyAsking`) and an
   ACP question all raise `AgentSession.needsAttention` (`NotificationKind.raisesAttention`), whatever
   the toggles say. It draws the amber "!" badge on the tab's avatar and on the Dock icon
