@@ -54,6 +54,7 @@ struct NotificationsSettingsView: View {
             .padding(20)
         }
         .onAppear {
+            askingLoaded = false   // every appearance reloads without writing back
             let base = model.sessions.supportDir
             asking = AttentionInstructions.isEnabled(base: base)
             askingText = AttentionInstructions.text(base: base)
