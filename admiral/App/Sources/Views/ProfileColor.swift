@@ -3,7 +3,7 @@ import AdmiralCore
 
 /// A Claude account profile's color: the one picked in Settings → Profiles, else one derived
 /// from its name, from the same swatches the tab avatar editor offers. The default (`~/.claude`)
-/// login takes the accent. One place, so the Settings avatar, the New form, the schedule editor
+/// login takes the avatar default (the accent is per-window, `accentStyle`). One place, so the Settings avatar, the New form, the schedule editor
 /// and the sidebar dot always agree.
 enum ProfileColor {
     /// The tab avatar editor's swatches less gray, which reads as "disabled" on a dot.
@@ -11,9 +11,9 @@ enum ProfileColor {
 
     static func color(slug: String?, hex: String?) -> Color {
         if let hex, let picked = Color(hexString: hex) { return picked }
-        guard let slug else { return Theme.accent }
+        guard let slug else { return Theme.avatarDefault }
         let sum = slug.unicodeScalars.reduce(0) { $0 &+ Int($1.value) }
-        return Color(hexString: swatches[sum % swatches.count]) ?? Theme.accent
+        return Color(hexString: swatches[sum % swatches.count]) ?? Theme.avatarDefault
     }
 
     static func color(of profile: ClaudeProfile) -> Color { color(slug: profile.slug, hex: profile.colorHex) }

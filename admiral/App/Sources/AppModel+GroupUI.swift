@@ -27,10 +27,11 @@ extension AppModel {
     }
 
     /// Lowercased callsign → that member's tab color, for coloring `@name` in the timeline.
-    func mentionColors(_ group: ChatGroup) -> [String: Color] {
-        var colors: [String: Color] = ["all": Theme.accent]
+    func mentionColors(_ group: ChatGroup, accent: Color) -> [String: Color] {
+        var colors: [String: Color] = ["all": accent]
         for session in memberSessions(group) {
-            colors[session.displayTitle.lowercased()] = session.avatarColorHex.flatMap(Color.init(hexString:)) ?? Theme.accent
+            colors[session.displayTitle.lowercased()] = session.avatarColorHex.flatMap(Color.init(hexString:))
+                ?? Theme.avatarDefault
         }
         return colors
     }

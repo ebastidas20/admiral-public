@@ -244,6 +244,32 @@ final class AppModel: ObservableObject {
     @Published var sidebarCollapsed: Bool = UserDefaults.standard.bool(forKey: "admiral.sidebarCollapsed") {
         didSet { UserDefaults.standard.set(sidebarCollapsed, forKey: "admiral.sidebarCollapsed") }
     }
+    /// Hold ⌘ alone ~0.5 s: the sidebar's first nine rows show the ⌘ number that selects them
+    /// (`CommandHoldMonitor`, `SidebarOrder.shortcutNumber`). Never persisted.
+    @Published var showsItemNumbers = false
+    /// Settings → Appearance: the sidebar on the left (default) or the right, with Footprint
+    /// on the other side (`WindowLayout`). Profile-aware, so a probe can flip it.
+    @Published var sidebarPosition: SidebarPosition = .left {
+        didSet { appearanceDefaults.set(sidebarPosition.rawValue, forKey: SidebarPosition.key) }
+    }
+    /// Settings → Appearance: macOS's accent or one of the fixed palette (`AccentChoice`, default
+    /// violet). Profile-aware, like `sidebarPosition`.
+    @Published var accentChoice: AccentChoice = .violet {
+        didSet { appearanceDefaults.set(accentChoice.rawValue, forKey: AccentChoice.key) }
+    }
+    /// Bumped when macOS's accent changes, so `.system` redraws.
+    @Published private(set) var systemAccentRevision = 0
+    /// Reused while the choice and revision are unchanged, so views get the same colours each pass.
+    private var cachedAccentStyle = AccentStyle(choice: .violet)
+    var accentStyle: AccentStyle {
+        if cachedAccentStyle.choice != accentChoice || cachedAccentStyle.systemRevision != systemAccentRevision {
+            cachedAccentStyle = AccentStyle(choice: accentChoice, systemRevision: systemAccentRevision)
+        }
+        return cachedAccentStyle
+    }
+    var windowLayout: WindowLayout { WindowLayout(sidebarPosition) }
+    private let appearanceDefaults: UserDefaults
+    lazy var commandHold = CommandHoldMonitor { [weak self] showing in self?.showsItemNumbers = showing }
     /// Appearance: follow system / light / dark. Persisted.
     @Published var themeMode: ThemeMode =
         ThemeMode(rawValue: UserDefaults.standard.string(forKey: "admiral.themeMode") ?? "") ?? .auto {
@@ -792,6 +818,9 @@ final class AppModel: ObservableObject {
     /// `-probeAgentsUI <dir>`: Settings → Agents and ACP tabs drawn into PNGs from a fixture,
     /// dark and light, no agent (see `AgentsProbe.swift`).
     private let probeAgentsUI: String?
+    /// `-probeChromeUI <dir>`: hold-⌘ numbers, accents and Settings → Appearance drawn into PNGs
+    /// from a fixture, dark and light, plus the real ⌘ monitor fed synthetic events (see `ChromeProbe.swift`).
+    private let probeChromeUI: String?
     /// `-probeProfilesUI <dir>`: Settings → Profiles and the profile pill drawn into PNGs from a
     /// fixture, no claude (see `ProfilesProbe.swift`).
     private let probeProfilesUI: String?
@@ -847,6 +876,7 @@ final class AppModel: ObservableObject {
         self.probeFullScreen = argValue("-probeFullScreen")
         self.probeGroupsUI = argValue("-probeGroupsUI")
         self.probeAgentsUI = argValue("-probeAgentsUI")
+        self.probeChromeUI = argValue("-probeChromeUI")
         self.probeProfilesUI = argValue("-probeProfilesUI")
         let testHome = argValue("-uiTestClaudeHome").map { URL(fileURLWithPath: $0) }
         // Isolation profile: `ADMIRAL_PROFILE` env (primary — a dev instance is launched by
@@ -864,6 +894,10 @@ final class AppModel: ObservableObject {
             timeout: OperatorTokenStore.steadyTimeout)
         let storeDefaults: UserDefaults = self.profile
             .flatMap { UserDefaults(suiteName: "com.pedro.admiral.\($0)") } ?? .standard
+        self.appearanceDefaults = storeDefaults
+        // Initial values, not assignments: the didSet would store the default for a user who never chose.
+        _sidebarPosition = Published(initialValue: SidebarPosition.stored(in: storeDefaults))
+        _accentChoice = Published(initialValue: AccentChoice.stored(in: storeDefaults))
         let launchStore = LaunchOptionsStore(defaults: storeDefaults)
         self.launchOptionsStore = launchStore
         let bashRestoreStore = BashRestoreSettingsStore(defaults: storeDefaults)
@@ -1202,6 +1236,12 @@ final class AppModel: ObservableObject {
         // live PTY. Ignore it process-wide; writers see EPIPE instead.
         signal(SIGPIPE, SIG_IGN)
         AppState.shared.model = self
+        commandHold.start()
+        NotificationCenter.default.addObserver(
+            forName: NSColor.systemColorsDidChangeNotification, object: nil, queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated { self?.systemAccentRevision += 1 }
+        }
 
         // claude → macOS notifications: post on OSC 9/777, and a click selects the session.
         notifications.onActivate = { [weak self] id in
@@ -1484,6 +1524,11 @@ final class AppModel: ObservableObject {
         // Agents UI probe: same place — fixture ACP tabs with no agent, no bridge, no restore.
         if let dir = probeAgentsUI {
             runAgentsUIProbe(dir: dir)
+            return
+        }
+        // Chrome UI probe: same place — fixture tabs with no process, no bridge, no restore.
+        if let dir = probeChromeUI {
+            runChromeUIProbe(dir: dir)
             return
         }
         if let dir = probeProfilesUI {

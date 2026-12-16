@@ -12,6 +12,7 @@ import AdmiralCore
 /// Terminal view shows — it keeps no conversation state of its own, which is what keeps the
 /// two views in step.
 struct ChatView: View {
+    @Environment(\.accentStyle) private var accentStyle
     @EnvironmentObject var model: AppModel
     let session: AgentSession
 
@@ -200,9 +201,9 @@ struct ChatView: View {
             } label: {
                 Label("Jump to latest", systemImage: "arrow.down")
                     .font(.system(size: 12, weight: .semibold))
-                    .foregroundStyle(.white)
+                    .foregroundStyle(accentStyle.onColor)
                     .padding(.horizontal, 14).padding(.vertical, 8)
-                    .background(Rectangle().fill(Theme.accent).shadow(radius: 6, y: 2))
+                    .background(Rectangle().fill(accentStyle.color).shadow(radius: 6, y: 2))
             }
             .buttonStyle(.plain)
             .padding(.bottom, 12)
@@ -336,8 +337,9 @@ extension View {
 enum ChatText {
     /// `mentions` (group window only): lowercased member handle → its color. Each `@handle`
     /// that `GroupMention` would route on is drawn in that member's color (`@all` in accent).
-    static func attributed(_ text: String, cwd: String, mentions: [String: Color] = [:]) -> AttributedString {
-        var attributed = AssistantText.styled(text)
+    static func attributed(_ text: String, cwd: String, mentions: [String: Color] = [:],
+                           accent: AccentStyle) -> AttributedString {
+        var attributed = AssistantText.styled(text, accent: accent)
         let plain = String(attributed.characters)
         if !mentions.isEmpty {
             for token in GroupMention.mentions(plain, names: Array(mentions.keys)) {
@@ -346,7 +348,7 @@ enum ChatText {
                                                    limitedBy: characters.endIndex),
                       let end = characters.index(start, offsetBy: token.length,
                                                  limitedBy: characters.endIndex) else { continue }
-                attributed[start..<end].foregroundColor = mentions[token.name.lowercased()] ?? Theme.accent
+                attributed[start..<end].foregroundColor = mentions[token.name.lowercased()] ?? accent.color
                 attributed[start..<end].font = .system(size: 14, weight: .medium)
             }
         }
@@ -361,7 +363,7 @@ enum ChatText {
             guard let url = components?.url else { continue }
             attributed[start..<end].link = url
             attributed[start..<end].underlineStyle = .single
-            attributed[start..<end].foregroundColor = Theme.accent
+            attributed[start..<end].foregroundColor = accent.color
         }
         return attributed
     }
@@ -371,6 +373,7 @@ enum ChatText {
 /// tables as a grid, fenced code monospaced, headings bold, paragraphs as styled text with
 /// file paths clickable. Each block stays selectable.
 struct ChatMarkdownView: View {
+    @Environment(\.accentStyle) private var accentStyle
     let text: String
     let cwd: String
     var fontSize: CGFloat = 14
@@ -387,13 +390,13 @@ struct ChatMarkdownView: View {
     @ViewBuilder private func block(_ block: ChatBlock) -> some View {
         switch block {
         case let .paragraph(text):
-            Text(ChatText.attributed(text, cwd: cwd, mentions: mentions))
+            Text(ChatText.attributed(text, cwd: cwd, mentions: mentions, accent: accentStyle))
                 .font(.system(size: fontSize))
                 .lineSpacing(3)
                 .textSelection(.enabled)
                 .fixedSize(horizontal: false, vertical: true)
         case let .heading(level, text):
-            Text(ChatText.attributed(text, cwd: cwd))
+            Text(ChatText.attributed(text, cwd: cwd, accent: accentStyle))
                 .font(.system(size: level <= 1 ? fontSize + 3 : fontSize + 1, weight: .semibold))
                 .textSelection(.enabled)
                 .fixedSize(horizontal: false, vertical: true)
@@ -418,6 +421,7 @@ struct ChatMarkdownView: View {
 /// on the clipboard as markdown and as tab-separated rows for spreadsheets. Wider than the
 /// message, it scrolls sideways and keeps its width; a cell wraps at `maxCellWidth`.
 private struct ChatTableView: View {
+    @Environment(\.accentStyle) private var accentStyle
     static let maxCellWidth: CGFloat = 360
 
     let header: [String]
@@ -470,7 +474,7 @@ private struct ChatTableView: View {
 
     private func cell(_ text: String, bold: Bool = false) -> some View {
         CappedWidth(cap: Self.maxCellWidth) {
-            Text(ChatText.attributed(text, cwd: cwd))
+            Text(ChatText.attributed(text, cwd: cwd, accent: accentStyle))
                 .font(.system(size: fontSize - 1))
                 .fontWeight(bold ? .semibold : .regular)
                 .fixedSize(horizontal: false, vertical: true)
@@ -517,6 +521,7 @@ private struct NoticeLine: View {
 
 /// The human's message, right-aligned. Shared with the group window.
 struct PromptBubble: View {
+    @Environment(\.accentStyle) private var accentStyle
     let text: String
     let source: String?
     let ts: String
@@ -532,7 +537,7 @@ struct PromptBubble: View {
                     .padding(.horizontal, 13).padding(.vertical, 9)
                     .background(UnevenRoundedRectangle(topLeadingRadius: 14, bottomLeadingRadius: 14,
                                                        bottomTrailingRadius: 4, topTrailingRadius: 14)
-                        .fill(Theme.userPromptBackground))
+                        .fill(accentStyle.promptBackground))
                 HStack(spacing: 4) {
                     CopyControl(label: "Copy message", copied: $copied) { ChatClipboard.copy(text) }
                         .revealed(when: hovering || copied)
@@ -708,6 +713,7 @@ struct PulseDot: View {
 /// as the next prompt, and that prompt closes the card. Shared with the group window, which
 /// shows a member's question with this same card.
 struct AskCard: View {
+    @Environment(\.accentStyle) private var accentStyle
     let questions: [AskQuestion]
     /// The answers, one per question (multi-select joined with ", ").
     let onSubmit: ([String]) -> Void
@@ -726,8 +732,7 @@ struct AskCard: View {
                 HStack {
                     Spacer()
                     Button("Submit answers") { submit() }
-                        .buttonStyle(.borderedProminent)
-                        .tint(Theme.accent)
+                        .buttonStyle(.accentProminent)
                         .disabled(!complete)
                         .keyboardShortcut(.return, modifiers: .command)
                         .accessibilityIdentifier("ask-submit")
@@ -780,7 +785,7 @@ struct AskCard: View {
                 Image(systemName: multi ? (selected ? "checkmark.square.fill" : "square")
                                         : (selected ? "largecircle.fill.circle" : "circle"))
                     .font(.system(size: 14))
-                    .foregroundStyle(selected ? Theme.accent : Theme.secondaryText)
+                    .foregroundStyle(selected ? accentStyle.color : Theme.secondaryText)
                 VStack(alignment: .leading, spacing: 2) {
                     Text(option.label).font(.system(size: 13, weight: .medium)).foregroundStyle(Theme.primaryText)
                     if let description = option.description, !description.isEmpty {
@@ -798,8 +803,9 @@ struct AskCard: View {
                 Spacer(minLength: 0)
             }
             .padding(.horizontal, 10).padding(.vertical, 8)
-            .background(RoundedRectangle(cornerRadius: 8).fill(selected ? Theme.accent.opacity(0.1) : Theme.bubbleBackground))
-            .overlay(RoundedRectangle(cornerRadius: 8).stroke(selected ? Theme.accent : Theme.bubbleBorder))
+            .background(RoundedRectangle(cornerRadius: 8)
+                .fill(selected ? accentStyle.color.opacity(0.1) : Theme.bubbleBackground))
+            .overlay(RoundedRectangle(cornerRadius: 8).stroke(selected ? accentStyle.color : Theme.bubbleBorder))
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -866,7 +872,7 @@ private struct NeedsCard: View {
                 Text(text).font(.system(size: 13.5)).fixedSize(horizontal: false, vertical: true)
                 HStack(spacing: 8) {
                     Button("Allow") { model.allowPermission(session) }
-                        .buttonStyle(.borderedProminent).tint(Theme.accent)
+                        .buttonStyle(.accentProminent)
                     Button("Deny") { model.interrupt(session) }
                     // An ACP tab has no terminal to open.
                     if !session.backend.isACP {
@@ -905,6 +911,7 @@ private struct CardHeader: View {
 /// Shift+Enter is a newline, files dropped or attached ride along as escaped paths, and
 /// while the agent works the send button becomes Stop (Esc).
 struct ChatComposer: View {
+    @Environment(\.accentStyle) private var accentStyle
     @EnvironmentObject var model: AppModel
     let session: AgentSession
     let isWorking: Bool
@@ -1035,7 +1042,7 @@ struct ChatComposer: View {
                                    onStop: { model.interrupt(session) }, onSend: send)
             }
         }
-        .composerBox(focused: focused || slashOpen || fileMenu != nil)
+        .composerBox(focused: focused || slashOpen || fileMenu != nil, accent: accentStyle.color)
         // Anchored above the box: a zero-height strip on its top edge, the list hanging up from it.
         .overlay(alignment: .top) {
             if slashOpen {
@@ -1162,15 +1169,15 @@ struct ChatComposer: View {
 /// The composer's box: padding, radius, the accent border while focused, the reading width.
 /// Shared by the tab and group composers so the two can't drift.
 extension View {
-    func composerChrome(focused: Bool) -> some View {
-        composerBox(focused: focused).composerColumn()
+    func composerChrome(focused: Bool, accent: Color) -> some View {
+        composerBox(focused: focused, accent: accent).composerColumn()
     }
 
     /// The box itself.
-    func composerBox(focused: Bool) -> some View {
+    func composerBox(focused: Bool, accent: Color) -> some View {
         padding(.horizontal, 10).padding(.vertical, 8)
             .background(RoundedRectangle(cornerRadius: 12).fill(Theme.bubbleBackground))
-            .overlay(RoundedRectangle(cornerRadius: 12).stroke(focused ? Theme.accent : Theme.bubbleBorder))
+            .overlay(RoundedRectangle(cornerRadius: 12).stroke(focused ? accent : Theme.bubbleBorder))
     }
 
     /// Where the box sits: the timeline's reading width and margins.
@@ -1196,6 +1203,7 @@ struct ComposerHint: View {
 
 /// Send, or Stop while the agent works and nothing is typed.
 struct ComposerSendButton: View {
+    @Environment(\.accentStyle) private var accentStyle
     let stop: Bool
     let hasContent: Bool
     let isWorking: Bool
@@ -1214,9 +1222,10 @@ struct ComposerSendButton: View {
             .accessibilityIdentifier("chat-stop")
         } else {
             Button(action: onSend) {
-                Image(systemName: "arrow.up").font(.system(size: 13, weight: .bold)).foregroundStyle(.white)
+                Image(systemName: "arrow.up").font(.system(size: 13, weight: .bold))
+                    .foregroundStyle(accentStyle.onColor)
                     .frame(width: 28, height: 28)
-                    .background(Circle().fill(hasContent ? Theme.accent : Theme.pendingGray))
+                    .background(Circle().fill(hasContent ? accentStyle.color : Theme.pendingGray))
             }
             .buttonStyle(.plain)
             .disabled(!hasContent)

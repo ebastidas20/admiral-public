@@ -60,6 +60,7 @@ struct ReorderDropDelegate: DropDelegate {
 /// New Session / New Bash actions pinned at the bottom. Collapsed shows icons only;
 /// expanded shows search + icons + names. Never hidden.
 struct SidebarView: View {
+    @Environment(\.accentStyle) private var accentStyle
     @EnvironmentObject var model: AppModel
     @State private var search = ""
     @State private var pendingSearchFocus = false
@@ -97,14 +98,24 @@ struct SidebarView: View {
         model.sessions.sessions.first { $0.id == id }
     }
 
+    /// The ⌘ number per row while ⌘ is held, from the full list (`SidebarOrder.shortcutNumber`).
+    private var itemNumbers: [SidebarItem: Int] {
+        guard model.showsItemNumbers else { return [:] }
+        let items = model.sidebarItems
+        return Dictionary(uniqueKeysWithValues: items.compactMap { item in
+            SidebarOrder.shortcutNumber(of: item, in: items).map { (item, $0) }
+        })
+    }
+
     @ViewBuilder
-    private func row(_ item: SidebarItem) -> some View {
+    private func row(_ item: SidebarItem, number: Int?) -> some View {
         switch item {
         case .session(let id):
             if let session = session(id) {
                 SessionRow(
                     session: session, collapsed: collapsed,
                     selected: model.selectedItem == item,
+                    number: number,
                     onSelect: { model.selectItem(item) },
                     onRequestDelete: { pendingDelete = session }
                 )
@@ -114,6 +125,7 @@ struct SidebarView: View {
                 GroupRow(
                     group: group, collapsed: collapsed,
                     selected: model.selectedItem == item,
+                    number: number,
                     onSelect: { model.selectItem(item) },
                     onRename: { renamingGroup = group },
                     onRequestDelete: { pendingGroupDelete = group }
@@ -202,15 +214,16 @@ struct SidebarView: View {
             }
             ScrollView {
                 VStack(spacing: 2) {
+                    let numbers = itemNumbers
                     ForEach(filteredItems) { item in
-                        row(item)
+                        row(item, number: numbers[item])
                             .opacity(dragging == item.id ? 0.4 : 1)
                             .overlay {
                                 if groupDropTarget == item.id {
                                     Rectangle()
-                                        .fill(Theme.accent.opacity(0.18))
+                                        .fill(accentStyle.color.opacity(0.18))
                                         .overlay(Rectangle()
-                                            .strokeBorder(Theme.accent, style: StrokeStyle(lineWidth: 1, dash: [3, 2])))
+                                            .strokeBorder(accentStyle.color, style: StrokeStyle(lineWidth: 1, dash: [3, 2])))
                                         .allowsHitTesting(false)
                                 }
                             }
@@ -291,6 +304,7 @@ private struct GroupRow: View {
     let group: ChatGroup
     var collapsed: Bool
     var selected: Bool
+    var number: Int? = nil
     var onSelect: () -> Void
     var onRename: () -> Void
     var onRequestDelete: () -> Void
@@ -304,10 +318,11 @@ private struct GroupRow: View {
             },
             name: group.name, collapsed: collapsed, selected: selected,
             onSelect: onSelect, onEditIcon: onSelect,
+            number: number,
             trailing: { EmptyView() }
         )
         .help(group.name)
-        .popover(isPresented: $showMembers, arrowEdge: .trailing) {
+        .popover(isPresented: $showMembers, arrowEdge: model.windowLayout.sidebarPopoverEdge) {
             GroupMembersPopover(groupID: group.id)
         }
         .contextMenu {
@@ -373,9 +388,15 @@ private struct ItemButton<Icon: View, Trailing: View>: View {
     let selected: Bool
     let onSelect: () -> Void
     let onEditIcon: () -> Void
+    var number: Int? = nil
     @ViewBuilder var trailing: () -> Trailing
 
-    private var avatar: some View { icon() }
+    private var avatar: some View {
+        icon().overlay(alignment: .bottomTrailing) {
+            if let number { ItemNumberBadge(number: number).offset(x: 5, y: 5).transition(.opacity) }
+        }
+        .animation(.easeOut(duration: 0.12), value: number)
+    }
 
     var body: some View {
         HStack(spacing: 10) {
@@ -421,11 +442,29 @@ enum SidebarMetrics {
     static let miniRow: CGFloat = 20
 }
 
+/// A row's ⌘ number, on its icon while ⌘ is held (`AppModel.showsItemNumbers`). Inverse of the
+/// sidebar (label colour fill, surface digit), so it reads in both themes with any accent.
+struct ItemNumberBadge: View {
+    let number: Int
+
+    var body: some View {
+        Text("\(number)")
+            .font(.system(size: 10, weight: .bold).monospacedDigit())
+            .foregroundStyle(Theme.surface)
+            .frame(minWidth: 15, minHeight: 15)
+            .background(RoundedRectangle(cornerRadius: 4, style: .continuous).fill(Theme.primaryText))
+            .overlay(RoundedRectangle(cornerRadius: 4, style: .continuous)
+                .stroke(Theme.sidebarBackground, lineWidth: 1.5))
+            .accessibilityLabel("Command-\(number)")
+    }
+}
+
 struct SessionRow: View {
     @EnvironmentObject var model: AppModel
     let session: AgentSession
     var collapsed: Bool
     var selected: Bool
+    var number: Int? = nil
     var onSelect: () -> Void = {}
     var onRequestDelete: () -> Void = {}
     @State private var editing = false
@@ -445,6 +484,7 @@ struct SessionRow: View {
             },
             name: session.displayTitle, collapsed: collapsed, selected: selected,
             onSelect: onSelect, onEditIcon: { editing = true },
+            number: number,
             trailing: {
                 // An ACP tab names its agent here — the provider badge's slot — so a tab in a
                 // container never reads as one on this Mac.
@@ -460,7 +500,7 @@ struct SessionRow: View {
             }
         )
         .help(session.displayTitle)
-        .popover(isPresented: $editing, arrowEdge: .trailing) {
+        .popover(isPresented: $editing, arrowEdge: model.windowLayout.sidebarPopoverEdge) {
             AvatarEditorPopover(
                 initialName: session.customName ?? session.displayTitle,
                 initialColorHex: session.avatarColorHex,
@@ -632,6 +672,7 @@ private struct ActionButton: View {
 /// view (not ActionButton flags) because the on-state label/tint/trailing dot are
 /// state displays, not a fire-and-forget action.
 private struct ServerToggleRow: View {
+    @Environment(\.accentStyle) private var accentStyle
     @EnvironmentObject var model: AppModel
     let collapsed: Bool
 
@@ -644,7 +685,7 @@ private struct ServerToggleRow: View {
                 Image(systemName: "antenna.radiowaves.left.and.right")
                     .font(.system(size: 15, weight: .medium))
                     .frame(width: SidebarMetrics.icon, height: SidebarMetrics.icon)
-                    .foregroundStyle(running ? Theme.accent : Theme.secondaryText)
+                    .foregroundStyle(running ? accentStyle.color : Theme.secondaryText)
                 if !collapsed {
                     Text(running ? "API Server :\(String(model.apiServerPort ?? 0))" : "API Server")
                         .font(.system(size: 13))
@@ -680,6 +721,7 @@ private struct ServerToggleRow: View {
 /// enabled and the soonest countdown), and a red dot while any schedule's latest fire went
 /// wrong (`Overview.needsAttention`). Collapsed, it is the clock and the dot.
 private struct SchedulesRow: View {
+    @Environment(\.accentStyle) private var accentStyle
     @EnvironmentObject var model: AppModel
     let collapsed: Bool
     /// Read from the model, which refreshes it on its own tick: a timer held by this view is
@@ -727,7 +769,7 @@ private struct SchedulesRow: View {
     /// color so it reads against the icon, like `UnseenWorkDot`'s badge.
     private func dot(badge: Bool) -> some View {
         Circle()
-            .fill(ScheduleStyle.color(.failed))
+            .fill(ScheduleStyle.color(.failed, accent: accentStyle.color))
             .frame(width: badge ? 9 : 8, height: badge ? 9 : 8)
             .overlay { if badge { Circle().stroke(Theme.sidebarBackground, lineWidth: 1.5) } }
             .accessibilityLabel("A schedule needs attention")
@@ -747,7 +789,7 @@ struct Avatar: View {
         self.tint = tint; self.symbol = symbol; self.size = size; self.profile = profile
     }
     init(colorHex: String?, symbol: String, size: CGFloat = 30, profile: String? = nil) {
-        self.init(tint: colorHex.flatMap(Color.init(hexString:)) ?? Theme.accent, symbol: symbol, size: size,
+        self.init(tint: colorHex.flatMap(Color.init(hexString:)) ?? Theme.avatarDefault, symbol: symbol, size: size,
                   profile: profile)
     }
     /// What the bottom-right corner carries (`TabBadge`): the amber "!" when the tab asked for

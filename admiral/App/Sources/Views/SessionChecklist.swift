@@ -72,6 +72,7 @@ extension SessionChecklist where RowMenu == EmptyView, Accessory == EmptyView {
 /// at full strength — done recedes, pending sits between them — so the eye lands on the
 /// current work without any row shouting.
 private struct ChecklistRow: View {
+    @Environment(\.accentStyle) private var accentStyle
     let item: PlanItem
     private static let dot: CGFloat = 6
 
@@ -94,7 +95,7 @@ private struct ChecklistRow: View {
         case .completed:
             Circle().fill(Theme.checkGreen)
         case .inProgress:
-            Circle().fill(Theme.accent)
+            Circle().fill(accentStyle.color)
         case .pending:
             Circle().strokeBorder(Theme.pendingGray, lineWidth: 1)
         }

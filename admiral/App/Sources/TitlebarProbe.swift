@@ -10,7 +10,9 @@ import AdmiralCore
 /// out empty the header looks right and nothing moves — a silent failure only a real drag
 /// reveals. So this asserts on the region itself (AppKit's own description of it): the empty
 /// header is in it, the toolbar buttons are not, the header still shows the pane color, and the
-/// buttons still click. With a transcript it repeats the checks with that tab open in Chat.
+/// buttons still click, in both sidebar positions (Settings → Appearance), and that each end's
+/// toolbar button toggles the pane at that edge. With a transcript it repeats the checks with that
+/// tab open in Chat.
 extension AppModel {
     func runTitlebarProbe(proof: String, transcript: String?) {
         Task { @MainActor in
@@ -123,15 +125,20 @@ extension AppModel {
                 }
             }
 
+            var clicks = 0
             func click(_ p: NSPoint) async {
-                func event(_ type: NSEvent.EventType) -> NSEvent? {
-                    NSEvent.mouseEvent(with: type, location: p, modifierFlags: [],
-                                       timestamp: ProcessInfo.processInfo.systemUptime,
-                                       windowNumber: window.windowNumber, context: nil,
-                                       eventNumber: 0, clickCount: 1, pressure: 1)
+                // Both through the queue, down first and stamped earlier, as a real click arrives. An
+                // up queued ahead of its down gets every other click dropped on macOS 27.
+                clicks += 1
+                let now = ProcessInfo.processInfo.systemUptime
+                for (type, time) in [(NSEvent.EventType.leftMouseDown, now), (.leftMouseUp, now + 0.05)] {
+                    if let event = NSEvent.mouseEvent(
+                        with: type, location: p, modifierFlags: [], timestamp: time,
+                        windowNumber: window.windowNumber, context: nil,
+                        eventNumber: clicks, clickCount: 1, pressure: type == .leftMouseDown ? 1 : 0) {
+                        NSApp.postEvent(event, atStart: false)
+                    }
                 }
-                if let up = event(.leftMouseUp) { NSApp.postEvent(up, atStart: false) }
-                if let down = event(.leftMouseDown) { NSApp.sendEvent(down) }
                 try? await Task.sleep(for: .milliseconds(500))
             }
             /// Click a toolbar toggle twice: it must flip, then flip back (so nothing persists).
@@ -145,17 +152,41 @@ extension AppModel {
                       "\(before) → \(flipped) → \(restored)")
             }
 
-            checkHeader("tab")
-            let savedSidebar = sidebarCollapsed, savedFootprint = showTouchedReposPanel
-            let platters = views(frameView, named: "NSToolbarPlatterView")
-                .map { $0.convert($0.bounds, to: nil) }.sorted { $0.minX < $1.minX }
-            if let leading = platters.first, let trailing = platters.last {
-                await checkToggle("sidebar", at: leading.midX) { sidebarCollapsed }
-                // The Footprint toggle is the trailing group's last button.
-                await checkToggle("footprint", at: trailing.maxX - 20) { showTouchedReposPanel }
+            /// The whole window, for looking at the layout.
+            func saveWindow(_ label: String) {
+                guard let rep = frameView.bitmapImageRepForCachingDisplay(in: frameView.bounds) else { return }
+                frameView.cacheDisplay(in: frameView.bounds, to: rep)
+                try? rep.representation(using: .png, properties: [:])?
+                    .write(to: URL(fileURLWithPath: proof + ".\(label)-window.png"))
             }
-            sidebarCollapsed = savedSidebar
-            showTouchedReposPanel = savedFootprint
+            @MainActor func isOpen(_ pane: WindowLayout.Pane) -> Bool {
+                pane == .sidebar ? !sidebarCollapsed : showTouchedReposPanel
+            }
+
+            let savedSidebar = sidebarCollapsed, savedFootprint = showTouchedReposPanel
+            let savedPosition = sidebarPosition
+            for position in SidebarPosition.allCases {
+                sidebarPosition = position
+                try? await Task.sleep(for: .seconds(1))
+                let label = position == .left ? "tab" : "tab-right"
+                checkHeader(label)
+                saveWindow(label)
+                // The leading button toggles the pane at the window's left edge, the trailing
+                // group's last one the right edge's (`WindowLayout`).
+                let layout = windowLayout
+                let platters = views(frameView, named: "NSToolbarPlatterView")
+                    .map { $0.convert($0.bounds, to: nil) }.sorted { $0.minX < $1.minX }
+                if let leading = platters.first, let trailing = platters.last {
+                    await checkToggle("\(label): leading \(layout.leadingToggle.rawValue)", at: leading.midX) {
+                        isOpen(layout.leadingToggle)
+                    }
+                    await checkToggle("\(label): trailing \(layout.trailingToggle.rawValue)",
+                                      at: trailing.maxX - 20) { isOpen(layout.trailingToggle) }
+                }
+                sidebarCollapsed = savedSidebar
+                showTouchedReposPanel = savedFootprint
+            }
+            sidebarPosition = savedPosition
 
             if let transcript {
                 if config.features.chatView {

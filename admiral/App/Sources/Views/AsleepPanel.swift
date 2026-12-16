@@ -4,6 +4,7 @@ import AdmiralCore
 /// What a sleeping tab shows in place of its terminal or chat: the faded avatar with its "zZ",
 /// why it is asleep, and Awake, which resumes its claude at the same conversation.
 struct AsleepPanel: View {
+    @Environment(\.accentStyle) private var accentStyle
     let session: AgentSession
     let onAwake: () -> Void
 
@@ -22,7 +23,7 @@ struct AsleepPanel: View {
                 Text("Awake").font(.system(size: 13, weight: .semibold)).padding(.horizontal, 10)
             }
             .buttonStyle(.borderedProminent)
-            .tint(Theme.accent)
+            .tint(accentStyle.color)
             .controlSize(.large)
             .keyboardShortcut(.defaultAction)
             .accessibilityIdentifier("session-awake")

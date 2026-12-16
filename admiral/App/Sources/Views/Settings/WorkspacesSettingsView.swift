@@ -9,6 +9,7 @@ import AdmiralCore
 /// selected workspace's card below it. Every edit saves as it is typed. A `workspace_*` bridge tool
 /// changes the same store, and this pane follows it.
 struct WorkspacesSettingsView: View {
+    @Environment(\.accentStyle) private var accentStyle
     @EnvironmentObject private var model: AppModel
     @ObservedObject var store: WorkspaceStore
     @State private var selected: UUID?
@@ -130,7 +131,7 @@ struct WorkspacesSettingsView: View {
             HStack(spacing: 10) {
                 Image(systemName: "folder")
                     .font(.system(size: 14))
-                    .foregroundStyle(exists ? Theme.accent : Theme.busyAmber)
+                    .foregroundStyle(exists ? accentStyle.color : Theme.busyAmber)
                     .frame(width: 18)
                 VStack(alignment: .leading, spacing: 1) {
                     Text(workspace.name).font(.system(size: 13, weight: .medium))
@@ -198,7 +199,7 @@ struct WorkspacesSettingsView: View {
                             }
                             .buttonStyle(.plain)
                             .font(.system(size: 12))
-                            .foregroundStyle(workspace.exists ? Theme.accent : Theme.secondaryText.opacity(0.6))
+                            .foregroundStyle(workspace.exists ? accentStyle.color : Theme.secondaryText.opacity(0.6))
                             .disabled(!workspace.exists)
                             .accessibilityIdentifier("workspace-show-in-finder")
                         }
@@ -317,7 +318,7 @@ struct AddWorkspaceSheet: View {
                 Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
                 Button("Add Workspace", action: submit)
                     .keyboardShortcut(.defaultAction)
-                    .buttonStyle(.borderedProminent)
+                    .buttonStyle(.accentProminent)
                     .disabled(!canAdd)
                     .accessibilityIdentifier("workspace-add-confirm")
             }

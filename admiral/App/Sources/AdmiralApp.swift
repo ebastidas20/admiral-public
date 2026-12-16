@@ -1,6 +1,7 @@
 import SwiftUI
 import AppKit
 import AppIntents
+import AdmiralCore
 
 /// Kills every session's process group when the app quits, so no claude / node / MCP
 /// child is left orphaned. Sessions themselves are untouched, so they restore on relaunch.
@@ -43,7 +44,11 @@ struct AdmiralApp: App {
         .commands { AdmiralCommands(model: model) }
 
         WindowGroup("Message", id: ExpandedMessage.windowID, for: ExpandedMessage.self) { $message in
-            if let message { ExpandedMessageView(message: message).environmentObject(model) }
+            if let message {
+                ExpandedMessageView(message: message)
+                    .environmentObject(model)
+                    .admiralAccent(model.accentStyle)
+            }
         }
         .defaultSize(width: 820, height: 640)
         .restorationBehavior(.disabled)
@@ -99,7 +104,7 @@ struct AdmiralCommands: Commands {
                 .keyboardShortcut(.upArrow, modifiers: [.command, .shift])
             Button("Move Session Down") { model.moveSelectedDown() }
                 .keyboardShortcut(.downArrow, modifiers: [.command, .shift])
-            ForEach(1...9, id: \.self) { n in
+            ForEach(1...SidebarOrder.shortcutCount, id: \.self) { n in
                 Button("Select Item \(n)") { model.selectByIndex(n - 1) }
                     .keyboardShortcut(KeyEquivalent(Character("\(n)")), modifiers: .command)
             }
