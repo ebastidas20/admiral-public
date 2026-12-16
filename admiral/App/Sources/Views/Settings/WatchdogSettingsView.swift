@@ -9,6 +9,8 @@ struct WatchdogSettingsView: View {
     @EnvironmentObject private var model: AppModel
     @State private var config: WatchdogConfig = .default
     @State private var goals: GoalsNudgeConfig = .default
+    /// The master Goals switch (`GoalsSwitch`): off stops the ask, the review and the nudge.
+    @State private var goalsOn = true
     /// The editable goal-writing guidance. Empty means "use the built-in" — the same meaning
     /// the file has, so the box and the file never disagree about what a blank one implies.
     @State private var guidance = ""
@@ -17,20 +19,30 @@ struct WatchdogSettingsView: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 20) {
                 SettingsCard("Goals",
-                             "Separate from the watchdog: a session with goals set over the "
+                             "Admiral asks each session for the outcomes of its request and "
+                                + "reviews them when a turn ends. Separately, a session with goals set over the "
                                 + "bridge is probed once it has been idle past the threshold, "
                                 + "and nagged with whatever is still open. The probe's answer "
                                 + "is what marks a goal done. A session only ever gets one "
                                 + "nudge at a time — the watchdog goes first.") {
+                    Toggle("Goals", isOn: $goalsOn)
+                        .toggleStyle(.switch)
+                        .accessibilityIdentifier("settings-goals-master")
+                    Text("Off: sessions are never asked to set goals, never asked to review them "
+                         + "when a turn ends, and never nudged. Applies from the next prompt.")
+                        .font(.system(size: 11)).foregroundStyle(Theme.secondaryText)
                     Toggle("Nudge sessions with open goals", isOn: $goals.enabled)
                         .toggleStyle(.switch)
                         .accessibilityIdentifier("settings-goals-toggle")
+                        .disabled(!goalsOn)
                     Stepper("Probe after \(goals.idleThresholdMinutes) min idle",
                             value: $goals.idleThresholdMinutes, in: 1...120)
                         .font(.system(size: 12))
+                        .disabled(!goalsOn)
                     Stepper("Reclaim unanswered probe after \(goals.probeTimeoutMinutes) min",
                             value: $goals.probeTimeoutMinutes, in: 1...60)
                         .font(.system(size: 12))
+                        .disabled(!goalsOn)
                 }
 
                 SettingsCard("How goals should be written",
@@ -105,6 +117,7 @@ struct WatchdogSettingsView: View {
         .onAppear {
             config = model.watchdogConfigStore.load()
             goals = model.goalsNudgeConfigStore.load()
+            goalsOn = GoalsSwitch.isOn(base: model.sessions.supportDir)
             // The box shows the override only. Blank = no override, which is exactly what an
             // absent file means — so what you see is what is stored, not the effective text.
             guidance = GoalGuidance.isCustomized(base: model.sessions.supportDir)
@@ -113,6 +126,7 @@ struct WatchdogSettingsView: View {
         }
         .onChange(of: config) { _, newValue in model.watchdogConfigStore.save(newValue) }
         .onChange(of: goals) { _, newValue in model.goalsNudgeConfigStore.save(newValue) }
+        .onChange(of: goalsOn) { _, on in GoalsSwitch.set(on, base: model.sessions.supportDir) }
         .onChange(of: guidance) { _, newValue in
             GoalGuidance.set(newValue, base: model.sessions.supportDir)
         }

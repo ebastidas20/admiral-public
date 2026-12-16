@@ -71,6 +71,6 @@ final class SettingsUITests: XCTestCase {
 
         select("Notifications")
         XCTAssertTrue(app.staticTexts["Session notifications"].waitForExistence(timeout: 5))
-        XCTAssertTrue(app.descendants(matching: .any)["settings-notifications-toggle"].firstMatch.exists)
+        XCTAssertTrue(app.descendants(matching: .any)["settings-notifications-style"].firstMatch.exists)
     }
 }

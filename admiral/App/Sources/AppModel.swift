@@ -21,6 +21,8 @@ enum NewSessionMode { case claudeCode, bash }
 final class AppModel: ObservableObject {
     let host: SwiftTermHost
     let sessions: SessionManager
+    /// Unsent Chat composer text per tab. Not `@Published`: a keystroke must not re-render the app.
+    let composerDrafts = ComposerDrafts()
     let bridge: BridgeCore
     /// Prompts sent to new tabs on a cron; the `schedule_*` tools drive it too.
     let scheduler: SchedulerService
@@ -30,8 +32,20 @@ final class AppModel: ObservableObject {
     /// Held while this instance runs the support folder's schedules (`SchedulerLock`): a dev
     /// build beside the installed app must not open every run a second time.
     private var schedulerLock: SchedulerLock?
-    /// The Schedules sheet.
-    @Published var showSchedules = false
+    /// The Schedules sheet. Closing it (by any path, the system Close included) refreshes the
+    /// sidebar row at once.
+    @Published var showSchedules = false {
+        didSet { if oldValue && !showSchedules { refreshScheduleOverviews() } }
+    }
+    /// The sidebar Schedules row's line, refreshed on the tick (a per-view timer is rebuilt with
+    /// the sidebar every second and never fires).
+    @Published private(set) var scheduleOverviews: [SchedulerService.Overview] = []
+    private var scheduleOverviewsAt = Date.distantPast
+
+    func refreshScheduleOverviews() {
+        scheduleOverviews = scheduler.overview()
+        scheduleOverviewsAt = Date()
+    }
     /// Whether this instance runs the schedules (the probe reports it).
     var holdsSchedules: Bool { schedulerLock != nil }
     let mcp: MCPServer
@@ -106,7 +120,12 @@ final class AppModel: ObservableObject {
     private(set) lazy var goalsNudge = GoalsService(
         manager: sessions,
         goalsStore: goalsStore,
-        configProvider: { [goalsNudgeConfigStore] in goalsNudgeConfigStore.load() },
+        configProvider: { [goalsNudgeConfigStore, sessions] in
+            var config = goalsNudgeConfigStore.load()
+            // Goals off means no goals nudge either, whatever the nudge toggle says.
+            if !GoalsSwitch.isOn(base: sessions.supportDir) { config.enabled = false }
+            return config
+        },
         idle: idleClock,
         notify: { [weak self] id, title, body in
             self?.notifications.post(kind: .done, title: title, body: body, sessionID: id)
@@ -345,8 +364,41 @@ final class AppModel: ObservableObject {
     /// Persisted; default on.
     @Published var notificationsEnabled: Bool =
         UserDefaults.standard.object(forKey: NotificationPolicy.masterKey) as? Bool ?? true {
-        didSet { UserDefaults.standard.set(notificationsEnabled, forKey: NotificationPolicy.masterKey) }
+        didSet {
+            UserDefaults.standard.set(notificationsEnabled, forKey: NotificationPolicy.masterKey)
+            badgeShown = NotificationStyle.badgeShown()
+        }
     }
+    /// Settings → Notifications "Notify with": Off is the master switch; the rest is the style.
+    enum NotifyChoice: String, CaseIterable, Identifiable {
+        case banners, badge, both, off
+        var id: String { rawValue }
+        var label: String {
+            switch self {
+            case .banners: "Banners"
+            case .badge: "Badge"
+            case .both: "Banners and badge"
+            case .off: "Off"
+            }
+        }
+    }
+
+    var notifyChoice: NotifyChoice {
+        get {
+            guard notificationsEnabled else { return .off }
+            return NotifyChoice(rawValue: NotificationStyle.current().rawValue) ?? .both
+        }
+        set {
+            if let style = NotificationStyle(rawValue: newValue.rawValue) {
+                UserDefaults.standard.set(style.rawValue, forKey: NotificationStyle.key)
+            }
+            notificationsEnabled = newValue != .off
+            badgeShown = NotificationStyle.badgeShown()
+        }
+    }
+    /// Is the amber "!" drawn (tab avatars, the Dock)? Published so a change in Settings
+    /// redraws the sidebar and the Dock at once.
+    @Published private(set) var badgeShown = NotificationStyle.badgeShown()
     /// Cycle auto → light → dark → auto.
     func cycleTheme() {
         switch themeMode { case .auto: themeMode = .light; case .light: themeMode = .dark; case .dark: themeMode = .auto }
@@ -1097,11 +1149,16 @@ final class AppModel: ObservableObject {
         manager.objectWillChange
             .sink { [weak self] in self?.objectWillChange.send() }
             .store(in: &bag)
-        // The Dock icon carries the amber "!" while any tab needs the user.
+        // The Dock icon carries the number of badged tabs, unless Settings hide the badge.
         manager.$sessions
-            .map { $0.contains(where: \.needsAttention) }
+            .map { $0.filter(\.flagged).count }
+            .combineLatest($badgeShown)
+            .map { count, shown in shown ? count : 0 }
             .removeDuplicates()
-            .sink { DockAttention.show($0) }
+            .sink { DockAttention.show(count: $0) }
+            .store(in: &bag)
+        NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)
+            .sink { [weak manager] _ in manager?.clearSelectedNotice() }
             .store(in: &bag)
         // Same for goals, which the panel draws from their file: without this a goal changed
         // from the panel's menu, or over the bridge, shows only once something else redraws.
@@ -1274,6 +1331,8 @@ final class AppModel: ObservableObject {
         notifications.onActivate = { [weak self] id in
             self?.sessions.selectedID = id
         }
+        // With the badge on, any notification that went out also badges its tab.
+        notifications.onAttention = { [weak self] id in self?.sessions.raiseNotice(id) }
         // Hook- and tool-driven notifications ride the bridge: `notify` → the one gated post.
         notifications.isViewing = { [weak self] id in
             guard let self else { return false }
@@ -2070,6 +2129,8 @@ final class AppModel: ObservableObject {
         prWatch.tick()
         autoIcon.tick()
         if schedulerLock != nil { scheduler.tick() }
+        if Date().timeIntervalSince(scheduleOverviewsAt) >= 5 { refreshScheduleOverviews() }
+        composerDrafts.retain(only: Set(sessions.sessions.map(\.id)))
         // Busy group members that went idle get the wake they were holding.
         if groupsEnabled {
             groupService.flushPending()
