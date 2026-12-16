@@ -20,8 +20,8 @@ final class SessionLifecycleTests: XCTestCase {
         store.upsert(OpenSessionRecord(cwd: "/a", sessionID: "s1", callsign: "A"))
         store.upsert(OpenSessionRecord(cwd: "/b", sessionID: "s2", callsign: "B"))
         store.upsert(OpenSessionRecord(cwd: "/a2", sessionID: "s1", callsign: "A2")) // upsert by id
-        XCTAssertEqual(store.all().map(\.sessionID), ["s2", "s1"])
-        XCTAssertEqual(store.all().last?.cwd, "/a2")
+        XCTAssertEqual(store.all().map(\.sessionID), ["s1", "s2"], "an upsert keeps the saved place")
+        XCTAssertEqual(store.all().first?.cwd, "/a2")
         store.remove(sessionID: "s2")
         XCTAssertEqual(store.all().map(\.sessionID), ["s1"])
     }

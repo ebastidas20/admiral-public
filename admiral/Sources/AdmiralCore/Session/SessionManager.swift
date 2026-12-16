@@ -15,6 +15,7 @@ public final class SessionManager: ObservableObject {
             update(id) {
                 if $0.hasUnseenWork { $0.hasUnseenWork = false }
                 if $0.needsAttention { $0.needsAttention = false }
+                if $0.hasNotice { $0.hasNotice = false }
             }
         }
     }
@@ -23,6 +24,19 @@ public final class SessionManager: ObservableObject {
     /// selects it or answers it.
     public func raiseAttention(_ id: UUID) {
         update(id) { if !$0.needsAttention { $0.needsAttention = true } }
+    }
+
+    /// A notification went out for this tab: badge it until the user looks. Unlike
+    /// `raiseAttention` it never keeps the tab from sleeping — every idle tab gets one.
+    public func raiseNotice(_ id: UUID) {
+        update(id) { if !$0.hasNotice { $0.hasNotice = true } }
+    }
+
+    /// The user came back to Admiral: the selected tab is in front of them, and selecting it
+    /// again changes nothing, so its notice ends here. A question stays until answered.
+    public func clearSelectedNotice() {
+        guard let id = selectedID, sessions.first(where: { $0.id == id })?.hasNotice == true else { return }
+        update(id) { $0.hasNotice = false }
     }
     @Published public private(set) var conversations: [UUID: Conversation] = [:]
     /// Each session's chat (its ledger, folded) — what the Chat view draws.
@@ -924,6 +938,7 @@ public final class SessionManager: ObservableObject {
         claudePIDResolved.remove(id)
         update(id) {
             $0.asleep = true
+            $0.hasNotice = false   // its avatar wears the zZ now; the Dock must not count it
             $0.status = .shell
             $0.claudePID = nil
         }
@@ -1164,7 +1179,7 @@ public final class SessionManager: ObservableObject {
     @discardableResult
     public func sendTyped(_ id: UUID, text: String) -> Bool {
         guard let driver = drivers[id] else { return false }
-        update(id) { $0.lastActivityAt = Date(); $0.needsAttention = false }
+        update(id) { $0.lastActivityAt = Date(); $0.needsAttention = false; $0.hasNotice = false }
         return driver.submitTyped(Self.typedText(text))
     }
 
@@ -1173,7 +1188,7 @@ public final class SessionManager: ObservableObject {
     @discardableResult
     public func answerAsk(_ id: UUID, questions: [AskQuestion], answers: [String]) -> Bool {
         guard let driver = drivers[id] else { return false }
-        update(id) { $0.lastActivityAt = Date(); $0.needsAttention = false }
+        update(id) { $0.lastActivityAt = Date(); $0.needsAttention = false; $0.hasNotice = false }
         // Recorded BEFORE the driver: an ACP answer surfaces the agent's next question at once,
         // and this record must close the card it answers, not that one.
         if let sid = sessions.first(where: { $0.id == id })?.claudeSessionID {
@@ -1190,7 +1205,7 @@ public final class SessionManager: ObservableObject {
     /// request was resolved); otherwise the card is closed here, so it does not reopen.
     public func cancelAsk(_ id: UUID) {
         guard let driver = drivers[id] else { return }
-        update(id) { $0.needsAttention = false }
+        update(id) { $0.needsAttention = false; $0.hasNotice = false }
         if !driver.cancelQuestion(), let sid = sessions.first(where: { $0.id == id })?.claudeSessionID {
             ChatLedger.append(ChatEvent(ts: Self.acpChatTimestamp(), kind: .resolved), base: supportDir, session: sid)
         }

@@ -118,6 +118,8 @@ public enum GoalsReminder {
     /// `prepending` (another feature's context, e.g. `GroupReminder`) goes first in the same
     /// `additionalContext`: one prompt gets one hook reply, so the arms share it.
     public static func promptJSON(payload: Data, base: URL, prepending extra: String? = nil) -> String? {
+        // Goals off: nothing about goals, visible or not — another feature's context still goes.
+        guard GoalsSwitch.isOn(base: base) else { return extra.map(ClientToolCatalog.promptJSON) }
         guard let sessionID = sessionID(in: payload) else { return nil }
         let goals = GoalsStore(base: base).goals(forSession: sessionID)
         let full = context(for: goals)

@@ -164,7 +164,8 @@ public enum HookDispatcher {
     /// Ending a turn with goals still open earns one block: say what became of each, or say
     /// what is blocking it. Budgeted per prompt (`GoalReviewLedger`) so it cannot loop.
     private static func goalReview(payload: Data, base: URL, token: String) -> String? {
-        guard let sessionID = GoalsReminder.sessionID(in: payload),
+        guard GoalsSwitch.isOn(base: base),
+              let sessionID = GoalsReminder.sessionID(in: payload),
               let goals = GoalsStore(base: base).goals(forSession: sessionID),
               !goals.outstanding.isEmpty,
               GoalReviewLedger.consumeBlock(base: base, token: token) else { return nil }

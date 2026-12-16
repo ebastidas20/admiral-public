@@ -134,9 +134,10 @@ enum TabBadge {
     /// The user set the tab to never sleep: a coffee bean. The "!" outranks it.
     case neverSleeps
 
-    init?(session: AgentSession) {
+    /// `attentionShown: false` (Settings → Notifications without the badge) skips the "!".
+    init?(session: AgentSession, attentionShown: Bool = NotificationStyle.badgeShown()) {
         if session.asleep { self = .asleep }
-        else if session.needsAttention { self = .attention }
+        else if session.flagged && attentionShown { self = .attention }
         else if session.neverSleeps { self = .neverSleeps }
         else { return nil }
     }
