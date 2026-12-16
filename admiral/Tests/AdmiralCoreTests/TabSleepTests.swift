@@ -229,6 +229,67 @@ final class TabSleepTests: XCTestCase {
         XCTAssertEqual(m.sessions.first?.asleep, true)
     }
 
+    /// Every idle tab gets a notice (claude's `idle_prompt`), so one that blocked sleep would keep
+    /// every unattended tab awake. A question still does.
+    func testANoticeDoesNotKeepATabAwakeButAQuestionDoes() {
+        let m = manager(host: FakeTerminalHost())
+        let keeper = m.commission(callsign: "keeper", cwd: "/a")
+        let noticed = m.commission(callsign: "noticed", cwd: "/b")
+        let asking = m.commission(callsign: "asking", cwd: "/c")
+        m.selectedID = keeper.id
+        m.raiseNotice(noticed.id)
+        m.raiseAttention(asking.id)
+        m.sleepIdleTabs(now: Date().addingTimeInterval(day + 1))
+        let slept = m.sessions.first { $0.id == noticed.id }
+        XCTAssertEqual(slept?.asleep, true)
+        XCTAssertEqual(slept?.flagged, false, "the Dock does not count a sleeping tab's notice")
+        XCTAssertEqual(m.sessions.first { $0.id == asking.id }?.asleep, false)
+    }
+
+    /// Neither idle nudge reaches a sleeping tab: nothing is typed, nothing spawns, it stays asleep.
+    /// The awake twin proves the same setup does nudge.
+    func testTheWatchdogAndTheGoalsNudgeNeverWakeASleepingTab() throws {
+        for asleep in [false, true] {
+            for nudge in ["watchdog", "goals"] {
+                let host = FakeTerminalHost(), support = temp(), now = Date()
+                let m = manager(host: host, support: support)
+                let tab = AgentSession(callsign: "t", agentType: .claudeCode, cwd: "/b",
+                                       claudeSessionID: "sid-nudge", status: .idle, token: "tok-nudge")
+                m.register(tab, handle: host.spawn(executable: "/bin/echo", args: [], env: [:], cwd: "/b",
+                                                   onExit: { _ in }))
+                let clock = IdleClock(), goals = GoalsStore(base: support)
+                let watchdog = WatchdogService(
+                    manager: m, stateStore: WatchdogStateStore(defaults: UserDefaults(suiteName: "admiral-test-\(UUID().uuidString)")!),
+                    configProvider: { WatchdogConfig(enabled: nudge == "watchdog") }, idle: clock, notify: { _, _, _ in })
+                let nudger = GoalsService(
+                    manager: m, goalsStore: goals,
+                    configProvider: { var c = GoalsNudgeConfig.default; c.enabled = nudge == "goals"; return c },
+                    idle: clock, notify: { _, _, _ in })
+                if nudge == "goals" {
+                    goals.set(try SessionGoals.make(from: ["ship it"]).get(), forSession: "sid-nudge")
+                } else {
+                    AtomicAppend.line(try JSONEncoder().encode(PromptEvent(ts: "T", prompt: "/drive-ticket to PROD")),
+                                      to: AdmiralPaths.promptsLog(base: support, token: "tok-nudge"))
+                }
+                // Armed and idling while awake, then asleep for the ticks that would nudge.
+                watchdog.tick(now: now); nudger.tick(now: now)
+                if asleep {
+                    m.sleep(tab.id)
+                    XCTAssertEqual(m.sessions.first?.asleep, true, "the fixture can sleep")
+                }
+                let spawns = host.spawned.count
+                for hours in 1...3 {
+                    let later = now.addingTimeInterval(Double(hours) * 3600)
+                    m.refreshStatuses()
+                    watchdog.tick(now: later); nudger.tick(now: later)
+                }
+                XCTAssertEqual(host.spawned.count, spawns, "\(nudge): nothing relaunched")
+                XCTAssertEqual(m.sessions.first?.asleep, asleep, nudge)
+                XCTAssertEqual(host.sent.isEmpty, asleep, "\(nudge), asleep \(asleep): \(host.sent)")
+            }
+        }
+    }
+
     // MARK: - Never sleeps
 
     func testANeverSleepsTabIsNeverPicked() {

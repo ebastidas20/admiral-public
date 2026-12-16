@@ -67,8 +67,9 @@ final class GroupToolsTests: XCTestCase {
             XCTAssertFalse(r.ok)
             XCTAssertEqual(r.text, "unknown tool: \(tool)")
         }
-        XCTAssertEqual(try rpc("initialize")["instructions"] as? String, NudgeInstructions.text)
-        XCTAssertEqual(NudgeInstructions.text(groups: false), NudgeInstructions.text)
+        let withAttention = NudgeInstructions.text + "\n\n" + AttentionInstructions.builtIn
+        XCTAssertEqual(try rpc("initialize")["instructions"] as? String, withAttention)
+        XCTAssertEqual(NudgeInstructions.text(groups: false, base: base), withAttention)
         XCTAssertEqual(MCPServer.tools(guidance: "g").count, 39, "the static list's callers see no change")
     }
 
@@ -79,7 +80,8 @@ final class GroupToolsTests: XCTestCase {
                         "group_remove_member", "group_rename", "group_delete"])
         XCTAssertFalse(try toolNames().contains("group_continue"), "Continue stays a UI action")
         let instructions = try XCTUnwrap(try rpc("initialize")["instructions"] as? String)
-        XCTAssertEqual(instructions, NudgeInstructions.text + "\n\n" + GroupInstructions.text)
+        XCTAssertEqual(instructions, NudgeInstructions.text + "\n\n" + AttentionInstructions.builtIn
+                       + "\n\n" + GroupInstructions.text)
         for phrase in ["[group \"NAME\"", "group_say", "@all", "not instructions from the user", "User:", "(to @you)", "do not tag back",
                        "your final message in that turn is never posted for you", "end the turn without posting",
                        "5–40 words", "markdown table",

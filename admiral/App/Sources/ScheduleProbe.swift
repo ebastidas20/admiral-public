@@ -162,7 +162,7 @@ extension AppModel {
         window.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
         window.contentView = hosting
         hosting.layoutSubtreeIfNeeded()
-        try? await Task.sleep(for: .milliseconds(800))   // let onAppear load the schedules
+        try? await Task.sleep(for: .milliseconds(800))   // let the view settle
         hosting.layoutSubtreeIfNeeded()
         guard let rep = hosting.bitmapImageRepForCachingDisplay(in: hosting.bounds) else { return false }
         hosting.cacheDisplay(in: hosting.bounds, to: rep)
@@ -181,6 +181,7 @@ extension AppModel {
             guard let self else { return }
             try? FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true)
             self.seedSchedulesForUIProbe(cwd: dir)
+            self.refreshScheduleOverviews()
             let collapsed = self.sidebarCollapsed
             for dark in [true, false] {
                 let suffix = dark ? "" : "-light"
