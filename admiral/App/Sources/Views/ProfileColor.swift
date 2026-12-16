@@ -137,7 +137,7 @@ enum TabBadge {
     /// `attentionShown: false` (Settings → Notifications without the badge) skips the "!".
     init?(session: AgentSession, attentionShown: Bool = NotificationStyle.badgeShown()) {
         if session.asleep { self = .asleep }
-        else if session.needsAttention && attentionShown { self = .attention }
+        else if session.flagged && attentionShown { self = .attention }
         else if session.neverSleeps { self = .neverSleeps }
         else { return nil }
     }

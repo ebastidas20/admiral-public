@@ -151,4 +151,32 @@ final class AttentionTests: XCTestCase {
         _ = manager.answerAsk(alice.id, questions: asked, answers: ["Yes"])
         XCTAssertFalse(alice.needsAttention)
     }
+
+    // MARK: - Notices (any notification, with the badge on)
+
+    func testANoticeBadgesTheTabWithoutAskingForTheUser() {
+        manager.selectedID = bob.id
+        manager.raiseNotice(alice.id)
+        XCTAssertTrue(alice.flagged)
+        XCTAssertFalse(alice.needsAttention)
+        manager.selectedID = alice.id
+        XCTAssertFalse(alice.flagged, "selecting it clears it")
+        manager.raiseNotice(alice.id)
+        _ = manager.sendTyped(alice.id, text: "go")
+        XCTAssertFalse(alice.flagged, "typing into it clears it")
+    }
+
+    /// Admiral in the background, its selected tab goes idle: coming back shows that tab, and
+    /// selecting it again would change nothing.
+    func testComingBackToAdmiralClearsTheSelectedTabsNoticeOnly() {
+        manager.selectedID = alice.id
+        manager.raiseNotice(alice.id)
+        manager.raiseNotice(bob.id)
+        manager.clearSelectedNotice()
+        XCTAssertFalse(alice.flagged)
+        XCTAssertTrue(bob.flagged)
+        call("notify", ["body": "Need a decision"])
+        manager.clearSelectedNotice()
+        XCTAssertTrue(alice.needsAttention, "a question waits for an answer")
+    }
 }

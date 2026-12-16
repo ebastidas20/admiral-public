@@ -232,6 +232,14 @@ extension AppModel {
                 self.sessions.selectedID = id
                 try? await Task.sleep(nanoseconds: 200_000_000)
                 check("Dock tile plain once attended", NSApp.dockTile.contentView == nil, tile())
+                // A notice (went idle, finished) badges too, and ends when Admiral comes back to the front.
+                self.sessions.raiseNotice(id)
+                try? await Task.sleep(nanoseconds: 200_000_000)
+                check("Dock tile badged by a notice",
+                      NSApp.dockTile.contentView is NSHostingView<DockAttentionTile>, tile())
+                NotificationCenter.default.post(name: NSApplication.didBecomeActiveNotification, object: NSApp)
+                try? await Task.sleep(nanoseconds: 200_000_000)
+                check("Dock tile plain once Admiral is in front of that tab", NSApp.dockTile.contentView == nil, tile())
             } else {
                 check("Dock tile follows the tabs", false, "no tab to flag")
             }

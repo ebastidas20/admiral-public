@@ -1036,13 +1036,16 @@ final class AppModel: ObservableObject {
         manager.objectWillChange
             .sink { [weak self] in self?.objectWillChange.send() }
             .store(in: &bag)
-        // The Dock icon carries the number of tabs that need the user, unless Settings hide the badge.
+        // The Dock icon carries the number of badged tabs, unless Settings hide the badge.
         manager.$sessions
-            .map { $0.filter(\.needsAttention).count }
+            .map { $0.filter(\.flagged).count }
             .combineLatest($badgeShown)
             .map { count, shown in shown ? count : 0 }
             .removeDuplicates()
             .sink { DockAttention.show(count: $0) }
+            .store(in: &bag)
+        NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)
+            .sink { [weak manager] _ in manager?.clearSelectedNotice() }
             .store(in: &bag)
         // Same for goals, which the panel draws from their file: without this a goal changed
         // from the panel's menu, or over the bridge, shows only once something else redraws.
@@ -1204,8 +1207,8 @@ final class AppModel: ObservableObject {
         notifications.onActivate = { [weak self] id in
             self?.sessions.selectedID = id
         }
-        // With the badge on, any notification that went out also flags its tab.
-        notifications.onAttention = { [weak self] id in self?.sessions.raiseAttention(id) }
+        // With the badge on, any notification that went out also badges its tab.
+        notifications.onAttention = { [weak self] id in self?.sessions.raiseNotice(id) }
         // Hook- and tool-driven notifications ride the bridge: `notify` → the one gated post.
         notifications.isViewing = { [weak self] id in
             guard let self else { return false }

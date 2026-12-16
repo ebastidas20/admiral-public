@@ -89,6 +89,12 @@ public struct AgentSession: Identifiable, Sendable, Hashable {
     /// not attended to it since. Drives the avatar's attention badge. Ephemeral; raised by
     /// `SessionManager.raiseAttention`, cleared on selection and on the user's input.
     public var needsAttention: Bool = false
+    /// A notification went out for this tab with the badge on (it went idle, finished, …) and the
+    /// user has not looked since. Draws the same badge, but asks for nothing: tab sleep ignores it.
+    /// Ephemeral; raised by `SessionManager.raiseNotice`.
+    public var hasNotice: Bool = false
+    /// Does the tab carry the amber "!" (and count on the Dock)?
+    public var flagged: Bool { needsAttention || hasNotice }
     /// The tab went to sleep after inactivity (`TabSleepPolicy`): its claude was stopped to
     /// free memory and nothing runs until `SessionManager.awake` resumes the conversation.
     /// Persisted in the restore record, so a relaunch keeps it asleep instead of spawning it.

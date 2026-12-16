@@ -75,7 +75,7 @@ public enum NotificationStyle: String, CaseIterable, Sendable {
     case banners
     /// The amber "!" on the tab and the Dock count only.
     case badge
-    /// Both — the default, Admiral's behavior before the choice existed.
+    /// Both — the default.
     case both
 
     public static let key = "admiral.notify.style"

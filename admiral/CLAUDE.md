@@ -299,8 +299,10 @@ exactly what `commission` injected, then remove it. Use a scratch dir under your
   user types or answers in it. Settings → Notifications "Notify with" (`NotificationStyle`,
   `admiral.notify.style`: banners / badge / both, default both; Off is the master switch) picks the
   channels: banners, and/or the badge — with the badge on, any notification that passes the gate
-  also raises the flag (`NotificationService.onAttention`) unless that tab is being viewed. The flag
-  is always kept (tab sleep reads it); only drawing it obeys the setting (`NotificationStyle.badgeShown`).
+  also badges its tab (`NotificationService.onAttention` → `AgentSession.hasNotice`) unless it is being
+  viewed. A notice only draws: tab sleep reads `needsAttention` alone, since every idle tab gets a notice.
+  It also clears when Admiral comes to the front on that tab, and when the tab sleeps. `needsAttention`
+  is kept whatever the setting; only drawing the badge obeys it (`NotificationStyle.badgeShown`).
 - **Goal guidance is data, not a literal** — `GoalGuidance` reads
   `<supportDir>/goal-guidance.txt` (plain prose; absent or blank = the built-in), and
   `tools/list` splices it into both `set_goal` descriptions *as it answers*, so an edit lands
