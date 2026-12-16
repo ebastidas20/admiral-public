@@ -270,7 +270,8 @@ exactly what `commission` injected, then remove it. Use a scratch dir under your
   An **ACP tab** takes no `--settings` file, so nothing runs `admiral-hook`: `AcpHookAdapter`
   calls the same `HookDispatcher` arms in-process at the ACP moments (prompt out →
   `UserPromptSubmit`, `end_turn` → `Stop`, a completed edit → `PostToolUse`, compaction →
-  `SessionStart`).
+  `SessionStart`). All goal arms obey the Goals switch (`GoalsSwitch`, `<base>/goals/off`,
+  Settings → Watchdog → Goals, default on): off, no reminder, no review, no goals nudge.
 - **Native notifications** — Claude Code never emits OSC 9/777 under `TERM_PROGRAM=Admiral`
   (its `auto` channel finds no method; `preferredNotifChannel` is a global `~/.claude.json`
   key with no env/flag override, so Admiral does not touch it). Instead the hooks notify:
@@ -360,7 +361,8 @@ exactly what `commission` injected, then remove it. Use a scratch dir under your
   never changes. The composer **types** into the PTY (`SessionManager.sendTyped`): it never uses a
   bracketed paste, because claude wraps a paste in `<pasted_content>` and treats it as
   untrusted, and newlines go as LF (Ctrl+J). `\`+CR left a literal backslash in longer
-  messages. **AskUserQuestion**: while the tab shows Chat
+  messages. An unsent message is kept per tab (`ComposerDrafts` on `AppModel`, in memory, not
+  observable) because the Chat view is rebuilt per tab. **AskUserQuestion**: while the tab shows Chat
   (`<base>/chat/<sid>.mode`, absent = chat), the `PreToolUse` hook denies the built-in and
   points the model at the bridge's same-schema `AskUserQuestion` mirror. The mirror records
   the questions and returns at once, and the card types the answers back as the next prompt.
@@ -376,7 +378,8 @@ exactly what `commission` injected, then remove it. Use a scratch dir under your
   index pointing at each run's claude session — what a run did is that session. Missed fires run
   once, late; a run still going makes the next skip. Only the instance holding
   `schedules/.lock` (`SchedulerLock`) runs them. Driven by the `schedule_*` bridge tools and the
-  Schedules sheet.
+  Schedules sheet. The sidebar row's line comes from `AppModel.scheduleOverviews`, refreshed on the
+  app tick (5 s) and when the sheet closes — never a per-view timer.
 - **ACP agents** — Settings → Agents (`AcpAgentStore`, `admiral.acpAgents.v1`) lists agents
   reached over the Agent Client Protocol: a launch command (`npx -y <agent-package>@<version>`,
   or one that enters another environment first) and **where it runs** (`AcpWorkspace`, "Runs
@@ -438,7 +441,8 @@ exactly what `commission` injected, then remove it. Use a scratch dir under your
   changes; `RootView` (titlebar header + sidebar + detail), `SidebarView`, `DetailView`.
   `Theme` centralizes colors (one `surface` color for header/sidebar/content/terminal so
   the blacks match; dark = Warp `#181818`).
-- **Persistence** — appearance + open sessions + theme + collapse state → app `UserDefaults`.
+- **Persistence** — appearance + open sessions + theme + collapse state → app `UserDefaults`. Open
+  sessions keep their saved order — `upsert` replaces in place.
 
 ## Conventions
 

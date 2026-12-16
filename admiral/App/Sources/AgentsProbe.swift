@@ -361,7 +361,8 @@ extension AppModel {
               shape.joined(separator: ", "))
 
         func composer(_ text: String, files: [String]? = nil, width: CGFloat = 820) -> AnyView {
-            AnyView(VStack(spacing: 0) {
+            composerDrafts.set(ComposerDraft(), for: live.id)   // each draw starts with no saved draft
+            return AnyView(VStack(spacing: 0) {
                 Spacer(minLength: 0)
                 ChatComposer(session: live, isWorking: false, initialText: text, probeFiles: files)
             }

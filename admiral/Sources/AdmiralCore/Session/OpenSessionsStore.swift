@@ -51,7 +51,7 @@ public struct OpenSessionRecord: Codable, Equatable, Sendable {
 }
 
 /// UserDefaults-backed list of the sessions Admiral has open, so a relaunch can
-/// re-open them. Ordered (most-recently-added last). Keyed by sessionID for upsert.
+/// re-open them. Ordered by the saved sidebar order (new records append). Keyed by sessionID for upsert.
 public final class OpenSessionsStore {
     private let defaults: UserDefaults
     private let key = "admiral.openSessions.v1"
@@ -68,26 +68,26 @@ public final class OpenSessionsStore {
     }
 
     public func upsert(_ record: OpenSessionRecord) {
-        let existing = all()
-        let previous = existing.first { $0.sessionID == record.sessionID }
+        var list = all()
         var record = record
+        let index = list.firstIndex { $0.sessionID == record.sessionID }
         // Structural upserts (rename/team/commission) omit restoreCommand — keep the
         // last snapped TUI so a mid-session rename doesn't forget k9s was running.
-        if record.restoreCommand == nil {
-            record.restoreCommand = previous?.restoreCommand
+        if record.restoreCommand == nil, let index {
+            record.restoreCommand = list[index].restoreCommand
         }
-        var list = existing.filter { $0.sessionID != record.sessionID }
-        list.append(record)
+        // In place: the saved order is the sidebar's, and re-saving a tab (a rename, a team
+        // change, an ACP tab naming its session) must not move it to the end.
+        if let index { list[index] = record } else { list.append(record) }
         save(list)
     }
 
     /// Explicitly set or clear the bash TUI reopen command (including nil).
     public func setRestoreCommand(sessionID: String, command: String?) {
-        let existing = all()
-        guard var record = existing.first(where: { $0.sessionID == sessionID }) else { return }
-        record.restoreCommand = command
-        var list = existing.filter { $0.sessionID != sessionID }
-        list.append(record)
+        var list = all()
+        // In place, like upsert: snapping every bash tab at quit must not reorder them.
+        guard let index = list.firstIndex(where: { $0.sessionID == sessionID }) else { return }
+        list[index].restoreCommand = command
         save(list)
     }
 

@@ -682,10 +682,9 @@ private struct ServerToggleRow: View {
 private struct SchedulesRow: View {
     @EnvironmentObject var model: AppModel
     let collapsed: Bool
-    @State private var overviews: [SchedulerService.Overview] = []
-    /// Re-read on a timer, like the Schedules sheet, so the countdown moves and a run's outcome
-    /// shows without opening anything.
-    private let refresh = Timer.publish(every: 15, on: .main, in: .common).autoconnect()
+    /// Read from the model, which refreshes it on its own tick: a timer held by this view is
+    /// rebuilt with the sidebar every second and never fires.
+    private var overviews: [SchedulerService.Overview] { model.scheduleOverviews }
 
     private var needsAttention: Bool { overviews.contains(where: \.needsAttention) }
 
@@ -722,12 +721,7 @@ private struct SchedulesRow: View {
         .buttonStyle(.plain)
         .help("Schedules (\(Shortcuts.schedules))")
         .accessibilityIdentifier("schedules-open")
-        .onAppear(perform: reload)
-        .onReceive(refresh) { _ in reload() }
-        .onChange(of: model.showSchedules) { reload() }
     }
-
-    private func reload() { overviews = model.scheduler.overview() }
 
     /// Red as the Schedules sheet shows a failed run; the rail variant is ringed in the sidebar
     /// color so it reads against the icon, like `UnseenWorkDot`'s badge.
