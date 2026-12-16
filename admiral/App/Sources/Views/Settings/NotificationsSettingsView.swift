@@ -11,6 +11,8 @@ struct NotificationsSettingsView: View {
     @AppStorage(NotificationPolicy.terminalKey) private var terminal = true
     @AppStorage(NotificationPolicy.doneKey) private var done = true
     @AppStorage(NotificationPolicy.nudgeKey) private var nudge = false
+    @State private var asking = true
+    @State private var askingText = AttentionInstructions.builtIn
 
     var body: some View {
         ScrollView {
@@ -45,8 +47,59 @@ struct NotificationsSettingsView: View {
                     .toggleStyle(.switch)
                     .disabled(!model.notificationsEnabled)
                 }
+                askingCard
             }
             .padding(20)
+        }
+        .onAppear {
+            let base = model.sessions.supportDir
+            asking = AttentionInstructions.isEnabled(base: base)
+            askingText = AttentionInstructions.text(base: base)
+        }
+        .onChange(of: asking) { _, on in
+            AttentionInstructions.setEnabled(on, base: model.sessions.supportDir)
+        }
+        .onChange(of: askingText) { _, text in
+            // Saving the built-in verbatim stores nothing, so a better default later still
+            // reaches whoever never changed it.
+            let isBuiltIn = text.trimmingCharacters(in: .whitespacesAndNewlines) == AttentionInstructions.builtIn
+            AttentionInstructions.set(isBuiltIn ? nil : text, base: model.sessions.supportDir)
+        }
+    }
+
+    private var askingIsDefault: Bool {
+        let trimmed = askingText.trimmingCharacters(in: .whitespacesAndNewlines)
+        return trimmed.isEmpty || trimmed == AttentionInstructions.builtIn
+    }
+
+    /// What every session is told about asking for the user, in the MCP `instructions` it reads
+    /// when it connects.
+    private var askingCard: some View {
+        SettingsCard("Asking for you",
+                     "What sessions are told about reaching you: when they need your input, they "
+                        + "call `notify` on their own. Turn it off and they stop doing that "
+                        + "(a question still raises the \"!\" badge). Applies to sessions "
+                        + "started after a change (or a reloaded tab).") {
+            VStack(alignment: .leading, spacing: 10) {
+                Toggle("Ask sessions to notify you when they need your input", isOn: $asking)
+                    .toggleStyle(.switch)
+                    .accessibilityIdentifier("settings-attention-toggle")
+                FieldEditor(text: $askingText,
+                            placeholder: "Empty: sessions get the built-in text.",
+                            monospaced: true, height: 120, identifier: "settings-attention-text")
+                    .disabled(!asking)
+                    .opacity(asking ? 1 : 0.5)
+                HStack {
+                    Text(askingIsDefault ? "Using the built-in text." : "Using your text.")
+                        .font(.system(size: 11))
+                        .foregroundStyle(Theme.secondaryText)
+                    Spacer()
+                    Button("Restore default") { askingText = AttentionInstructions.builtIn }
+                        .font(.system(size: 11))
+                        .disabled(!asking || askingIsDefault)
+                        .accessibilityIdentifier("settings-attention-restore")
+                }
+            }
         }
     }
 }
