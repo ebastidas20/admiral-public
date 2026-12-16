@@ -50,17 +50,20 @@ public enum AttentionInstructions {
         base.appendingPathComponent("attention-off")
     }
 
+    /// The edited file's text, trimmed; empty when absent or whitespace-only.
+    private static func custom(base: URL) -> String {
+        (try? String(contentsOf: file(base: base), encoding: .utf8))?
+            .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+    }
+
     /// The effective text: the edited file, else the built-in. Whitespace-only counts as absent.
     public static func text(base: URL) -> String {
-        let custom = (try? String(contentsOf: file(base: base), encoding: .utf8))?
-            .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let custom = custom(base: base)
         return custom.isEmpty ? builtIn : custom
     }
 
     public static func isCustomized(base: URL) -> Bool {
-        let custom = (try? String(contentsOf: file(base: base), encoding: .utf8))?
-            .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        return !custom.isEmpty
+        !custom(base: base).isEmpty
     }
 
     /// Write an override, or remove it (nil / blank) to go back to the built-in.

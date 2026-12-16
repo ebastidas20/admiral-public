@@ -13,6 +13,8 @@ struct NotificationsSettingsView: View {
     @AppStorage(NotificationPolicy.nudgeKey) private var nudge = false
     @State private var asking = true
     @State private var askingText = AttentionInstructions.builtIn
+    /// False until `onAppear` has loaded the stored values, so loading never writes them back.
+    @State private var askingLoaded = false
 
     var body: some View {
         ScrollView {
@@ -55,11 +57,14 @@ struct NotificationsSettingsView: View {
             let base = model.sessions.supportDir
             asking = AttentionInstructions.isEnabled(base: base)
             askingText = AttentionInstructions.text(base: base)
+            Task { @MainActor in askingLoaded = true }
         }
         .onChange(of: asking) { _, on in
+            guard askingLoaded else { return }
             AttentionInstructions.setEnabled(on, base: model.sessions.supportDir)
         }
         .onChange(of: askingText) { _, text in
+            guard askingLoaded else { return }
             // Saving the built-in verbatim stores nothing, so a better default later still
             // reaches whoever never changed it.
             let isBuiltIn = text.trimmingCharacters(in: .whitespacesAndNewlines) == AttentionInstructions.builtIn
@@ -77,9 +82,11 @@ struct NotificationsSettingsView: View {
     private var askingCard: some View {
         SettingsCard("Asking for you",
                      "What sessions are told about reaching you: when they need your input, they "
-                        + "call `notify` on their own. Turn it off and they stop doing that "
-                        + "(a question still raises the \"!\" badge). Applies to sessions "
-                        + "started after a change (or a reloaded tab).") {
+                        + "call `notify` on their own. The default also asks them not to mention "
+                        + "the notification in their reply. Your text replaces all of it; Restore "
+                        + "default brings the default back. Turn it off and they stop calling "
+                        + "`notify` on their own (a question still raises the \"!\" badge). Applies "
+                        + "to sessions started after a change (or a reloaded tab).") {
             VStack(alignment: .leading, spacing: 10) {
                 Toggle("Ask sessions to notify you when they need your input", isOn: $asking)
                     .toggleStyle(.switch)
@@ -89,8 +96,14 @@ struct NotificationsSettingsView: View {
                             monospaced: true, height: 120, identifier: "settings-attention-text")
                     .disabled(!asking)
                     .opacity(asking ? 1 : 0.5)
+                if !model.notificationsEnabled {
+                    Text("Notifications are off above, so a session's notify posts nothing.")
+                        .font(.system(size: 11))
+                        .foregroundStyle(Theme.secondaryText)
+                }
                 HStack {
-                    Text(askingIsDefault ? "Using the built-in text." : "Using your text.")
+                    Text(!asking ? "Off — sessions aren't asked to notify you."
+                         : askingIsDefault ? "Using the built-in text." : "Using your text.")
                         .font(.system(size: 11))
                         .foregroundStyle(Theme.secondaryText)
                     Spacer()

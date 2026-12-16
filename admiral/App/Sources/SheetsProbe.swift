@@ -183,13 +183,14 @@ extension AppModel {
                 // Settings → Notifications → "Asking for you": custom text, then switched off. The pane
                 // itself, since the Settings window clips it at 600 pt.
                 let base = sessions.supportDir
-                AttentionInstructions.set("Ping me only when a deploy needs a go-ahead,\nor when you are blocked "
-                                          + "on a credential.", base: base)
-                for (state, off) in [("custom", false), ("off", true)] {
+                for (state, off) in [("default", false), ("custom", false), ("off", true)] {
+                    AttentionInstructions.set(state == "default" ? nil
+                        : "Ping me only when a deploy needs a go-ahead,\nor when you are blocked "
+                        + "on a credential.", base: base)
                     AttentionInstructions.setEnabled(!off, base: base)
                     let file = "settings-attention-\(state)\(suffix).png"
                     let drew = await renderOffscreen(NotificationsSettingsView().background(Theme.surface),
-                                                     size: NSSize(width: 640, height: 900), dark: dark,
+                                                     size: NSSize(width: 640, height: 960), dark: dark,
                                                      to: dir + "/" + file)
                     check("Settings → Notifications, asking \(state)\(suffix)", drew, file)
                 }
