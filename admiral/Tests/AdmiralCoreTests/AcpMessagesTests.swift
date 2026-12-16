@@ -10,6 +10,7 @@ final class AcpMessagesTests: XCTestCase {
         let p = AcpClient.initializeParams()
         XCTAssertEqual(p["protocolVersion"], .number(1))
         XCTAssertEqual(p["clientInfo"]?["name"]?.stringValue, "Admiral")
+        XCTAssertEqual(p["clientInfo"]?["version"]?.stringValue, AcpClient.clientVersion)
         guard case let .object(caps)? = p["clientCapabilities"] else { return XCTFail("no caps") }
         XCTAssertEqual(Set(caps.keys), ["elicitation", "session", "_meta"])
         XCTAssertNil(caps["fs"])
@@ -17,6 +18,14 @@ final class AcpMessagesTests: XCTestCase {
         XCTAssertEqual(
             p["clientCapabilities"],
             json(#"{"elicitation":{"form":{}},"session":{"compaction":{}},"_meta":{"terminal_output":true}}"#))
+    }
+
+    /// ACP's `Implementation` requires `version`; Junie refuses `initialize` without it.
+    func testInitializeClientInfoCarriesTheVersion() {
+        XCTAssertEqual(
+            AcpClient.initializeParams(version: "1.4.0")["clientInfo"],
+            json(#"{"name":"Admiral","title":"Admiral","version":"1.4.0"}"#))
+        XCTAssertFalse(AcpClient.clientVersion.isEmpty)
     }
 
     func testCapabilitiesFromClaudeAgentAcpInitialize() {

@@ -4,7 +4,11 @@ import Foundation
 public enum AcpClient {
     /// Advertises exactly elicitation, compaction and terminal_output. Never `fs` or `terminal`:
     /// Admiral implements neither client-side, so claiming them would make the agent call into nothing.
-    public static func initializeParams() -> JSONValue {
+    ///
+    /// `clientInfo` is ACP's `Implementation`, whose `name` and `version` are both required. A strict
+    /// agent refuses `initialize` without the version: Junie CLI 26.11 answers -32602 "Field 'version' is
+    /// required", while claude-agent-acp accepts either shape.
+    public static func initializeParams(version: String = clientVersion) -> JSONValue {
         .object([
             "protocolVersion": .number(1),
             "clientCapabilities": .object([
@@ -12,8 +16,18 @@ public enum AcpClient {
                 "session": .object(["compaction": .object([:])]),
                 "_meta": .object(["terminal_output": .bool(true)]),
             ]),
-            "clientInfo": .object(["name": .string("Admiral")]),
+            "clientInfo": .object([
+                "name": .string("Admiral"),
+                "title": .string("Admiral"),
+                "version": .string(version),
+            ]),
         ])
+    }
+
+    /// The app's marketing version; "0" where there is none (a test runner's bundle).
+    public static var clientVersion: String {
+        let v = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? ""
+        return v.trimmingCharacters(in: .whitespaces).isEmpty ? "0" : v
     }
 
     /// `meta` (the agent's `sessionMeta`) goes out as `_meta` when not empty.
