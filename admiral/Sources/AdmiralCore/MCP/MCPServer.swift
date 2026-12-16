@@ -612,7 +612,7 @@ public struct MCPServer {
                 "protocolVersion": "2024-11-05",
                 "serverInfo": ["name": "admiral", "version": "1.0"],
                 "capabilities": ["tools": [String: Any]()],
-                "instructions": NudgeInstructions.text(groups: bridge.groups != nil),
+                "instructions": NudgeInstructions.text(groups: bridge.groups != nil, base: bridge.supportDir),
             ])
         case "tools/list":
             // Read the guidance file here rather than at load: this is the one moment a
