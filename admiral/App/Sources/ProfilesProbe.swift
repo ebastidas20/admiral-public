@@ -147,6 +147,9 @@ extension AppModel {
             }
             await draw("dock-attention", DockAttentionTile(icon: NSApp.applicationIconImage).frame(width: 256, height: 256),
                        NSSize(width: 256, height: 256), dark: true)
+            await draw("dock-attention-12",
+                       DockAttentionTile(icon: NSApp.applicationIconImage, count: 12).frame(width: 256, height: 256),
+                       NSSize(width: 256, height: 256), dark: true)
             await draw("dock-plain", Image(nsImage: NSApp.applicationIconImage).resizable().frame(width: 256, height: 256),
                        NSSize(width: 256, height: 256), dark: true)
 

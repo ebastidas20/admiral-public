@@ -68,6 +68,32 @@ public enum NotificationPolicy {
     }
 }
 
+/// Settings → Notifications "Notify with": which channels a notification takes. Off is the
+/// master switch (`NotificationPolicy.masterKey`), not a style.
+public enum NotificationStyle: String, CaseIterable, Sendable {
+    /// macOS banners only.
+    case banners
+    /// The amber "!" on the tab and the Dock count only.
+    case badge
+    /// Both — the default, Admiral's behavior before the choice existed.
+    case both
+
+    public static let key = "admiral.notify.style"
+
+    public static func current(defaults: UserDefaults = .standard) -> NotificationStyle {
+        defaults.string(forKey: key).flatMap(NotificationStyle.init(rawValue:)) ?? .both
+    }
+
+    public var showsBanners: Bool { self != .badge }
+    public var showsBadge: Bool { self != .banners }
+
+    /// Is the "!" drawn (tab avatar, Dock)? Needs the master switch on and a style with the badge.
+    /// `needsAttention` is still raised either way — tab sleep reads it — only the drawing obeys.
+    public static func badgeShown(defaults: UserDefaults = .standard) -> Bool {
+        NotificationPolicy.flag(NotificationPolicy.masterKey, in: defaults) && current(defaults: defaults).showsBadge
+    }
+}
+
 /// What a hook payload says to the user: the kind, the tail of the title after `@CALLSIGN`,
 /// and the body. Pure, so the mapping is testable without an app.
 public struct HookNotification: Equatable, Sendable {
