@@ -625,6 +625,61 @@ final class AcpSessionControllerTests: XCTestCase {
         XCTAssertEqual(agent.reply(to: "p1")?["result"]?["outcome"]?["outcome"]?.stringValue, "cancelled")
     }
 
+    /// The elicitation's top-level message is what the agent asked: it is the question, and a
+    /// field's description is kept as secondary text, never in its place. With no message, the
+    /// description is the question.
+    func testElicitationMessageIsTheQuestionAndDescriptionIsKept() throws {
+        func form(message: String?, extraField: Bool = false) throws -> AcpElicitationForm {
+            var properties: [String: JSONValue] = [
+                "env": .object([
+                    "type": .string("string"), "title": .string("Target"),
+                    "description": .string("Production is frozen until Friday."),
+                    "enum": .array([.string("staging"), .string("production")]),
+                ]),
+            ]
+            if extraField {
+                properties["seed"] = .object([
+                    "type": .string("boolean"), "title": .string("Seed"),
+                    "description": .string("Load the demo data afterwards?"),
+                ])
+            }
+            var params: [String: JSONValue] = [
+                "mode": .string("form"),
+                "requestedSchema": .object([
+                    "type": .string("object"),
+                    "properties": .object(properties),
+                    "required": .array([.string("env")]),
+                ]),
+            ]
+            if let message { params["message"] = .string(message) }
+            return try XCTUnwrap(AcpElicitationForm(params: .object(params)))
+        }
+        let both = try form(message: "Which environment should the migration run against first?")
+        XCTAssertEqual(both.questions.map(\.question), ["Which environment should the migration run against first?"])
+        XCTAssertEqual(both.questions.map(\.detail), ["Production is frozen until Friday."])
+        XCTAssertEqual(both.questions.map(\.header), ["Target"])
+
+        let none = try form(message: nil)
+        XCTAssertEqual(none.questions.map(\.question), ["Production is frozen until Friday."])
+        XCTAssertEqual(none.questions.map(\.detail), [nil])
+        // Whitespace alone is no message.
+        let blank = try form(message: "  \n\t ")
+        XCTAssertEqual(blank.questions.map(\.question), ["Production is frozen until Friday."])
+        XCTAssertEqual(blank.questions.map(\.detail), [nil])
+
+        // Several fields: the message once, as the first field's question; each later field asks
+        // with its own description — the message is not repeated on every step.
+        let two = try form(message: "Which environment should the migration run against first?", extraField: true)
+        XCTAssertEqual(two.questions.map(\.question), [
+            "Which environment should the migration run against first?", "Load the demo data afterwards?"])
+        XCTAssertEqual(two.questions.map(\.detail), ["Production is frozen until Friday.", nil])
+        XCTAssertEqual(two.questions.map(\.header), ["Target", "Seed"])
+
+        // The detail survives the ledger round trip the card is drawn from.
+        let decoded = try JSONDecoder().decode(AskQuestion.self, from: JSONEncoder().encode(both.questions[0]))
+        XCTAssertEqual(decoded, both.questions[0])
+    }
+
     func testElicitationAnsweredWithFormContent() async {
         let agent = ScriptedAgent()
         let c = await ready(agent)
@@ -658,7 +713,10 @@ final class AcpSessionControllerTests: XCTestCase {
         await until("question surfaced") { questions.count == 1 }
         let asked = questions[0]
         XCTAssertEqual(asked.map(\.header), ["DB", "Checks", "Force", "Notes"])
-        XCTAssertEqual(asked[0].question, "Which DB?")
+        // The message is asked once, by the first field (its description under it); the others
+        // ask with their own title.
+        XCTAssertEqual(asked.map(\.question), ["Pick a database", "Checks", "Force", "Notes"])
+        XCTAssertEqual(asked.map(\.detail), ["Which DB?", nil, nil, nil])
         XCTAssertEqual(asked[0].options.map(\.label), ["Postgres", "MySQL"])
         XCTAssertTrue(asked[1].multiSelect)
         XCTAssertEqual(asked[2].options.map(\.label), ["Yes", "No"])

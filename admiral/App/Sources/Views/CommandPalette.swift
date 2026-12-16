@@ -152,6 +152,8 @@ struct CommandPalette: View {
             .init(title: model.showTouchedReposPanel ? "Hide Footprint" : "Show Footprint",
                   shortcut: Shortcuts.toggleRepos,
                   icon: model.windowLayout.toggleIcon(.footprint)) { model.showTouchedReposPanel.toggle() },
+            .init(title: "Clear Chat", shortcut: Shortcuts.clearChat, icon: "eraser",
+                  disabled: !model.selectedShowsChat) { model.clearSelectedChat() },
             .init(title: "Cycle Appearance", shortcut: Shortcuts.cycleAppearance,
                   icon: "circle.lefthalf.filled") { model.cycleTheme() },
             .init(title: "Settings", shortcut: Shortcuts.settings, icon: "gearshape") { model.openSettings() },

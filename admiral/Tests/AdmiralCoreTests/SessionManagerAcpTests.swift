@@ -155,6 +155,8 @@ final class SessionManagerAcpTests: XCTestCase {
         manager.acpLiveFlushScheduler = { flushes.append($0) }
         let agent = ScriptedAgent()
         let s = await readyTab(agent)
+        // The environment probe publishes the tab once, some time after the handshake.
+        await until("environment probed") { session(s.id)?.acpCapabilities?.ghAuthed != nil }
         var publishes = 0
         let watch = manager.$sessions.dropFirst().sink { _ in publishes += 1 }
         defer { watch.cancel() }

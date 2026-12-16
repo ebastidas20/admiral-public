@@ -20,11 +20,15 @@ struct ChatView: View {
     @State private var isAtBottom = true
 
     /// Older items paged in above the live window as the reader scrolls up (`ChatHistory`).
-    /// They stay while the tab is open; switching tabs frees them (the view is `.id`'d per
-    /// session). Dropping them on reaching the bottom made the scroll jumpy.
+    /// Switching tabs frees them (the view is `.id`'d per session), and so does settling back at
+    /// the bottom (`dropHistoryIfFollowing`): only after a second there, since dropping them the
+    /// moment the bottom was touched made the scroll jumpy.
     @State private var history: [ChatItem] = []
-    @State private var historyExhausted = false
+    /// Where paging found nothing older, kept against the item it paged before (`PagingEnd`).
+    @State private var pagingEnd = ChatHistory.PagingEnd()
     @State private var loadingHistory = false
+    /// Bumped by a clear: a page read before it must not land after it.
+    @State private var clearEpoch = 0
     /// The latest scroll geometry: where the reader is, and how tall the content is.
     @State private var viewportTop: CGFloat = 0
     @State private var contentHeight: CGFloat = 0
@@ -51,11 +55,9 @@ struct ChatView: View {
         return nil
     }
 
-    /// History first, then the live window — without an item both happen to hold.
-    private var items: [ChatItem] {
-        let live = Set(chat.items.map(\.id))
-        return history.filter { !live.contains($0.id) } + chat.items
-    }
+    /// History first, then the live window — without an item both happen to hold. Once history
+    /// is loaded the live window is anchored to its newest item, so the two never part.
+    private var items: [ChatItem] { ChatHistory.merged(history: history, live: chat.items) }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -78,7 +80,7 @@ struct ChatView: View {
                         WorkingRow(session: session, since: chat.lastPromptTS, liveOutput: liveOutput)
                     }
                 }
-                .frame(maxWidth: 760, alignment: .leading)
+                .chatColumnWidth(alignment: .leading)
                 .frame(maxWidth: .infinity)
                 .padding(.vertical, 22)
                 .padding(.horizontal, 28)
@@ -108,13 +110,34 @@ struct ChatView: View {
                 pendingPrepend = nil
                 position.scrollTo(y: pending.top + (height - pending.height))
             }
-            .onChange(of: chat.items.count) { followTail(); fillIfShort() }
+            .onChange(of: chat.items.count) { followTail(); fillIfShort(); dropHistoryIfFollowing() }
+            .onChange(of: isAtBottom) { _, atBottom in
+                guard atBottom else { return }
+                Task {
+                    try? await Task.sleep(for: .seconds(1))
+                    dropHistoryIfFollowing()   // re-checks: they may have scrolled away again
+                }
+            }
             .onChange(of: session.transcriptPath) { fillIfShort() }
+            // Clear Chat: the history paged in is from before the cut, and paging can't go past it.
+            // (`clearChat` already reset the anchor.)
+            .onChange(of: model.sessions.chatClearCounts[session.id]) {
+                clearEpoch += 1
+                history = []
+                // Not an end: past 30 post-clear items the first ones leave the live window and are
+                // paged back (`page` itself never goes past the cut).
+                pagingEnd.reset()
+                loadingHistory = false
+                pendingPrepend = nil
+                position.scrollTo(edge: .bottom)
+            }
             .onChange(of: isWorking) { followTail() }
             .onAppear {
                 position.scrollTo(edge: .bottom)
                 fillIfShort()
             }
+            // The history goes with the view, so the live window goes back to the newest page.
+            .onDisappear { model.sessions.setChatAnchor(session.id, ts: nil) }
             .overlay(alignment: .bottom) { jumpToLatest }
             .environment(\.openURL, model.chatOpenURL)
             .accessibilityIdentifier("chat-content")
@@ -150,7 +173,10 @@ struct ChatView: View {
     private func loadOlder(opening: Bool = false) {
         guard !loadingHistory, !historyExhausted, let sid = session.claudeSessionID else { return }
         loadingHistory = true
-        let cursor = (history.first ?? chat.items.first)?.ts
+        let epoch = clearEpoch
+        let first = history.first ?? chat.items.first
+        let cursor = first?.ts
+        let cursorID = first?.id
         let base = model.sessions.supportDir
         let transcript = session.transcriptPath
         let tools = session.backend.isACP
@@ -158,9 +184,14 @@ struct ChatView: View {
             let page = ChatHistory.page(
                 base: base, session: sid, transcriptPath: transcript, before: cursor, tools: tools)
             await MainActor.run {
+                guard epoch == clearEpoch else { return }   // cleared meanwhile: this page is from before the cut
                 loadingHistory = false
                 // No transcript yet (claude hasn't written it): not the end, just not ready.
-                historyExhausted = !page.hasMore && transcript != nil
+                if !page.hasMore, transcript != nil {
+                    pagingEnd.reached(before: page.items.first?.id ?? cursorID)
+                } else {
+                    pagingEnd.reset()
+                }
                 guard !page.items.isEmpty else { return }
                 if opening {
                     history = page.items + history
@@ -169,14 +200,42 @@ struct ChatView: View {
                     pendingPrepend = (viewportTop, contentHeight)
                     history = page.items + history
                 }
+                // The live window follows the history from here on: everything after its newest item.
+                model.sessions.setChatAnchor(session.id, ts: history.last?.ts)
+                dropHistoryIfFollowing()
             }
         }
+    }
+
+    /// Back at the bottom, following the tail: the paged-in history goes, and the live window
+    /// returns to the newest page (an anchored one grows, and its reads get dearer, with every
+    /// message). Scrolling up pages it back in.
+    private func dropHistoryIfFollowing() {
+        guard ChatHistory.shouldDropHistory(historyCount: history.count, liveCount: chat.items.count,
+                                            atBottom: isAtBottom,
+                                            paging: loadingHistory || pendingPrepend != nil) else { return }
+        history = []
+        pagingEnd.reset()
+        model.sessions.setChatAnchor(session.id, ts: nil)
+        position.scrollTo(edge: .bottom)
+    }
+
+    /// Nothing older than what is shown now. Against the CURRENT first item: while no history is
+    /// loaded that is the live window's, which slides as the agent writes.
+    private var historyExhausted: Bool {
+        pagingEnd.isReached(cursor: (history.first ?? chat.items.first)?.id)
+    }
+
+    /// The first thing shown is a clear notice: it is the beginning, and says so itself.
+    private var startsAtClear: Bool {
+        guard case let .notice(_, text, _)? = items.first else { return false }
+        return text == ChatHistory.chatClearedNotice || text == ChatHistory.clearedNotice
     }
 
     @ViewBuilder private var historyHeader: some View {
         if loadingHistory {
             HStack { Spacer(); ProgressView().controlSize(.small); Spacer() }
-        } else if historyExhausted, !items.isEmpty {
+        } else if historyExhausted, !items.isEmpty, !startsAtClear {
             Text("Beginning of conversation")
                 .font(.system(size: 11)).foregroundStyle(Theme.secondaryText)
                 .frame(maxWidth: .infinity)
@@ -477,6 +536,8 @@ private struct ChatTableView: View {
             Text(ChatText.attributed(text, cwd: cwd, accent: accentStyle))
                 .font(.system(size: fontSize - 1))
                 .fontWeight(bold ? .semibold : .regular)
+                // Each cell its own selection, as each paragraph is; Copy table takes the grid.
+                .textSelection(.enabled)
                 .fixedSize(horizontal: false, vertical: true)
         }
     }
@@ -768,7 +829,14 @@ struct AskCard: View {
                     Text("Pick any").font(.system(size: 11)).foregroundStyle(Theme.secondaryText)
                 }
             }
-            Text(question.question).font(.system(size: 14, weight: .medium)).fixedSize(horizontal: false, vertical: true)
+            Text(question.question).font(.system(size: 14, weight: .medium))
+                .textSelection(.enabled)
+                .fixedSize(horizontal: false, vertical: true)
+            if let detail = question.detail, !detail.isEmpty {
+                Text(detail).font(.system(size: 12.5)).foregroundStyle(Theme.secondaryText)
+                    .textSelection(.enabled)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
             ForEach(question.options.indices, id: \.self) { o in
                 option(q, o, question.options[o], multi: question.multiSelect)
             }
@@ -845,18 +913,50 @@ struct AskCard: View {
     }
 }
 
+/// An answered (or closed) question: each question in full — wrapping, selectable — after its
+/// header as a small chip. The header alone is a ≤12-character label, never
+/// the question.
 struct AskSummary: View {
     let questions: [AskQuestion]
     var leading: CGFloat = 34
 
     var body: some View {
-        HStack(spacing: 6) {
-            Image(systemName: "checkmark.circle.fill").foregroundStyle(Theme.checkGreen)
-            Text("Asked: " + questions.map { $0.header.isEmpty ? $0.question : $0.header }.joined(separator: " · "))
-                .foregroundStyle(Theme.secondaryText)
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 6) {
+                Image(systemName: "checkmark.circle.fill").foregroundStyle(Theme.checkGreen)
+                Text(questions.count > 1 ? "Asked \(questions.count) questions" : "Asked")
+                    .foregroundStyle(Theme.secondaryText)
+            }
+            ForEach(questions.indices, id: \.self) { i in
+                let q = questions[i]
+                VStack(alignment: .leading, spacing: 2) {
+                    HStack(alignment: .firstTextBaseline, spacing: 6) {
+                        if !q.header.isEmpty {
+                            Text(q.header.uppercased())
+                                .font(.system(size: 9.5, weight: .semibold)).tracking(0.4)
+                                .foregroundStyle(Theme.secondaryText)
+                                .padding(.horizontal, 5).padding(.vertical, 2)
+                                .background(Rectangle().fill(Theme.chipBackground))
+                                .fixedSize()
+                        }
+                        Text(q.question)
+                            .foregroundStyle(Theme.primaryText)
+                            .textSelection(.enabled)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    if let detail = q.detail, !detail.isEmpty {
+                        Text(detail)
+                            .foregroundStyle(Theme.secondaryText)
+                            .textSelection(.enabled)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                }
+                .padding(.leading, 20)
+            }
         }
         .font(.system(size: 11.5))
         .padding(.leading, leading)
+        .accessibilityIdentifier("ask-summary")
     }
 }
 
@@ -1182,7 +1282,7 @@ extension View {
 
     /// Where the box sits: the timeline's reading width and margins.
     func composerColumn() -> some View {
-        frame(maxWidth: 760)
+        chatColumnWidth()
             .frame(maxWidth: .infinity)
             .padding(.horizontal, 28).padding(.top, 6).padding(.bottom, 10)
     }
@@ -1266,5 +1366,24 @@ struct DayDivider: View {
         .padding(.vertical, 4)
         .accessibilityElement(children: .combine)
         .accessibilityAddTraits(.isHeader)
+    }
+}
+
+/// The Chat column's width, decided once: 760 pt, or the whole pane when Settings → Appearance asks.
+enum ChatColumn {
+    static func maxWidth(fullWidth: Bool) -> CGFloat { fullWidth ? .infinity : 760 }
+}
+
+private struct ChatColumnWidth: ViewModifier {
+    @Environment(\.chatFullWidth) private var fullWidth
+    let alignment: Alignment
+    func body(content: Content) -> some View {
+        content.frame(maxWidth: ChatColumn.maxWidth(fullWidth: fullWidth), alignment: alignment)
+    }
+}
+
+extension View {
+    func chatColumnWidth(alignment: Alignment = .center) -> some View {
+        modifier(ChatColumnWidth(alignment: alignment))
     }
 }

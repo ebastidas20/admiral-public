@@ -294,4 +294,23 @@ final class ChatHistoryTests: XCTestCase {
         XCTAssertEqual(ChatHistory.toolRunFollowers(items), [2, 3, 6, 7])
         XCTAssertEqual(ChatHistory.toolRunFollowers(items, dayBreaks: [6]), [2, 3, 7])
     }
+
+    /// The merge orders by time: an event with a missing or unparseable time sorts first, and
+    /// events at the same time keep their order (transcript before ledger, each in file order).
+    func testTimelineOrdersByTimeWithTiesInOrderAndBadTimesFirst() {
+        func prompt(_ text: String, _ ts: String) -> ChatEvent { ChatEvent(ts: ts, kind: .prompt, text: text) }
+        let transcript = [
+            prompt("t-late", ts(5)),
+            prompt("t-tie-1", ts(3)),
+            prompt("t-bad", "not a date"),
+            prompt("t-tie-2", ts(3)),
+            prompt("t-empty", ""),
+        ]
+        let ledger = [
+            ChatEvent(ts: "2026-09-21T10:03:00Z", kind: .ask),   // whole seconds: ties with ts(3)
+            ChatEvent(ts: ts(1), kind: .needs),
+        ]
+        let order = ChatHistory.timeline(transcript: transcript, ledger: ledger).map { $0.text ?? $0.kind.rawValue }
+        XCTAssertEqual(order, ["t-bad", "t-empty", "needs", "t-tie-1", "t-tie-2", "ask", "t-late"])
+    }
 }

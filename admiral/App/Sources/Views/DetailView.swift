@@ -19,6 +19,7 @@ struct DetailView: View {
                     AsleepPanel(session: session) { model.awake(session.id) }
                 } else if model.viewMode(for: session) == .chat {
                     ChatView(session: session)
+                        .environment(\.chatFullWidth, model.chatFullWidth)
                         .id(session.id)   // fresh paging state per tab; switching frees the pages
                 } else {
                     terminal(for: session)

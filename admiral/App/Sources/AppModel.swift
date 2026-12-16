@@ -268,6 +268,10 @@ final class AppModel: ObservableObject {
         return cachedAccentStyle
     }
     var windowLayout: WindowLayout { WindowLayout(sidebarPosition) }
+    /// Settings → Appearance: the Chat column spans the pane instead of the 760 pt reading column.
+    @Published var chatFullWidth = false {
+        didSet { appearanceDefaults.set(chatFullWidth, forKey: ChatFullWidth.key) }
+    }
     private let appearanceDefaults: UserDefaults
     lazy var commandHold = CommandHoldMonitor { [weak self] showing in self?.showsItemNumbers = showing }
     /// Appearance: follow system / light / dark. Persisted.
@@ -824,6 +828,9 @@ final class AppModel: ObservableObject {
     /// `-probeProfilesUI <dir>`: Settings → Profiles and the profile pill drawn into PNGs from a
     /// fixture, no claude (see `ProfilesProbe.swift`).
     private let probeProfilesUI: String?
+    /// `-probeChatSelection <dir>`: an agent reply's paragraph, list, code and table text
+    /// drag-selected in the real window, and still selected after refreshes (see `SelectionProbe.swift`).
+    private let probeChatSelection: String?
     private var timer: Timer?
     /// Optional isolation profile (from `ADMIRAL_PROFILE` / `-admiralProfile`). When set, the
     /// tab list and per-tab data (open-sessions restore, appearance, footprint) live in a
@@ -878,6 +885,7 @@ final class AppModel: ObservableObject {
         self.probeAgentsUI = argValue("-probeAgentsUI")
         self.probeChromeUI = argValue("-probeChromeUI")
         self.probeProfilesUI = argValue("-probeProfilesUI")
+        self.probeChatSelection = argValue("-probeChatSelection")
         let testHome = argValue("-uiTestClaudeHome").map { URL(fileURLWithPath: $0) }
         // Isolation profile: `ADMIRAL_PROFILE` env (primary — a dev instance is launched by
         // direct-exec with the var set) or `-admiralProfile <slug>`. When set, the tab stores
@@ -898,6 +906,7 @@ final class AppModel: ObservableObject {
         // Initial values, not assignments: the didSet would store the default for a user who never chose.
         _sidebarPosition = Published(initialValue: SidebarPosition.stored(in: storeDefaults))
         _accentChoice = Published(initialValue: AccentChoice.stored(in: storeDefaults))
+        _chatFullWidth = Published(initialValue: ChatFullWidth.stored(in: storeDefaults))
         let launchStore = LaunchOptionsStore(defaults: storeDefaults)
         self.launchOptionsStore = launchStore
         let bashRestoreStore = BashRestoreSettingsStore(defaults: storeDefaults)
@@ -1535,6 +1544,11 @@ final class AppModel: ObservableObject {
             runProfilesUIProbe(dir: dir)
             return
         }
+        // Chat selection probe: same place — one fixture ACP tab, no agent, no restore.
+        if let dir = probeChatSelection {
+            runChatSelectionProbe(dir: dir)
+            return
+        }
 
         // UI-test seed: resolve a transcript through the real pid→session-file→encoded-cwd
         // chain (proves underscore-cwd resolution + render through the UI).
@@ -1945,6 +1959,16 @@ final class AppModel: ObservableObject {
         ChatLedger.setMode(mode, base: sessions.supportDir, session: sid)
         objectWillChange.send()
         viewModeCache[sid] = mode
+    }
+
+    /// Chat is what the selected tab is showing, so Clear Chat has a window to clear.
+    var selectedShowsChat: Bool { selectedHasChat && selectedViewMode == .chat }
+
+    /// ⌘K: hide everything in the selected tab's Chat window. The agent is not told and the
+    /// transcript is not touched (`SessionManager.clearChat`).
+    func clearSelectedChat() {
+        guard selectedShowsChat, let id = sessions.selectedID else { return }
+        sessions.clearChat(id)
     }
 
     func toggleViewMode() {

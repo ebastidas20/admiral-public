@@ -95,6 +95,9 @@ struct ToolCard: View {
 extension EnvironmentValues {
     /// Probe only: every tool card opens already expanded (`-probeAgentsUI` draws the details).
     @Entry var toolCardsStartExpanded = false
+    /// Settings → Appearance "Chat width", set once at the Chat view root. Default off, so
+    /// anything outside a Chat tab (the group window) keeps the 760 pt column.
+    @Entry var chatFullWidth = false
 }
 
 /// Running, done or failed: a spinner, a green check, a red cross.

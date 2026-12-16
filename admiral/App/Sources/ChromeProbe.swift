@@ -205,13 +205,37 @@ extension AppModel {
                 let view = AppearanceSettingsView().frame(width: 640).background(Theme.surface)
                 var text = ""
                 _ = await self.renderOffscreen(
-                    view, size: NSSize(width: 640, height: 560), dark: dark,
+                    view, size: NSSize(width: 640, height: 700), dark: dark,
                     to: dir + "/appearance-settings" + (dark ? "" : "-light") + ".png") { host in
                     text = MainActor.assumeIsolated { Self.drawnText(host) }
                 }
                 check("Appearance has its new cards" + (dark ? "" : " (light)"),
-                      text.contains("Sidebar position") && text.contains("Accent color"),
-                      text.replacingOccurrences(of: "\n", with: " | ").prefix(120).description)
+                      text.contains("Sidebar position") && text.contains("Accent color")
+                        && text.contains("Use the full window width"),
+                      text.replacingOccurrences(of: "\n", with: " | ").prefix(400).description)
+            }
+
+            // An answered question in Chat keeps the whole question, not just its short header.
+            let questions = [
+                AskQuestion(question: "Which environment should the migration run against first, given that "
+                                + "production is frozen until Friday when the release window closes?",
+                            header: "Target", options: [AskOption(label: "Staging"), AskOption(label: "Production")],
+                            detail: "Staging mirrors last night's data."),
+                AskQuestion(question: "Should the migrations run now?", header: "Migrations",
+                            options: [AskOption(label: "Yes"), AskOption(label: "No")]),
+            ]
+            for dark in [true, false] {
+                let view = AskSummary(questions: questions).frame(width: 560, alignment: .leading)
+                    .padding(16).background(Theme.contentBackground)
+                var text = ""
+                _ = await self.renderOffscreen(
+                    view, size: NSSize(width: 600, height: 200), dark: dark,
+                    to: dir + "/ask-summary" + (dark ? "" : "-light") + ".png") { host in
+                    text = MainActor.assumeIsolated { Self.drawnText(host) }
+                }
+                let words = ["frozen until Friday", "release window closes?", "mirrors last night", "migrations run now?"]
+                check("an answered question shows the whole question" + (dark ? "" : " (light)"),
+                      words.allSatisfy(text.contains), text.replacingOccurrences(of: "\n", with: " | "))
             }
             finish()
         }

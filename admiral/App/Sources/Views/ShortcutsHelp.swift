@@ -20,6 +20,7 @@ enum Shortcuts {
     static let openPR = "⇧⌘P"
     static let toggleRepos = "⇧⌘R"
     static let toggleChat = "⌘J"
+    static let clearChat = "⌘K"
     static let settings = "⌘,"
     static let schedules = "⇧⌘S"
     static let promoteTab = "⌘S"
