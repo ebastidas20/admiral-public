@@ -11,26 +11,83 @@ public enum NudgeInstructions {
         set_structured_output; if work remains and anything is actionable, continue it \
         immediately after reporting. PR WATCH: act on the change only if that pull request is \
         yours to land; otherwise carry on with what you were doing.
-        """ + "\n\n" + AttentionInstructions.text
+        """
 
-    /// What `initialize` sends: `text`, plus the group paragraph only while groups are on.
-    /// With them off it is `text` byte for byte.
-    public static func text(groups: Bool) -> String {
-        groups ? text + "\n\n" + GroupInstructions.text : text
+    /// What `initialize` sends: `text`, then the attention paragraph unless the user turned it
+    /// off (read from `base` as it answers, so an edit reaches the next session), then the group
+    /// paragraph only while groups are on.
+    public static func text(groups: Bool, base: URL) -> String {
+        var parts = [text]
+        if AttentionInstructions.isEnabled(base: base) { parts.append(AttentionInstructions.text(base: base)) }
+        if groups { parts.append(GroupInstructions.text) }
+        return parts.joined(separator: "\n\n")
     }
 }
 
 /// When a session must call `notify`: whenever it needs the user, and only then. Said once in
 /// the standing instructions — a tool description alone left it optional, and tabs other than
 /// Bosun's (whose brief says so) almost never called it.
+///
+/// The user can rewrite it, at `<support>/attention-instructions.txt`, or turn it off. As with
+/// `GoalGuidance`, an absent or blank file means the built-in text, so deleting the file is the
+/// reset. The switch is a marker file, `<support>/attention-off`: present = off, absent = on
+/// (the default), so the app process that answers `initialize` reads it without any shared state.
 public enum AttentionInstructions {
-    public static let text = """
+    public static let builtIn = """
         Whenever you need the user's input — a question only they can answer, a decision, an \
         approval, or a blocker only they can clear — call notify with what you need in one \
         short line, then end the turn. The user may be in another app or tab and will not see \
         your message otherwise. Call it once per thing you need, not for progress, results or \
-        FYIs. AskUserQuestion notifies the user by itself: no notify is needed beside it.
+        FYIs. AskUserQuestion notifies the user by itself: no notify is needed beside it. \
+        Don't mention the notification in your reply; the user already got it.
         """
+
+    public static func file(base: URL) -> URL {
+        base.appendingPathComponent("attention-instructions.txt")
+    }
+
+    public static func offMarker(base: URL) -> URL {
+        base.appendingPathComponent("attention-off")
+    }
+
+    /// The edited file's text, trimmed; empty when absent or whitespace-only.
+    private static func custom(base: URL) -> String {
+        (try? String(contentsOf: file(base: base), encoding: .utf8))?
+            .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+    }
+
+    /// The effective text: the edited file, else the built-in. Whitespace-only counts as absent.
+    public static func text(base: URL) -> String {
+        let custom = custom(base: base)
+        return custom.isEmpty ? builtIn : custom
+    }
+
+    public static func isCustomized(base: URL) -> Bool {
+        !custom(base: base).isEmpty
+    }
+
+    /// Write an override, or remove it (nil / blank) to go back to the built-in.
+    public static func set(_ text: String?, base: URL) {
+        let trimmed = text?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        guard !trimmed.isEmpty else {
+            try? FileManager.default.removeItem(at: file(base: base))
+            return
+        }
+        try? Data(trimmed.utf8).write(to: file(base: base), options: .atomic)
+    }
+
+    /// On unless the marker file exists.
+    public static func isEnabled(base: URL) -> Bool {
+        !FileManager.default.fileExists(atPath: offMarker(base: base).path)
+    }
+
+    public static func setEnabled(_ on: Bool, base: URL) {
+        if on {
+            try? FileManager.default.removeItem(at: offMarker(base: base))
+        } else {
+            try? Data().write(to: offMarker(base: base), options: .atomic)
+        }
+    }
 }
 
 

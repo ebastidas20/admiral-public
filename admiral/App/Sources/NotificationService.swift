@@ -7,10 +7,12 @@ import AdmiralCore
 /// bridge `notify` tool, and the watchdog / goals nudges. It is the ONE place the Settings →
 /// Notifications toggles are checked (`NotificationPolicy`), so no producer can bypass them.
 /// Clicking a notification brings Admiral forward and selects the originating session
-/// (via `onActivate`).
+/// (via `onActivate`). Banners and the tab's badge (`onAttention`) are both fed by this one gate.
 final class NotificationService: NSObject, UNUserNotificationCenterDelegate {
     /// Invoked (on the main actor) when a notification is clicked, with the session id.
     var onActivate: ((UUID) -> Void)?
+    /// A notification that went out with the badge on (style Badge / Banners and badge): its tab.
+    var onAttention: ((UUID) -> Void)?
 
     /// Is the user looking at this session right now (app active + its tab selected)?
     /// Set by the app; kinds that `suppressedWhileViewing` are dropped when it says yes.
@@ -35,13 +37,17 @@ final class NotificationService: NSObject, UNUserNotificationCenterDelegate {
     /// Posts unless Settings or the viewing rule say no. Returns whether it was posted.
     @discardableResult
     func post(kind: NotificationKind, title: String, body: String, sessionID: UUID) -> Bool {
-        guard NotificationPolicy.shouldPost(kind, viewing: isViewing(sessionID), defaults: defaults) else {
+        let viewing = isViewing(sessionID)
+        guard NotificationPolicy.shouldPost(kind, viewing: viewing, defaults: defaults) else {
             return false
         }
         if kind == .question { lastQuestion[sessionID] = Date() }
         if kind == .needsInput, let at = lastQuestion[sessionID],
            Date().timeIntervalSince(at) < Self.questionDedupeWindow { return false }
-        deliver(title: title, body: body, sessionID: sessionID)
+        let style = NotificationStyle.current(defaults: defaults)
+        if style.showsBanners { deliver(title: title, body: body, sessionID: sessionID) }
+        // Not while the user is already looking at that tab, whatever the kind.
+        if style.showsBadge, !viewing { onAttention?(sessionID) }
         return true
     }
 

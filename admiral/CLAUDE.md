@@ -282,7 +282,8 @@ exactly what `commission` injected, then remove it. Use a scratch dir under your
   An **ACP tab** takes no `--settings` file, so nothing runs `admiral-hook`: `AcpHookAdapter`
   calls the same `HookDispatcher` arms in-process at the ACP moments (prompt out →
   `UserPromptSubmit`, `end_turn` → `Stop`, a completed edit → `PostToolUse`, compaction →
-  `SessionStart`).
+  `SessionStart`). All goal arms obey the Goals switch (`GoalsSwitch`, `<base>/goals/off`,
+  Settings → Watchdog → Goals, default on): off, no reminder, no review, no goals nudge.
 - **Native notifications** — Claude Code never emits OSC 9/777 under `TERM_PROGRAM=Admiral`
   (its `auto` channel finds no method; `preferredNotifChannel` is a global `~/.claude.json`
   key with no env/flag override, so Admiral does not touch it). Instead the hooks notify:
@@ -299,11 +300,21 @@ exactly what `commission` injected, then remove it. Use a scratch dir under your
   goals `.notifyAllDone`); the nag/probe nudges are typed into the tab and post nothing — `.nudge`
   (default off) is reserved so any future nudge notification is opt-in. Existing tabs keep old hook files
   until restarted. **Asking for the user is one routine**: `notify` (the standing instructions,
-  `AttentionInstructions`, tell every session to call it whenever it needs the user's input),
+  `AttentionInstructions`, tell every session to call it whenever it needs the user's input; the text is
+  editable at `<support>/attention-instructions.txt` — absent or blank = the built-in, like `GoalGuidance` —
+  and a `<support>/attention-off` marker switches the paragraph off, both in Settings → Notifications → Asking
+  for you, read as `initialize` answers so they apply to the next session, not a running one),
   the built-in AskUserQuestion (via the hook's `notify`), the chat mirror (`notifyAsking`) and an
   ACP question all raise `AgentSession.needsAttention` (`NotificationKind.raisesAttention`), whatever
-  the toggles say. It draws the amber "!" badge on the tab's avatar and on the Dock icon
-  (`DockAttention`), and clears when the tab is selected or the user types or answers in it.
+  the toggles say. It draws the amber "!" badge on the tab's avatar and, on the Dock icon, the
+  number of tabs that need the user (`DockAttention`), and clears when the tab is selected or the
+  user types or answers in it. Settings → Notifications "Notify with" (`NotificationStyle`,
+  `admiral.notify.style`: banners / badge / both, default both; Off is the master switch) picks the
+  channels: banners, and/or the badge — with the badge on, any notification that passes the gate
+  also badges its tab (`NotificationService.onAttention` → `AgentSession.hasNotice`) unless it is being
+  viewed. A notice only draws: tab sleep reads `needsAttention` alone, since every idle tab gets a notice.
+  It also clears when Admiral comes to the front on that tab, and when the tab sleeps. `needsAttention`
+  is kept whatever the setting; only drawing the badge obeys it (`NotificationStyle.badgeShown`).
 - **Goal guidance is data, not a literal** — `GoalGuidance` reads
   `<supportDir>/goal-guidance.txt` (plain prose; absent or blank = the built-in), and
   `tools/list` splices it into both `set_goal` descriptions *as it answers*, so an edit lands
@@ -417,7 +428,8 @@ exactly what `commission` injected, then remove it. Use a scratch dir under your
   and an answered card shows the whole question. The composer **types** into the PTY (`SessionManager.sendTyped`): it never uses a
   bracketed paste, because claude wraps a paste in `<pasted_content>` and treats it as
   untrusted, and newlines go as LF (Ctrl+J). `\`+CR left a literal backslash in longer
-  messages. **AskUserQuestion**: while the tab shows Chat
+  messages. An unsent message is kept per tab (`ComposerDrafts` on `AppModel`, in memory, not
+  observable) because the Chat view is rebuilt per tab. **AskUserQuestion**: while the tab shows Chat
   (`<base>/chat/<sid>.mode`, absent = chat), the `PreToolUse` hook denies the built-in and
   points the model at the bridge's same-schema `AskUserQuestion` mirror. The mirror records
   the questions and returns at once, and the card types the answers back as the next prompt.
@@ -443,6 +455,8 @@ exactly what `commission` injected, then remove it. Use a scratch dir under your
   `SchedulerService.transcriptPath(of:…)`. `schedule_set` takes `agent`; ACP tabs may call
   `schedule_*`, but may only set/run/delete schedules on **their own** agent (the same-agent rule,
   as for the bridge's ACP commission); list/history are unrestricted, PTY callers choose freely.
+  The sidebar row's line comes from `AppModel.scheduleOverviews`, refreshed on the app tick (5 s)
+  and when the sheet closes — never a per-view timer.
 - **ACP agents** — Settings → Agents (`AcpAgentStore`, `admiral.acpAgents.v1`) lists agents
   reached over the Agent Client Protocol: a launch command (`npx -y <agent-package>@<version>`,
   or one that enters another environment first) and **where it runs** (`AcpWorkspace`, "Runs
@@ -517,7 +531,7 @@ exactly what `commission` injected, then remove it. Use a scratch dir under your
   `Theme.avatarDefault`, not the accent; sidebar selection stays neutral.
 - **Persistence** — appearance + open sessions + theme + collapse state → app `UserDefaults`; sidebar
   position and accent go to the profile-aware store (`admiral.appearance.sidebarPosition`,
-  `admiral.appearance.accent`).
+  `admiral.appearance.accent`). Open sessions keep their saved order — `upsert` replaces in place.
 
 ## Conventions
 

@@ -1242,14 +1242,20 @@ struct ChatComposer: View {
             return !files.isEmpty
         }
         .onAppear {
-            if text.isEmpty { text = initialText }
+            let saved = model.composerDrafts.draft(for: session.id)
+            // A non-empty initialText is probe-only and wins over a saved draft.
+            text = initialText.isEmpty ? saved.text : initialText
+            attachments = saved.attachments
             focused = true
         }
-        .onChange(of: text) { menuSelection = 0 }
+        .onChange(of: text) { menuSelection = 0; saveDraft() }
+        .onChange(of: attachments) { saveDraft() }
         .onChange(of: fileQuery != nil) { _, open in open ? loadFiles() : (fileList = .idle) }
-        .onChange(of: session.id) {
+        .onChange(of: session.id) { _, new in
             text = ""; attachments = []; optionError = nil; menuDismissedText = nil; focused = true
             fileList = .idle; fileListTab = nil; knownFiles = []
+            let saved = model.composerDrafts.draft(for: new)
+            text = saved.text; attachments = saved.attachments
         }
     }
 
@@ -1308,6 +1314,10 @@ struct ChatComposer: View {
                 }
             }
         }
+    }
+
+    private func saveDraft() {
+        model.composerDrafts.set(ComposerDraft(text: text, attachments: attachments), for: session.id)
     }
 
     private func send() {
