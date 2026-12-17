@@ -87,11 +87,14 @@ public final class SessionManager: ObservableObject {
     /// Walks the process tree from a spawned pid to claude's (`ps`). A seam for tests.
     var claudePidLookup: @Sendable (Int32) -> Int32? = { ProcessTree.findClaudePid(spawnPid: $0) }
     /// Tabs with a process-tree walk in flight, so a slow `ps` never overlaps the next tick's.
-    private var claudePIDResolving: Set<UUID> = []
+    private(set) var claudePIDResolving: Set<UUID> = []
     /// A walk that found no claude: when, and from which spawn pid. Not retried for
-    /// `claudePIDRetryAfter`, unless the tab's spawn pid changed (it relaunched).
-    private var claudePIDMisses: [UUID: (at: Date, spawnPid: Int32)] = [:]
+    /// `claudePIDRetryAfter`, unless the tab's spawn pid changed (it relaunched) or the tab is
+    /// still in its first `claudePIDSpawnGrace` — a login shell with a heavy rc can take
+    /// seconds to start claude, and the pid upgrade should not wait 30 s for it.
+    private(set) var claudePIDMisses: [UUID: (at: Date, spawnPid: Int32)] = [:]
     nonisolated static let claudePIDRetryAfter: TimeInterval = 30
+    nonisolated static let claudePIDSpawnGrace: TimeInterval = 10
     private var resolvingIDs: Set<UUID> = []
     private var refreshingIDs: Set<UUID> = []
     private var touchedRefreshingIDs: Set<UUID> = []
@@ -1500,14 +1503,17 @@ public final class SessionManager: ObservableObject {
     /// recipes the spawn pid IS claude, so the walk just returns it.
     ///
     /// Called for every tab on every tick, so it walks only for a tab with a claude to find, one
-    /// walk at a time per tab, and after a miss (claude exited to the shell, or is not up yet)
-    /// waits `claudePIDRetryAfter` before asking `ps` again — unless the spawn pid changed.
+    /// walk at a time per tab, and after a miss (claude not up yet, or gone) waits
+    /// `claudePIDRetryAfter` before asking `ps` again — unless the spawn pid changed, or the tab
+    /// is still in its first `claudePIDSpawnGrace`.
     public func resolveClaudePID(for id: UUID) {
         guard !claudePIDResolved.contains(id), !claudePIDResolving.contains(id),
               let session = sessions.first(where: { $0.id == id }), Self.hasClaudeToFind(session),
               let spawnPid = drivers[id]?.pid else { return }
-        if let miss = claudePIDMisses[id], miss.spawnPid == spawnPid,
-           now().timeIntervalSince(miss.at) < Self.claudePIDRetryAfter { return }
+        let now = now()
+        let inGrace = session.spawnedAt.map { now.timeIntervalSince($0) < Self.claudePIDSpawnGrace } ?? false
+        if !inGrace, let miss = claudePIDMisses[id], miss.spawnPid == spawnPid,
+           now.timeIntervalSince(miss.at) < Self.claudePIDRetryAfter { return }
         claudePIDResolving.insert(id)
         let lookup = claudePidLookup
         Task.detached(priority: .utility) { [weak self] in
@@ -1515,7 +1521,10 @@ public final class SessionManager: ObservableObject {
             await MainActor.run {
                 guard let self else { return }
                 self.claudePIDResolving.remove(id)
-                guard self.sessions.contains(where: { $0.id == id }) else { return }
+                // Deleted, asleep or relaunched meanwhile: this walk answers for a process the
+                // tab no longer has.
+                guard self.sessions.contains(where: { $0.id == id }),
+                      self.drivers[id]?.pid == spawnPid else { return }
                 guard let pid else {
                     self.claudePIDMisses[id] = (self.now(), spawnPid)
                     return

@@ -19,38 +19,54 @@ extension SessionManagerIdleTests {
         XCTAssertEqual(lookups.value, 0, "a bash tab has no claude to find")
     }
 
-    func testAMissIsNotRetriedForThirtySecondsUnlessThePidChanges() async throws {
+    /// Asks for the tab's claude pid and says whether a walk started. The in-flight set is
+    /// written synchronously, so a skip is known at once, with no sleep.
+    private func asks(_ manager: SessionManager, _ id: UUID) -> Bool {
+        manager.resolveClaudePID(for: id)
+        return manager.claudePIDResolving.contains(id)
+    }
+
+    /// Waits for the tab's walk to land (its miss or its pid recorded).
+    private func landed(_ manager: SessionManager, _ id: UUID) async throws {
+        try await waitUntil("walk landed") { !manager.claudePIDResolving.contains(id) }
+    }
+
+    func testAMissBacksOffThirtySecondsAfterTheSpawnGraceUnlessThePidChanges() async throws {
         let host = FakeTerminalHost()
         let manager = manager(host)
-        var now = Date(timeIntervalSince1970: 1_000_000)
-        manager.now = { now }
         let lookups = Tally()
         manager.claudePidLookup = { _ in lookups.bump(); return nil }
         let s = manager.commission(callsign: "a", cwd: support.path)
+        let spawned = try XCTUnwrap(s.spawnedAt)
+        var now = spawned.addingTimeInterval(1)
+        manager.now = { now }
 
-        manager.resolveClaudePID(for: s.id)
-        try await waitUntil("first lookup") { lookups.value == 1 }
-        try await drain()
-        manager.resolveClaudePID(for: s.id)
-        now += 29
-        manager.resolveClaudePID(for: s.id)
-        try await drain()
-        XCTAssertEqual(lookups.value, 1, "a miss backs off")
+        // A slow login shell: claude is not up yet, and the first seconds retry every tick.
+        XCTAssertTrue(asks(manager, s.id))
+        try await landed(manager, s.id)
+        now = spawned.addingTimeInterval(2)
+        XCTAssertTrue(asks(manager, s.id), "within the spawn grace a miss is retried at once")
+        try await landed(manager, s.id)
+        XCTAssertNotNil(manager.claudePIDMisses[s.id])
 
-        now += 2
-        manager.resolveClaudePID(for: s.id)
-        try await waitUntil("retry after the back-off") { lookups.value == 2 }
+        // Past the grace, the last miss (at 2 s) holds the next walk until 32 s.
+        now = spawned.addingTimeInterval(11)
+        XCTAssertFalse(asks(manager, s.id), "a miss backs off")
+        now = spawned.addingTimeInterval(31)
+        XCTAssertFalse(asks(manager, s.id))
+        now = spawned.addingTimeInterval(33)
+        XCTAssertTrue(asks(manager, s.id), "retried after the back-off")
+        try await landed(manager, s.id)
+        XCTAssertFalse(asks(manager, s.id), "the next miss backs off too")
+        XCTAssertEqual(lookups.value, 3)
 
         // A new driver pid (the tab relaunched its process) is asked about at once.
-        try await drain()
-        manager.resolveClaudePID(for: s.id)
-        try await drain()
-        XCTAssertEqual(lookups.value, 2, "the second miss backs off too")
         manager.drivers[s.id] = PTYSessionDriver(
             host: host, handle: FakeTerminalHost.Handle(pid: 9999), claudeHome: support,
             session: { nil }, sendPeerMessage: { _, _, _ in })
-        manager.resolveClaudePID(for: s.id)
-        try await waitUntil("a new pid is asked about") { lookups.value == 3 }
+        XCTAssertTrue(asks(manager, s.id), "a new pid is asked about")
+        try await landed(manager, s.id)
+        XCTAssertEqual(lookups.value, 4)
     }
 
     func testASlowLookupNeverOverlapsTheNextTick() async throws {
@@ -60,17 +76,31 @@ extension SessionManagerIdleTests {
         manager.claudePidLookup = { _ in lookups.bump(); gate.wait(); return 777 }
         let s = manager.commission(callsign: "a", cwd: support.path)
 
-        manager.resolveClaudePID(for: s.id)
+        XCTAssertTrue(asks(manager, s.id))
         try await waitUntil("lookup started") { lookups.value == 1 }
         manager.resolveClaudePID(for: s.id)
         manager.resolveClaudePID(for: s.id)
-        try await drain()
-        XCTAssertEqual(lookups.value, 1, "one lookup in flight at a time")
         gate.signal()
-        try await waitUntil("pid adopted") { manager.sessions.first?.claudePID == 777 }
-        manager.resolveClaudePID(for: s.id)
-        try await drain()
-        XCTAssertEqual(lookups.value, 1, "a found pid stays cached")
+        try await landed(manager, s.id)
+        XCTAssertEqual(lookups.value, 1, "one lookup in flight at a time")
+        XCTAssertEqual(manager.sessions.first?.claudePID, 777)
+        XCTAssertFalse(asks(manager, s.id), "a found pid stays cached")
+    }
+
+    /// A walk still running when the tab goes to sleep lands on a tab with no claude: it must
+    /// neither give the asleep tab a pid nor record a miss against it.
+    func testAWalkLandingAfterSleepIsDropped() async throws {
+        let manager = manager()
+        let gate = DispatchSemaphore(value: 0)
+        manager.claudePidLookup = { _ in gate.wait(); return 777 }
+        let s = manager.commission(callsign: "a", cwd: support.path)
+        XCTAssertTrue(asks(manager, s.id))
+        manager.sleep(s.id)
+        XCTAssertEqual(manager.sessions.first?.asleep, true)
+        gate.signal()
+        try await landed(manager, s.id)
+        XCTAssertNil(manager.sessions.first?.claudePID, "the asleep tab has no claude")
+        XCTAssertNil(manager.claudePIDMisses[s.id])
     }
 
     /// A bash tab's folder can hold another tab's fresh transcript: it must never be adopted.
