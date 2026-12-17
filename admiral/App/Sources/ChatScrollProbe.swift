@@ -24,7 +24,8 @@ enum PerfCounters {
 /// and geometry callbacks as a real scroll, at a steady, repeatable speed (wheel events are
 /// coalesced and their momentum varies). Frame pacing comes from the view's display link:
 /// the interval between the vsync timestamps of consecutive callbacks, so a main thread busy past
-/// a vsync shows as a long interval.
+/// a vsync shows as a long interval. "dropped" is the share of intervals over 1.5 vsyncs (a missed
+/// frame at the display's own rate); the 16.7 / 33 ms shares are fixed thresholds.
 ///
 /// Two scenarios: (A) idle — no busy tab; (B) busy — a second tab in the sidebar and the selected
 /// tab are `.busy` (comet rings spin, the Working row's pulse runs). Then the busy ring and the
@@ -134,6 +135,7 @@ extension AppModel {
                 let stillKey = NSApp.isActive && window.isKeyWindow
                 everKey = everKey && stillKey
                 var entry = all.json(name: scenario)
+                entry["intervalsMs"] = nil   // each pass carries its own
                 entry["passes"] = passes
                 entry["windowKey"] = key && stillKey
                 scenarios.append(entry)
@@ -173,6 +175,7 @@ extension AppModel {
             }
             let header = "chat-scroll: \(verdict)  window \(Int(window.frame.width))×\(Int(window.frame.height))\n"
                 + "scenario  frames  >16.7ms  >33ms   p50    p95    p99    max   mainCPU  chatBody  barPlans"
+                + "  dropped"
             let text = ([header] + summary + [""] + notes).joined(separator: "\n") + "\n"
             try? text.write(toFile: dir + "/scroll.txt", atomically: true, encoding: .utf8)
             exit(everKey ? 0 : 2)
@@ -321,7 +324,8 @@ private struct PassResult {
             "mainCPUPct": wall > 0 ? Self.round(mainCPU * 100 / wall) : 0,
             "chatBodyEvaluations": chatBody, "statusBarPlans": statusBarPlans,
             "scrolledPt": Int(scrolled), "docHeightStart": Int(docHeightStart), "docHeightEnd": Int(docHeightEnd),
-            "reachedEnd": reachedEnd,
+            "reachedEnd": reachedEnd, "droppedPct": Self.round(share(over: vsync * 1000 * 1.5)),
+            "intervalsMs": intervals.map(Self.round),
         ]
     }
 
@@ -332,6 +336,7 @@ private struct PassResult {
             + f(percentile(0.5)) + " " + f(percentile(0.95)) + " " + f(percentile(0.99)) + " "
             + f(intervals.max() ?? 0) + "  " + String(format: "%5.0f%%", wall > 0 ? mainCPU * 100 / wall : 0)
             + String(format: "%9d %9d", chatBody, statusBarPlans)
+            + "  " + f(share(over: vsync * 1000 * 1.5)) + "%"
             + "   (vsync \(String(format: "%.1f", vsync * 1000)) ms)"
     }
 }
