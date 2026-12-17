@@ -12,8 +12,8 @@ enum PerfCounters {
     @discardableResult static func countChatBody() -> Bool { chatBody += 1; return true }
 }
 
-/// `-probeChatScroll <dir>`: how smoothly the Chat view scrolls a long conversation. Measures; it
-/// does not pass or fail.
+/// `-probeChatScroll <dir>`: how smoothly the Chat view scrolls a long conversation (measured, never
+/// judged), then whether scrolling still behaves (asserted, `assertScrolling`).
 ///
 /// Seeds an ACP tab (no agent) whose mirror is a copy of the transcript at
 /// `ADMIRAL_SCROLL_FIXTURE`, shows it in the real window at 1400×900 with the sidebar, then
@@ -31,9 +31,9 @@ enum PerfCounters {
 /// tab are `.busy` (comet rings spin, the Working row's pulse runs). Then the busy ring and the
 /// Working capsule are drawn offscreen, dark and light.
 ///
-/// Writes `<dir>/scroll.json`, `<dir>/scroll.txt` and the ring PNGs. Exit 0 when it ran, 2 when
-/// it could not measure honestly (no fixture, no window, no scroll view, or the window was never
-/// key / visible → INCONCLUSIVE). Run it isolated (`ADMIRAL_SUPPORT_DIR` + a unique
+/// Writes `<dir>/scroll.json`, `<dir>/scroll.txt` (with the PASS / FAIL lines) and the PNGs. Exit 0
+/// when it ran and every assertion passed, 1 on any FAIL, 2 when it could not run honestly (no
+/// fixture, no window, no scroll view, or the window was never key / visible → INCONCLUSIVE). Run it isolated (`ADMIRAL_SUPPORT_DIR` + a unique
 /// `ADMIRAL_PROFILE`) with `open -n`, so it starts frontmost.
 extension AppModel {
     func runChatScrollProbe(dir: String) {
@@ -94,6 +94,8 @@ extension AppModel {
             var scenarios: [[String: Any]] = []
             var summary: [String] = []
             var everKey = true
+            var busyTab: AgentSession?
+            var busyScroll: NSScrollView?
             let peerSid = UUID().uuidString.lowercased()
 
             for scenario in ["idle", "busy"] {
@@ -121,6 +123,7 @@ extension AppModel {
                 guard let scroll = Self.chatScrollView(in: window) else {
                     give(up: "no chat NSScrollView found in the window (\(scenario))")
                 }
+                if busy { busyTab = main; busyScroll = scroll }
                 notes.append("\(scenario): scroll view \(type(of: scroll)), document "
                     + "\(type(of: scroll.documentView as Any)), flipped \(scroll.documentView?.isFlipped ?? false)")
 
@@ -147,12 +150,36 @@ extension AppModel {
                 }
             }
 
-            // The busy ring and the Working capsule, offscreen, dark and light.
+            // Asserted, still in the busy scenario: the reader's place holds through ticks and a new
+            // item, paging keeps it, and Jump to latest lands at the bottom (twice).
+            var checks: [String] = []
+            if let tab = busyTab, let scroll = busyScroll {
+                checks = await assertScrolling(tab: tab, scroll: scroll, window: window, mirror: mirror, sid: sid)
+                everKey = everKey && NSApp.isActive && window.isKeyWindow
+            } else {
+                checks = ["FAIL  asserting phase — no busy tab / scroll view"]
+            }
+            let failed = checks.contains { $0.hasPrefix("FAIL") }
+
+            // The busy ring and the Working capsule, offscreen, dark and light; then a busy row with
+            // the unseen-work badge in the collapsed rail, at three moments of the comet's loop, to
+            // see that the comet passes under the badge.
             let ringTab = tab("ring", sid: nil, status: .busy, color: "#4C8DFF")
+            var railTab = tab("rail", sid: nil, status: .busy, color: "#4C8DFF")
+            railTab.hasUnseenWork = true
             for dark in [true, false] {
-                let file = "ring-\(dark ? "dark" : "light").png"
-                let ok = await renderRingSample(ringTab, dark: dark, to: dir + "/" + file)
-                notes.append("render \(file): \(ok ? "written" : "FAILED")")
+                let theme = dark ? "dark" : "light"
+                let ok = await renderFrozen(Self.ringSample(ringTab), size: NSSize(width: 300, height: 70),
+                                            dark: dark, to: dir + "/ring-\(theme).png")
+                notes.append("render ring-\(theme).png: \(ok ? "written" : "FAILED")")
+                let rail = SessionRow(session: railTab, collapsed: true, selected: false)
+                    .frame(width: 64, height: 50).background(Theme.sidebarBackground)
+                for moment in 1...3 {
+                    let file = "rail-badge-\(theme)-\(moment).png"
+                    let ok = await renderFrozen(rail, size: NSSize(width: 64, height: 50), dark: dark,
+                                                settle: .milliseconds(400 * moment), to: dir + "/" + file)
+                    notes.append("render \(file): \(ok ? "written" : "FAILED")")
+                }
             }
             if let view = window.contentView {
                 view.layer.map(Self.freezeAtPresentation)
@@ -165,10 +192,11 @@ extension AppModel {
                 }
             }
 
-            let verdict = everKey ? "RAN" : "INCONCLUSIVE (the window was not key / visible throughout)"
+            let verdict = !everKey ? "INCONCLUSIVE (the window was not key / visible throughout)"
+                : failed ? "RAN, assertions FAILED" : "RAN, assertions PASS"
             let json: [String: Any] = [
                 "verdict": verdict, "window": ["width": window.frame.width, "height": window.frame.height],
-                "scenarios": scenarios, "notes": notes,
+                "scenarios": scenarios, "notes": notes, "checks": checks,
             ]
             if let data = try? JSONSerialization.data(withJSONObject: json, options: [.prettyPrinted, .sortedKeys]) {
                 try? data.write(to: URL(fileURLWithPath: dir + "/scroll.json"))
@@ -176,25 +204,26 @@ extension AppModel {
             let header = "chat-scroll: \(verdict)  window \(Int(window.frame.width))×\(Int(window.frame.height))\n"
                 + "scenario  frames  >16.7ms  >33ms   p50    p95    p99    max   mainCPU  chatBody  barPlans"
                 + "  dropped"
-            let text = ([header] + summary + [""] + notes).joined(separator: "\n") + "\n"
+            let text = ([header] + summary + [""] + checks + [""] + notes).joined(separator: "\n") + "\n"
             try? text.write(toFile: dir + "/scroll.txt", atomically: true, encoding: .utf8)
-            exit(everKey ? 0 : 2)
+            exit(!everKey ? 2 : failed ? 1 : 0)
         }
     }
 
-    /// `ringSample` drawn offscreen, mid-animation: like `renderOffscreen`, but the Core Animation
+    /// `view` drawn offscreen, mid-animation: like `renderOffscreen`, but the Core Animation
     /// layers are first set to what they show at this moment (`freezeAtPresentation`), since
     /// `cacheDisplay` draws a layer's model values, not its running animation.
-    private func renderRingSample(_ tab: AgentSession, dark: Bool, to path: String) async -> Bool {
-        let hosting = NSHostingView(rootView: Self.ringSample(tab).environmentObject(self)
+    private func renderFrozen<V: View>(_ view: V, size: NSSize, dark: Bool,
+                                       settle: Duration = .milliseconds(800), to path: String) async -> Bool {
+        let hosting = NSHostingView(rootView: view.environmentObject(self)
             .environment(\.colorScheme, dark ? .dark : .light)
             .admiralAccent(accentStyle))
-        hosting.frame = NSRect(x: 0, y: 0, width: 300, height: 70)
+        hosting.frame = NSRect(origin: .zero, size: size)
         let window = NSWindow(contentRect: hosting.frame, styleMask: [.borderless], backing: .buffered, defer: false)
         window.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
         window.contentView = hosting
         hosting.layoutSubtreeIfNeeded()
-        try? await Task.sleep(for: .milliseconds(800))   // let the view settle, ~60% into a comet loop
+        try? await Task.sleep(for: settle)   // let the view settle; 800 ms is ~60% into a comet loop
         hosting.layoutSubtreeIfNeeded()
         hosting.layer.map(Self.freezeAtPresentation)
         guard let rep = hosting.bitmapImageRepForCachingDisplay(in: hosting.bounds) else { return false }
@@ -213,6 +242,115 @@ extension AppModel {
             }
         }
         layer.sublayers?.forEach(freezeAtPresentation)
+    }
+
+    /// The asserting phase (busy scenario, after the measured passes). Each line is PASS / FAIL.
+    ///
+    /// 1. Scrolled ~2000 pt up from the bottom, the reader stays put through 3 s of ticks and a new
+    ///    item appended to the mirror (the body re-evaluates with `position` still holding its last
+    ///    command, `.bottom`: it must not be re-applied).
+    /// 2. Near the top, an older page loads and the reader stays on what they were reading.
+    /// 3. Jump to latest (its real button, pressed through accessibility) lands at the bottom; and
+    ///    again after scrolling up by hand (the same command twice in a row).
+    private func assertScrolling(tab: AgentSession, scroll: NSScrollView, window: NSWindow,
+                                 mirror: URL, sid: String) async -> [String] {
+        var lines: [String] = []
+        func check(_ name: String, _ ok: Bool, _ detail: String) {
+            lines.append("\(ok ? "PASS" : "FAIL")  \(name) — \(detail)")
+        }
+        let clip = scroll.contentView
+        var y: CGFloat { clip.bounds.origin.y }
+        var docHeight: CGFloat { scroll.documentView?.frame.height ?? 0 }
+        /// The furthest down the clip view can go (content insets included).
+        var bottomY: CGFloat {
+            clip.constrainBoundsRect(NSRect(origin: NSPoint(x: 0, y: 1e9), size: clip.bounds.size)).origin.y
+        }
+        func f(_ v: CGFloat) -> String { String(format: "%.1f", v) }
+        /// The real scroll path, in 20 steps a frame apart (flipped document: up is a smaller y).
+        func move(to target: CGFloat) async {
+            let from = y
+            for i in 1...20 {
+                let p = NSPoint(x: 0, y: from + (target - from) * CGFloat(i) / 20)
+                clip.scroll(to: clip.constrainBoundsRect(NSRect(origin: p, size: clip.bounds.size)).origin)
+                scroll.reflectScrolledClipView(clip)
+                try? await Task.sleep(for: .milliseconds(16))
+            }
+        }
+        /// What the app's 1 s tick publishes for the selected tab, done by hand (probes run no timer).
+        func tick() {
+            sessions.refreshStatuses()
+            sessions.refreshChat(tab.id)
+            objectWillChange.send()
+        }
+        /// The Jump to latest button, pressed as VoiceOver would: its own action runs.
+        func pressJump() -> Bool {
+            var stack: [Any] = [window.contentView as Any]
+            var seen: Set<ObjectIdentifier> = []
+            while let element = stack.popLast() {
+                if let object = element as? AnyObject, !seen.insert(ObjectIdentifier(object)).inserted { continue }
+                guard let node = element as? NSAccessibilityProtocol else { continue }
+                if node.accessibilityRole() == .button, node.accessibilityLabel() == "Jump to latest" {
+                    return node.accessibilityPerformPress()
+                }
+                stack.append(contentsOf: node.accessibilityChildren() ?? [])
+                if let view = element as? NSView { stack.append(contentsOf: view.subviews) }
+            }
+            return false
+        }
+
+        // Settle at the bottom first (the paged-in history drops a second later), then 2000 pt up.
+        await move(to: bottomY)
+        try? await Task.sleep(for: .seconds(2))
+        await move(to: max(0, bottomY - 2000))
+        try? await Task.sleep(for: .milliseconds(500))
+        let held = y
+        for _ in 0..<3 {
+            tick()
+            try? await Task.sleep(for: .seconds(1))
+        }
+        check("the reader stays put through 3 s of ticks", abs(y - held) <= 2, "y \(f(held)) → \(f(y))")
+        let before = sessions.chats[tab.id]?.items.count ?? 0
+        let writer = TranscriptMirror(url: mirror, sessionID: sid, cwd: "/path/to/project")
+        writer.userPrompt("Probe: one more prompt.")
+        writer.apply(.agentMessage("Probe: one more reply."))
+        writer.endTurn()
+        tick()
+        try? await Task.sleep(for: .seconds(1))
+        let after = sessions.chats[tab.id]?.items.count ?? 0
+        check("a new item reached the live window", after != before, "\(before) → \(after) items")
+        check("the reader stays put when a new item lands", abs(y - held) <= 2,
+              "y \(f(held)) → \(f(y)), bottom \(f(bottomY))")
+
+        // Paging: from just outside the threshold, one step to just inside it (top < 60), so the
+        // offset paging records is where the reader stopped; then wait for the older page.
+        await move(to: 200)
+        try? await Task.sleep(for: .milliseconds(300))
+        clip.scroll(to: clip.constrainBoundsRect(NSRect(origin: NSPoint(x: 0, y: 40), size: clip.bounds.size)).origin)
+        scroll.reflectScrolledClipView(clip)
+        let stopY = y, stopHeight = docHeight
+        var waited = 0
+        while docHeight == stopHeight, waited < 40 {
+            try? await Task.sleep(for: .milliseconds(100))
+            waited += 1
+        }
+        try? await Task.sleep(for: .milliseconds(500))   // the restore lands with the new height
+        let grown = docHeight - stopHeight
+        check("an older page loads near the top", grown > 0, "document \(f(stopHeight)) → \(f(docHeight)) pt")
+        if grown > 0 {
+            check("the reader stays in place as it loads", abs(y - (stopY + grown)) <= 2,
+                  "y \(f(stopY)) + \(f(grown)) = \(f(stopY + grown)), now \(f(y))")
+        }
+
+        // Jump to latest, twice: the second after scrolling up by hand.
+        for round in 1...2 {
+            if round == 2 { await move(to: max(0, bottomY - 2000)) }
+            try? await Task.sleep(for: .milliseconds(1500))   // the button shows once off the bottom
+            let pressed = pressJump()
+            try? await Task.sleep(for: .milliseconds(1500))
+            check("Jump to latest #\(round) lands at the bottom", pressed && abs(y - bottomY) <= 2,
+                  "pressed \(pressed), y \(f(y)), bottom \(f(bottomY))")
+        }
+        return lines
     }
 
     /// The sidebar's busy avatar at both sizes and the Working capsule, as the app draws them.
