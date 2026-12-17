@@ -33,10 +33,10 @@ struct ChatView: View {
     /// SwiftUI doesn't observe: the offset changes every frame of a scroll, and as state each
     /// write dirtied the whole (eager) column. Nothing draws from these; paging reads them.
     @State private var geometry = ScrollGeometryBox()
-    /// Set just before a page is prepended: the reader's offset and the content height then.
-    /// When the taller content lays out, the offset is pushed down by exactly the added height,
-    /// so what they were reading stays put.
-    @State private var pendingPrepend: (top: CGFloat, height: CGFloat)?
+    /// Set just before a page is prepended: the reader's content offset and the content height
+    /// then. When the taller content lays out, the offset is pushed down by exactly the added
+    /// height, so what they were reading stays put.
+    @State private var pendingPrepend: (offset: CGFloat, height: CGFloat)?
 
     private var chat: ChatTranscript { model.sessions.chats[session.id] ?? .empty }
     private var isWorking: Bool { session.status == .busy && !chat.isWaiting }
@@ -88,6 +88,7 @@ struct ChatView: View {
                 .frame(maxWidth: .infinity)
                 .padding(.vertical, 22)
                 .padding(.horizontal, 28)
+                .overlay(alignment: .top) { loadingSpinner }
             }
             // Commands only: the scroll view's per-frame write-back of where it is now is dropped
             // (nothing reads it — `geometry` and `isAtBottom` say where the reader is), so a scroll
@@ -101,10 +102,12 @@ struct ChatView: View {
             } action: { _, atBottom in
                 if isAtBottom != atBottom { isAtBottom = atBottom }
             }
-            .onScrollGeometryChange(for: CGFloat.self) { geo in
-                geo.visibleRect.minY
-            } action: { _, top in
+            .onScrollGeometryChange(for: ScrollSpot.self) { geo in
+                ScrollSpot(top: geo.visibleRect.minY, offset: geo.visibleRect.minY + geo.contentInsets.top)
+            } action: { _, spot in
+                let top = spot.top
                 geometry.top = top
+                geometry.offset = spot.offset
                 // Near the top of a chat the reader scrolled up through → the next older page.
                 // (`!isAtBottom`: before the opening scroll-to-bottom lands, the offset is 0.)
                 if top < 60, !isAtBottom, geometry.height > 0, pendingPrepend == nil { loadOlder() }
@@ -115,7 +118,7 @@ struct ChatView: View {
                 geometry.height = height
                 guard let pending = pendingPrepend, height != pending.height else { return }
                 pendingPrepend = nil
-                position.scrollTo(y: pending.top + (height - pending.height))
+                position.scrollTo(y: pending.offset + (height - pending.height))
             }
             .onChange(of: chat.items.count) { followTail(); fillIfShort(); dropHistoryIfFollowing() }
             .onChange(of: isAtBottom) { _, atBottom in
@@ -204,7 +207,7 @@ struct ChatView: View {
                     history = page.items + history
                     position.scrollTo(edge: .bottom)
                 } else {
-                    pendingPrepend = (geometry.top, geometry.height)
+                    pendingPrepend = (geometry.offset, geometry.height)
                     history = page.items + history
                 }
                 // The live window follows the history from here on: everything after its newest item.
@@ -239,13 +242,22 @@ struct ChatView: View {
         return text == ChatHistory.chatClearedNotice || text == ChatHistory.clearedNotice
     }
 
+    /// "Beginning of conversation" once paging found nothing older (not while a page loads). The
+    /// loading spinner is not a row here: see `loadingSpinner`.
     @ViewBuilder private var historyHeader: some View {
-        if loadingHistory {
-            HStack { Spacer(); ProgressView().controlSize(.small); Spacer() }
-        } else if historyExhausted, !items.isEmpty, !startsAtClear {
+        if !loadingHistory, historyExhausted, !items.isEmpty, !startsAtClear {
             Text("Beginning of conversation")
                 .font(.system(size: 11)).foregroundStyle(Theme.secondaryText)
                 .frame(maxWidth: .infinity)
+        }
+    }
+
+    /// While an older page loads: a spinner in the column's top padding, over the content rather
+    /// than a row in it. As a row it pushed everything below it down 34 pt the moment loading
+    /// began, and the prepend restore (measured once the page lands) kept the reader there.
+    @ViewBuilder private var loadingSpinner: some View {
+        if loadingHistory {
+            ProgressView().controlSize(.small).padding(.top, 3)
         }
     }
 
@@ -279,8 +291,20 @@ struct ChatView: View {
 
 /// `ChatView`'s scroll geometry, kept outside SwiftUI's state (see `ChatView.geometry`).
 private final class ScrollGeometryBox {
+    /// `visibleRect.minY`: where the reader is in the content (paging's "near the top").
     var top: CGFloat = 0
+    /// The same place as `ScrollPosition.scrollTo(y:)` takes it: that call puts `y` at the scroll
+    /// view's top edge, under the toolbar, so it is `top` plus the top content inset (measured on
+    /// macOS 27: `scrollTo(y: 1000)` leaves `top` and `contentOffset.y` at 948 under a 52 pt inset).
+    /// Restoring a prepend from `top` itself landed the reader that inset above where they were.
+    var offset: CGFloat = 0
     var height: CGFloat = 0
+}
+
+/// Where the reader is, both ways (`ScrollGeometryBox.top` / `.offset`).
+private struct ScrollSpot: Equatable {
+    var top: CGFloat
+    var offset: CGFloat
 }
 
 // MARK: - Items
