@@ -262,7 +262,7 @@ public final class SchedulerService {
     // MARK: - Reading
 
     /// A schedule as listed: what its cron means, when it next runs, how its last run went.
-    public struct Overview: Sendable {
+    public struct Overview: Sendable, Equatable {
         public let schedule: Schedule
         public let summary: String
         public let next: Date?

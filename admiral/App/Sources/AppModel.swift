@@ -43,7 +43,9 @@ final class AppModel: ObservableObject {
     private var scheduleOverviewsAt = Date.distantPast
 
     func refreshScheduleOverviews() {
-        scheduleOverviews = scheduler.overview()
+        // Every 5 s on the tick: an unchanged list must not redraw the window.
+        let fresh = scheduler.overview()
+        if fresh != scheduleOverviews { scheduleOverviews = fresh }
         scheduleOverviewsAt = Date()
     }
     /// Whether this instance runs the schedules (the probe reports it).

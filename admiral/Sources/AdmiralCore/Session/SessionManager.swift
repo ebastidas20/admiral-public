@@ -1678,10 +1678,13 @@ public final class SessionManager: ObservableObject {
         update(id) { $0.status = status }
     }
 
+    /// The one write into a tab's record. Publishes only a real change: `sessions` is what
+    /// every view observes (through `AppModel`), so a per-tick write of the same values would
+    /// redraw the whole window every second.
     func update(_ id: UUID, _ mutate: (inout AgentSession) -> Void) {
         guard let index = sessions.firstIndex(where: { $0.id == id }) else { return }
         var session = sessions[index]
         mutate(&session)
-        sessions[index] = session
+        if session != sessions[index] { sessions[index] = session }
     }
 }
