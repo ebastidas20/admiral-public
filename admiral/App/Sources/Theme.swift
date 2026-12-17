@@ -54,7 +54,9 @@ enum Theme {
     static let failureRed = adaptive(light: 0xD93B3B, dark: 0xF26B6B)
 
     static let userAvatar = adaptive(light: 0x2F6BFF, dark: 0x5B8CFF)
-    static let busyAmber = adaptive(light: 0xE8912D, dark: 0xF2A93B)
+    static let busyAmber = Color(nsColor: busyAmberNS)
+    /// `busyAmber` for AppKit and Core Animation (`PulseDot`).
+    static let busyAmberNS = adaptiveNS(light: 0xE8912D, dark: 0xF2A93B)
     /// "Unseen completed work" dot — the unread-blue convention, distinct from the amber
     /// busy comet and the gray idle status.
     static let attention = adaptive(light: 0x2F6BFF, dark: 0x5B8CFF)

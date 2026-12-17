@@ -151,11 +151,11 @@ extension AppModel {
             let ringTab = tab("ring", sid: nil, status: .busy, color: "#4C8DFF")
             for dark in [true, false] {
                 let file = "ring-\(dark ? "dark" : "light").png"
-                let ok = await renderOffscreen(Self.ringSample(ringTab), size: NSSize(width: 300, height: 70),
-                                               dark: dark, to: dir + "/" + file)
+                let ok = await renderRingSample(ringTab, dark: dark, to: dir + "/" + file)
                 notes.append("render \(file): \(ok ? "written" : "FAILED")")
             }
             if let view = window.contentView {
+                view.layer.map(Self.freezeAtPresentation)
                 let rect = NSRect(x: 0, y: 0, width: min(300, view.bounds.width), height: view.bounds.height)
                 if let rep = view.bitmapImageRepForCachingDisplay(in: rect) {
                     view.cacheDisplay(in: rect, to: rep)
@@ -180,6 +180,39 @@ extension AppModel {
             try? text.write(toFile: dir + "/scroll.txt", atomically: true, encoding: .utf8)
             exit(everKey ? 0 : 2)
         }
+    }
+
+    /// `ringSample` drawn offscreen, mid-animation: like `renderOffscreen`, but the Core Animation
+    /// layers are first set to what they show at this moment (`freezeAtPresentation`), since
+    /// `cacheDisplay` draws a layer's model values, not its running animation.
+    private func renderRingSample(_ tab: AgentSession, dark: Bool, to path: String) async -> Bool {
+        let hosting = NSHostingView(rootView: Self.ringSample(tab).environmentObject(self)
+            .environment(\.colorScheme, dark ? .dark : .light)
+            .admiralAccent(accentStyle))
+        hosting.frame = NSRect(x: 0, y: 0, width: 300, height: 70)
+        let window = NSWindow(contentRect: hosting.frame, styleMask: [.borderless], backing: .buffered, defer: false)
+        window.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
+        window.contentView = hosting
+        hosting.layoutSubtreeIfNeeded()
+        try? await Task.sleep(for: .milliseconds(800))   // let the view settle, ~60% into a comet loop
+        hosting.layoutSubtreeIfNeeded()
+        hosting.layer.map(Self.freezeAtPresentation)
+        guard let rep = hosting.bitmapImageRepForCachingDisplay(in: hosting.bounds) else { return false }
+        hosting.cacheDisplay(in: hosting.bounds, to: rep)
+        guard let png = rep.representation(using: .png, properties: [:]) else { return false }
+        return (try? png.write(to: URL(fileURLWithPath: path))) != nil
+    }
+
+    /// Every shape layer's dash phase and every layer's opacity set to what its running animation
+    /// shows now (the animations keep running; only the drawn model values change).
+    private static func freezeAtPresentation(_ layer: CALayer) {
+        if let shown = layer.presentation() {
+            layer.opacity = shown.opacity
+            if let shape = layer as? CAShapeLayer, let phase = (shown as? CAShapeLayer)?.lineDashPhase {
+                shape.lineDashPhase = phase
+            }
+        }
+        layer.sublayers?.forEach(freezeAtPresentation)
     }
 
     /// The sidebar's busy avatar at both sizes and the Working capsule, as the app draws them.

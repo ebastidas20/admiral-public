@@ -757,18 +757,6 @@ private struct WorkingRow: View {
     }
 }
 
-struct PulseDot: View {
-    @State private var dim = false
-
-    var body: some View {
-        Circle().fill(Theme.busyAmber).frame(width: 8, height: 8)
-            .opacity(dim ? 0.35 : 1)
-            .onAppear {
-                withAnimation(.easeInOut(duration: 0.6).repeatForever(autoreverses: true)) { dim = true }
-            }
-    }
-}
-
 // MARK: - Needs you
 
 /// Questions from the bridge's AskUserQuestion mirror. Pick, then Submit: the answers go in
