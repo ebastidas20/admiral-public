@@ -149,7 +149,7 @@ final class AcpSessionControllerTests: XCTestCase {
             question: { [unowned self] in questions.append($0) },
             requestResolved: { [unowned self] in requestLog.append("resolved") },
             queueChanged: { [unowned self] in queues.append($0) },
-            update: { _ in },
+            update: { _, _ in },
             configOptionsChanged: { [unowned self] in optionChanges.append($0) },
             log: { [unowned self] in logLines.append($0) })
         return AcpSessionController(

@@ -76,6 +76,8 @@ public final class SessionManager: ObservableObject {
     var acpLiveFlushScheduler: (@escaping @MainActor () -> Void) -> Void = { work in
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) { MainActor.assumeIsolated { work() } }
     }
+    /// The clock for the per-tick throttles (the activity stamp, the pid back-off). A seam for tests.
+    var now: () -> Date = Date.init
     /// Parses a tab's transcript into its conversation. A seam, so a test can count the reads
     /// `refreshConversation` skips.
     var conversationRead: @Sendable (String) -> Conversation = { TranscriptStore.loadTail(path: $0) }
