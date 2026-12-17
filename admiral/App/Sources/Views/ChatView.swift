@@ -94,13 +94,23 @@ struct ChatView: View {
             // (nothing reads it — `geometry` and `isAtBottom` say where the reader is), so a scroll
             // dirties no state. Each `position.scrollTo` is still a change, so it still scrolls.
             .scrollPosition(Binding(get: { position }, set: { _ in }))
-            // `visibleRect` is in content coordinates. `contentOffset` is not: on macOS it
-            // carries the toolbar's content inset, so "at the bottom" never quite held and the
-            // jump button stayed up while parked at the bottom.
+            // "At the bottom" is `ScrollFit.atBottom` (content coordinates, see there).
             .onScrollGeometryChange(for: Bool.self) { geo in
-                geo.visibleRect.maxY >= geo.contentSize.height - 40
+                ScrollFit(geo).atBottom
             } action: { _, atBottom in
                 if isAtBottom != atBottom { isAtBottom = atBottom }
+            }
+            // Pinned to the bottom: a reader who was at the bottom stays there when the sizes change
+            // under them — the content grows (a Working row's live tail, a card opening), or the
+            // viewport shrinks (an ask overlay, a strip or a taller composer below it). The two-way
+            // binding did this by keeping `.edge(.bottom)`; commands-only, it is re-issued here.
+            // Decided on the geometry BEFORE the change (`old`), so a reader scrolled up is never
+            // moved; and only on a size change, never on a scroll (no state is written per frame).
+            .onScrollGeometryChange(for: ScrollFit.self) { geo in
+                ScrollFit(geo)
+            } action: { old, new in
+                guard old.sizeChanged(to: new), old.atBottom, pendingPrepend == nil else { return }
+                position.scrollTo(edge: .bottom)
             }
             .onScrollGeometryChange(for: ScrollSpot.self) { geo in
                 ScrollSpot(top: geo.visibleRect.minY, offset: geo.visibleRect.minY + geo.contentInsets.top)
@@ -300,6 +310,32 @@ private final class ScrollGeometryBox {
     /// Restoring a prepend from `top` itself landed the reader that inset above where they were.
     var offset: CGFloat = 0
     var height: CGFloat = 0
+}
+
+/// The scroll geometry that decides "at the bottom" (the jump button, following the tail, pinning),
+/// in one place so they cannot disagree.
+private struct ScrollFit: Equatable {
+    var visibleMaxY: CGFloat
+    var contentHeight: CGFloat
+    var containerHeight: CGFloat
+    var insetBottom: CGFloat
+
+    init(_ geo: ScrollGeometry) {
+        visibleMaxY = geo.visibleRect.maxY
+        contentHeight = geo.contentSize.height
+        containerHeight = geo.containerSize.height
+        insetBottom = geo.contentInsets.bottom
+    }
+
+    /// `visibleRect` is in content coordinates (`contentOffset` is not: on macOS it carries the
+    /// toolbar's inset). Within 40 pt counts.
+    var atBottom: Bool { visibleMaxY >= contentHeight - 40 }
+
+    /// The content or the viewport changed size (not merely scrolled).
+    func sizeChanged(to new: ScrollFit) -> Bool {
+        contentHeight != new.contentHeight || containerHeight != new.containerHeight
+            || insetBottom != new.insetBottom
+    }
 }
 
 /// Where the reader is, both ways (`ScrollGeometryBox.top` / `.offset`).
