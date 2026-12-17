@@ -89,7 +89,10 @@ struct ChatView: View {
                 .padding(.vertical, 22)
                 .padding(.horizontal, 28)
             }
-            .scrollPosition($position)
+            // Commands only: the scroll view's per-frame write-back of where it is now is dropped
+            // (nothing reads it — `geometry` and `isAtBottom` say where the reader is), so a scroll
+            // dirties no state. Each `position.scrollTo` is still a change, so it still scrolls.
+            .scrollPosition(Binding(get: { position }, set: { _ in }))
             // `visibleRect` is in content coordinates. `contentOffset` is not: on macOS it
             // carries the toolbar's content inset, so "at the bottom" never quite held and the
             // jump button stayed up while parked at the bottom.
