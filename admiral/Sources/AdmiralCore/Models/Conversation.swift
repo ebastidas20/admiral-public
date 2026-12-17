@@ -3,13 +3,26 @@ import Foundation
 /// The rendered model of a Claude session transcript — what the Transcript View draws.
 public struct Conversation: Sendable, Equatable {
     public var title: String?
-    public var turns: [Turn]
+    public var turns: [Turn] {
+        didSet { lastToolAction = Self.lastToolAction(in: turns) }
+    }
     public var plan: PlanModel?
+    /// The last tool call, as "name · params" (or the name alone): the Working row's hover. Found
+    /// once per change of `turns`, not on every draw of the row.
+    public private(set) var lastToolAction: String?
 
     public init(title: String? = nil, turns: [Turn] = [], plan: PlanModel? = nil) {
         self.title = title
         self.turns = turns
         self.plan = plan
+        self.lastToolAction = Self.lastToolAction(in: turns)
+    }
+
+    private static func lastToolAction(in turns: [Turn]) -> String? {
+        for turn in turns.reversed() {
+            if case let .tool(_, name, params, _, _) = turn { return params.isEmpty ? name : "\(name) · \(params)" }
+        }
+        return nil
     }
 
     public static let empty = Conversation()

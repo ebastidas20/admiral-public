@@ -56,8 +56,11 @@ struct ChatView: View {
     }
 
     /// History first, then the live window — without an item both happen to hold. Once history
-    /// is loaded the live window is anchored to its newest item, so the two never part.
-    private var items: [ChatItem] { ChatHistory.merged(history: history, live: chat.items) }
+    /// is loaded the live window is anchored to its newest item, so the two never part. Built only
+    /// when either changes (`ChatTimeline.Memo`): the body runs far more often than that.
+    @State private var timelineMemo = ChatTimeline.Memo()
+    private var timeline: ChatTimeline { timelineMemo.timeline(history: history, live: chat.items) }
+    private var items: [ChatItem] { timeline.items }
 
     var body: some View {
         let _ = PerfCounters.countChatBody()
@@ -66,16 +69,15 @@ struct ChatView: View {
                 // Eager, not lazy: the prepend math needs exact heights (a lazy stack only
                 // estimates rows it hasn't drawn), and paging keeps the list small.
                 VStack(alignment: .leading, spacing: 18) {
+                    let timeline = timeline
                     historyHeader
-                    if items.isEmpty && historyExhausted { emptyState }
-                    let dayBreaks = ChatHistory.dayBreaks(items)
-                    let toolFollowers = ChatHistory.toolRunFollowers(items, dayBreaks: dayBreaks)
-                    ForEach(items) { item in
-                        if dayBreaks.contains(item.id) { DayDivider(ts: item.ts) }
+                    if timeline.items.isEmpty && historyExhausted { emptyState }
+                    ForEach(timeline.items) { item in
+                        if timeline.dayBreaks.contains(item.id) { DayDivider(ts: item.ts) }
                         ChatItemView(item: item, session: session).equatable()
                             // A run of tool calls reads as one group: each after the first
                             // takes back most of the stack's spacing.
-                            .padding(.top, toolFollowers.contains(item.id) ? Self.toolRunGap - 18 : 0)
+                            .padding(.top, timeline.toolFollowers.contains(item.id) ? Self.toolRunGap - 18 : 0)
                     }
                     if isWorking {
                         WorkingRow(session: session, since: chat.lastPromptTS, liveOutput: liveOutput)
@@ -740,15 +742,10 @@ private struct WorkingRow: View {
         }
     }
 
-    /// The last tool call in the transcript — the hover detail, never a message.
+    /// The last tool call in the transcript — the hover detail, never a message. Found when the
+    /// conversation is read (`Conversation.lastToolAction`), not on every draw.
     private var currentAction: String {
-        let turns = model.sessions.conversations[session.id]?.turns ?? []
-        for turn in turns.reversed() {
-            if case let .tool(_, name, params, _, _) = turn {
-                return params.isEmpty ? name : "\(name) · \(params)"
-            }
-        }
-        return "Working"
+        model.sessions.conversations[session.id]?.lastToolAction ?? "Working"
     }
 
     private func elapsed(at now: Date) -> String? {
