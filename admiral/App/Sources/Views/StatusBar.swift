@@ -24,61 +24,69 @@ struct StatusBar: View {
         // One line at any width (StatusBarFit): the left chips are cut to about 20 characters,
         // then the right end gives up the pace's words, the percent pill and the PR's status
         // chips in turn, then the left chips are cut further.
-        StatusBarRow(recorder: recorder) {
-            // The Claude account this tab bills, first: tabs on different profiles otherwise
-            // look the same. Only where a profile applies — a claude tab on this Mac.
-            if session.agentType.isManaged, case .pty = session.backend {
-                chip("person.crop.circle", session.claudeProfile ?? "default")
-                    .help(session.claudeProfile.map { "Runs under the Claude profile \u{201C}\($0)\u{201D} (~/.claude-\($0))" }
-                          ?? "Runs under the default Claude profile (~/.claude)")
-                    .accessibilityIdentifier("status-profile")
-                    .layoutValue(key: StatusBarRole.self, value: "profile")
-            }
-            chip("folder", shortCwd)
-                .help(session.cwd)
-                .layoutValue(key: StatusBarRole.self, value: "cwd")
-            if let branch = session.gitBranch {
-                chip("arrow.triangle.branch", branch)
-                    .help(branch)
-                    .layoutValue(key: StatusBarRole.self, value: "branch")
-            }
-            // A tab on a third-party endpoint is otherwise indistinguishable from one on
-            // Anthropic. The tag says that it is; hovering names the config.
-            // An ACP tab's agent, in the provider's slot (an ACP tab never has a CC Switch one).
-            if case let .acp(agentName) = session.backend {
-                chip("shippingbox", agentName)
-                    .help("Runs on the ACP agent \u{201C}\(agentName)\u{201D}")
-                    .accessibilityIdentifier("status-acp-agent")
-            }
-            if let providerName = session.providerName {
-                chip("cpu", "Custom Model")
-                    .help(providerProvenance(providerName))
-                    .accessibilityIdentifier("status-custom-model")
-            }
-            if let team = session.teamName, !team.isEmpty {
-                Button { showingTeam = true } label: { chip("person.2.fill", team) }
-                    .buttonStyle(.plain)
-                    .popover(isPresented: $showingTeam, arrowEdge: .top) { teamPopover(team) }
-            }
-            if let plan = conversation.plan {
-                // A count is never cut: "2/…" would say nothing.
-                let progress = "\(plan.progress.done)/\(plan.progress.total)"
-                chip("list.bullet", progress, cut: false)
-                    .help("Checklist: \(plan.progress.done) of \(plan.progress.total) done")
-                    .accessibilityIdentifier("status-checklist")
-                    .layoutValue(key: StatusBarRole.self, value: "checklist")
-            }
-            // The PR chips, then the weekly pace and percent of this tab's own profile (any
-            // login whose usage endpoint reports a week), at the right end. Whether they show
-            // is Core's call.
-            let shownUsage = usage.flatMap { $0.display(now: Date()) == .hidden ? nil : $0 }
-            if prStatus != nil || shownUsage != nil {
-                StatusBarTrailing(pr: prStatus, usage: shownUsage,
-                                  profile: session.claudeProfile ?? ClaudeProfiles.defaultName,
-                                  confirmingMerge: $confirmingMerge, onMerge: onMerge)
-                    .layoutValue(key: StatusBarRole.self, value: StatusBarRole.trailing)
+        //
+        // Redrawn every 30 s so the pace's projection moves between polls. Here, around the whole
+        // row, not inside the right end: the row's measurements are kept until its content changes
+        // (`StatusBarRow.updateCache`), and a redraw inside one chip would not tell it.
+        TimelineView(.periodic(from: .now, by: 30)) { context in
+            StatusBarRow(recorder: recorder) {
+                // The Claude account this tab bills, first: tabs on different profiles otherwise
+                // look the same. Only where a profile applies — a claude tab on this Mac.
+                if session.agentType.isManaged, case .pty = session.backend {
+                    chip("person.crop.circle", session.claudeProfile ?? "default")
+                        .help(session.claudeProfile.map {
+                            "Runs under the Claude profile \u{201C}\($0)\u{201D} (~/.claude-\($0))"
+                        } ?? "Runs under the default Claude profile (~/.claude)")
+                        .accessibilityIdentifier("status-profile")
+                        .layoutValue(key: StatusBarRole.self, value: "profile")
+                }
+                chip("folder", shortCwd)
+                    .help(session.cwd)
+                    .layoutValue(key: StatusBarRole.self, value: "cwd")
+                if let branch = session.gitBranch {
+                    chip("arrow.triangle.branch", branch)
+                        .help(branch)
+                        .layoutValue(key: StatusBarRole.self, value: "branch")
+                }
+                // A tab on a third-party endpoint is otherwise indistinguishable from one on
+                // Anthropic. The tag says that it is; hovering names the config.
+                // An ACP tab's agent, in the provider's slot (an ACP tab never has a CC Switch one).
+                if case let .acp(agentName) = session.backend {
+                    chip("shippingbox", agentName)
+                        .help("Runs on the ACP agent \u{201C}\(agentName)\u{201D}")
+                        .accessibilityIdentifier("status-acp-agent")
+                }
+                if let providerName = session.providerName {
+                    chip("cpu", "Custom Model")
+                        .help(providerProvenance(providerName))
+                        .accessibilityIdentifier("status-custom-model")
+                }
+                if let team = session.teamName, !team.isEmpty {
+                    Button { showingTeam = true } label: { chip("person.2.fill", team) }
+                        .buttonStyle(.plain)
+                        .popover(isPresented: $showingTeam, arrowEdge: .top) { teamPopover(team) }
+                }
+                if let plan = conversation.plan {
+                    // A count is never cut: "2/…" would say nothing.
+                    let progress = "\(plan.progress.done)/\(plan.progress.total)"
+                    chip("list.bullet", progress, cut: false)
+                        .help("Checklist: \(plan.progress.done) of \(plan.progress.total) done")
+                        .accessibilityIdentifier("status-checklist")
+                        .layoutValue(key: StatusBarRole.self, value: "checklist")
+                }
+                // The PR chips, then the weekly pace and percent of this tab's own profile (any
+                // login whose usage endpoint reports a week), at the right end. Whether they show
+                // is Core's call.
+                let shownUsage = usage.flatMap { $0.display(now: context.date) == .hidden ? nil : $0 }
+                if prStatus != nil || shownUsage != nil {
+                    StatusBarTrailing(pr: prStatus, usage: shownUsage,
+                                      profile: session.claudeProfile ?? ClaudeProfiles.defaultName,
+                                      now: context.date, confirmingMerge: $confirmingMerge, onMerge: onMerge)
+                        .layoutValue(key: StatusBarRole.self, value: StatusBarRole.trailing)
+                }
             }
         }
+        .frame(height: StatusBarRow.height)
         .padding(.horizontal, 14)
         .padding(.vertical, 8)
         .background(Theme.contentBackground)
@@ -151,23 +159,22 @@ struct StatusBar: View {
 }
 
 /// The status bar's right end: the PR chips, then the weekly usage pills. It draws the widest
-/// of `StatusBarFit.steps` that fits the room `StatusBarRow` offers it, and redraws every 30 s
-/// so the pace's projection moves between polls.
+/// of `StatusBarFit.steps` that fits the room `StatusBarRow` offers it, as of `now` (the bar
+/// redraws every 30 s so the pace's projection moves between polls).
 struct StatusBarTrailing: View {
     let pr: PRStatus?
     /// The profile's weekly usage; nil draws no pills.
     let usage: ProfileUsage?
     let profile: String
+    let now: Date
     @Binding var confirmingMerge: Bool
     var onMerge: () -> Void
     @Environment(\.statusBarRecorder) private var recorder
 
     var body: some View {
         let steps = StatusBarFit.steps(hasPR: pr != nil, showsUsage: usage != nil)
-        TimelineView(.periodic(from: .now, by: 30)) { context in
-            ViewThatFits(in: .horizontal) {
-                ForEach(steps, id: \.self) { step in row(step, now: context.date) }
-            }
+        ViewThatFits(in: .horizontal) {
+            ForEach(steps, id: \.self) { step in row(step, now: now) }
         }
     }
 
@@ -195,25 +202,46 @@ struct StatusBarRole: LayoutValueKey {
 
 /// Lays the status bar out on one line with `StatusBarFit`: the left chips from the leading
 /// edge, the right end against the trailing edge, each chip given its width by the fit.
+///
+/// Measuring is the cost: each left chip is a `ViewThatFits` measured three ways, and a layout
+/// pass asks for the plan twice (size, then place). So the chips are measured once per change of
+/// the bar's content (`updateCache` drops them) and the plan is kept for the last width. The row
+/// is always one chip tall (`height`), so its height never depends on what it shows.
 struct StatusBarRow: Layout {
     var recorder: StatusBarRecorder?
 
-    private struct Plan {
+    /// One chip's height: 11 pt text in a 5 pt vertical padding (`statusChip`), the same for every
+    /// chip, pill and PR chip the bar draws.
+    static let height: CGFloat = 24
+
+    struct Plan {
         var widths: [Double]
         var trailingRoom: Double
         var trailingWidth: Double
         var needed: Double
-        var height: Double
     }
 
-    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
-        let plan = plan(proposal.width, subviews)
+    struct Cache {
+        /// The left chips' measurements, in subview order; nil until first needed.
+        var chips: [StatusBarFit.Chip]?
+        /// The plan for the last width asked about (nil width = the row's ideal).
+        var plan: (width: CGFloat?, plan: Plan)?
+    }
+
+    func makeCache(subviews: Subviews) -> Cache { Cache() }
+
+    /// The bar's content changed (a chip's text, a chip added or gone, the right end's state):
+    /// measure again.
+    func updateCache(_ cache: inout Cache, subviews: Subviews) { cache = Cache() }
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout Cache) -> CGSize {
+        let plan = plan(proposal.width, subviews, &cache)
         let width = proposal.width.map { $0.isFinite ? $0 : plan.needed } ?? plan.needed
-        return CGSize(width: width, height: plan.height)
+        return CGSize(width: width, height: Self.height)
     }
 
-    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
-        let plan = plan(bounds.width, subviews)
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout Cache) {
+        let plan = plan(bounds.width, subviews, &cache)
         var x = bounds.minX
         var i = 0
         for view in subviews {
@@ -233,9 +261,8 @@ struct StatusBarRow: Layout {
         recorder.given = bounds.width
         recorder.rowHeight = bounds.height
         recorder.trailingOrigin = CGPoint(x: bounds.maxX - plan.trailingWidth, y: bounds.midY)
-        let chips = subviews.filter { $0[StatusBarRole.self] != StatusBarRole.trailing }
-        for (n, view) in chips.enumerated() {
-            let chip = Self.chip(view)
+        let left = subviews.filter { $0[StatusBarRole.self] != StatusBarRole.trailing }
+        for (n, (view, chip)) in zip(left, chips(subviews, &cache)).enumerated() {
             recorder.chips[view[StatusBarRole.self]] = .init(given: plan.widths[n], least: chip.least, floor: chip.floor,
                                                             comfort: chip.comfort, ideal: chip.ideal)
         }
@@ -251,14 +278,22 @@ struct StatusBarRow: Layout {
         return StatusBarFit.Chip(least: least, ideal: ideal, floor: atFloor > least + 0.5 ? StatusBarFit.cutFloor : ideal)
     }
 
+    /// The left chips' measurements: the cached ones, else measured now and kept.
+    private func chips(_ subviews: Subviews, _ cache: inout Cache) -> [StatusBarFit.Chip] {
+        if let chips = cache.chips { return chips }
+        let chips = subviews.filter { $0[StatusBarRole.self] != StatusBarRole.trailing }.map(Self.chip)
+        cache.chips = chips
+        return chips
+    }
+
     /// `width` nil or infinite: every chip whole and the widest right end (the row's ideal).
-    private func plan(_ width: CGFloat?, _ subviews: Subviews) -> Plan {
+    private func plan(_ width: CGFloat?, _ subviews: Subviews, _ cache: inout Cache) -> Plan {
+        if let kept = cache.plan, kept.width == width { return kept.plan }
         PerfCounters.statusBarPlans += 1
         let trailing = subviews.first { $0[StatusBarRole.self] == StatusBarRole.trailing }
-        let left = subviews.filter { $0[StatusBarRole.self] != StatusBarRole.trailing }
-        let chips = left.map(Self.chip)
-        let gaps = StatusBarFit.spacing * Double(max(0, left.count - 1))
-            + (trailing != nil && !left.isEmpty ? StatusBarFit.trailingGap : 0)
+        let chips = chips(subviews, &cache)
+        let gaps = StatusBarFit.spacing * Double(max(0, chips.count - 1))
+            + (trailing != nil && !chips.isEmpty ? StatusBarFit.trailingGap : 0)
         var room: Double? = width.flatMap { $0.isFinite ? Double($0) - gaps : nil }
         var trailingRoom: Double? = nil, trailingWidth = 0.0
         if let trailing {
@@ -270,15 +305,9 @@ struct StatusBarRow: Layout {
         }
         let widths = room.map { StatusBarFit.widths($0, chips: chips) } ?? chips.map(\.ideal)
         let needed = widths.reduce(0, +) + gaps + trailingWidth
-        var height = 0.0
-        for (view, w) in zip(left, widths) {
-            height = max(height, view.sizeThatFits(ProposedViewSize(width: w, height: nil)).height)
-        }
-        if let trailing {
-            height = max(height, trailing.sizeThatFits(ProposedViewSize(width: trailingRoom.map { CGFloat($0) },
-                                                                        height: nil)).height)
-        }
-        return Plan(widths: widths, trailingRoom: trailingRoom ?? trailingWidth,
-                    trailingWidth: trailingWidth, needed: needed, height: height)
+        let plan = Plan(widths: widths, trailingRoom: trailingRoom ?? trailingWidth,
+                        trailingWidth: trailingWidth, needed: needed)
+        cache.plan = (width, plan)
+        return plan
     }
 }
