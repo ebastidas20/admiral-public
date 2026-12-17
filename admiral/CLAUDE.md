@@ -140,6 +140,11 @@ open -n -W --env ADMIRAL_SUPPORT_DIR=<tmp> --env ADMIRAL_PROFILE=<unique> App/bu
 open -n -W --env ADMIRAL_SUPPORT_DIR=<tmp> --env ADMIRAL_PROFILE=<unique> App/build/Build/Products/Debug/Admiral.app \
   --args -probeChatSelection <dir> # drag-select a reply's paragraph/list/code/table cell, in Chat and Expand, through refreshes
                                   # (needs the focus: a drag while another app is in front is SKIP → INCONCLUSIVE, exit 2)
+open -n -W --env ADMIRAL_SUPPORT_DIR=<tmp> --env ADMIRAL_PROFILE=<unique> --env ADMIRAL_SCROLL_FIXTURE=<mirror.jsonl> \
+  App/build/Build/Products/Debug/Admiral.app --args -probeChatScroll <dir> -uiTestClaudeHome <empty dir>
+                                  # frame pacing while Chat scrolls a fixture up through its pages and back, idle and busy
+                                  # (comet rings + pulse): scroll.json/.txt + ring PNGs; measures, never fails; exit 2 =
+                                  # INCONCLUSIVE (window not key — keep it in front; the fixture is real content: never commit it)
 ```
 
 `WorkspacesUITests` drives the same flows on the real window (add/rename/untrust/remove, Other folder
