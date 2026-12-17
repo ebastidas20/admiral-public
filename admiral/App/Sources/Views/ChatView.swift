@@ -284,6 +284,7 @@ struct ChatView: View {
                     .background(Rectangle().fill(accentStyle.color).shadow(radius: 6, y: 2))
             }
             .buttonStyle(.plain)
+            .accessibilityIdentifier("chat-jump-to-latest")
             .padding(.bottom, 12)
         }
     }

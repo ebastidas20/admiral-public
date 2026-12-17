@@ -33,8 +33,8 @@ enum PerfCounters {
 ///
 /// Writes `<dir>/scroll.json`, `<dir>/scroll.txt` (with the PASS / FAIL lines) and the PNGs. Exit 0
 /// when it ran and every assertion passed, 1 on any FAIL, 2 when it could not run honestly (no
-/// fixture, no window, no scroll view, or the window was never key / visible → INCONCLUSIVE). Run it isolated (`ADMIRAL_SUPPORT_DIR` + a unique
-/// `ADMIRAL_PROFILE`) with `open -n`, so it starts frontmost.
+/// fixture, no window, no scroll view, or the window was never key / visible → INCONCLUSIVE). Run it
+/// isolated (`ADMIRAL_SUPPORT_DIR` + a unique `ADMIRAL_PROFILE`) with `open -n`, so it starts frontmost.
 extension AppModel {
     func runChatScrollProbe(dir: String) {
         Task { @MainActor in
@@ -282,20 +282,41 @@ extension AppModel {
             sessions.refreshChat(tab.id)
             objectWillChange.send()
         }
-        /// The Jump to latest button, pressed as VoiceOver would: its own action runs.
-        func pressJump() -> Bool {
-            var stack: [Any] = [window.contentView as Any]
-            var seen: Set<ObjectIdentifier> = []
-            while let element = stack.popLast() {
-                if let object = element as? AnyObject, !seen.insert(ObjectIdentifier(object)).inserted { continue }
-                guard let node = element as? NSAccessibilityProtocol else { continue }
-                if node.accessibilityRole() == .button, node.accessibilityLabel() == "Jump to latest" {
-                    return node.accessibilityPerformPress()
+        /// The Jump to latest button, pressed as VoiceOver would: its own action runs. Found by its
+        /// identifier or its label, through `accessibilityChildren` read as `NSObject`s: SwiftUI's
+        /// button node does not cast to `NSAccessibilityProtocol` in Swift, so a walk that asks for
+        /// that skips it (and everything under it). Polls, since the button shows only once the
+        /// scroll view reports the reader is off the bottom. Returns what it pressed, or nil.
+        func pressJump() async -> String? {
+            func find() -> NSObject? {
+                var stack: [Any] = [window.contentView as Any]
+                var seen: Set<ObjectIdentifier> = []
+                while let element = stack.popLast() {
+                    guard let node = element as? NSObject,
+                          seen.insert(ObjectIdentifier(node)).inserted else { continue }
+                    func string(_ key: String, _ selector: Selector) -> String? {
+                        node.responds(to: selector) ? node.value(forKey: key) as? String : nil
+                    }
+                    let id = string("accessibilityIdentifier",
+                                    #selector(NSAccessibilityProtocol.accessibilityIdentifier))
+                    let label = string("accessibilityLabel", #selector(NSAccessibilityProtocol.accessibilityLabel))
+                    if id == "chat-jump-to-latest" || label == "Jump to latest" { return node }
+                    if node.responds(to: #selector(NSAccessibilityProtocol.accessibilityChildren)),
+                       let children = node.value(forKey: "accessibilityChildren") as? [Any] {
+                        stack.append(contentsOf: children)
+                    }
+                    if let view = node as? NSView { stack.append(contentsOf: view.subviews) }
                 }
-                stack.append(contentsOf: node.accessibilityChildren() ?? [])
-                if let view = element as? NSView { stack.append(contentsOf: view.subviews) }
+                return nil
             }
-            return false
+            for _ in 0..<30 {
+                if let button = find() {
+                    _ = button.perform(#selector(NSAccessibilityProtocol.accessibilityPerformPress))
+                    return String(describing: type(of: button))
+                }
+                try? await Task.sleep(for: .milliseconds(100))
+            }
+            return nil
         }
 
         // Settle at the bottom first (the paged-in history drops a second later), then 2000 pt up.
@@ -328,15 +349,18 @@ extension AppModel {
         clip.scroll(to: clip.constrainBoundsRect(NSRect(origin: NSPoint(x: 0, y: 40), size: clip.bounds.size)).origin)
         scroll.reflectScrolledClipView(clip)
         let stopY = y, stopHeight = docHeight
-        var waited = 0
-        while docHeight == stopHeight, waited < 40 {
+        // A page is far taller than any row a load shows or hides (a spinner row is 34 pt), so wait
+        // for a growth over 100 pt that then holds for half a second: the restore has landed.
+        var waited = 0, steady = 0, lastHeight = docHeight
+        while waited < 80, steady < 5 {
             try? await Task.sleep(for: .milliseconds(100))
             waited += 1
+            steady = docHeight - stopHeight > 100 && docHeight == lastHeight ? steady + 1 : 0
+            lastHeight = docHeight
         }
-        try? await Task.sleep(for: .milliseconds(500))   // the restore lands with the new height
         let grown = docHeight - stopHeight
-        check("an older page loads near the top", grown > 0, "document \(f(stopHeight)) → \(f(docHeight)) pt")
-        if grown > 0 {
+        check("an older page loads near the top", grown > 100, "document \(f(stopHeight)) → \(f(docHeight)) pt")
+        if grown > 100 {
             check("the reader stays in place as it loads", abs(y - (stopY + grown)) <= 2,
                   "y \(f(stopY)) + \(f(grown)) = \(f(stopY + grown)), now \(f(y))")
         }
@@ -345,10 +369,10 @@ extension AppModel {
         for round in 1...2 {
             if round == 2 { await move(to: max(0, bottomY - 2000)) }
             try? await Task.sleep(for: .milliseconds(1500))   // the button shows once off the bottom
-            let pressed = pressJump()
+            let pressed = await pressJump()
             try? await Task.sleep(for: .milliseconds(1500))
-            check("Jump to latest #\(round) lands at the bottom", pressed && abs(y - bottomY) <= 2,
-                  "pressed \(pressed), y \(f(y)), bottom \(f(bottomY))")
+            check("Jump to latest #\(round) lands at the bottom", pressed != nil && abs(y - bottomY) <= 2,
+                  "pressed \(pressed ?? "nothing (button not found)"), y \(f(y)), bottom \(f(bottomY))")
         }
         return lines
     }
