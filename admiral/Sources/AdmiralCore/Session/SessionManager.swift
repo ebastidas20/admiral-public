@@ -76,6 +76,12 @@ public final class SessionManager: ObservableObject {
     var acpLiveFlushScheduler: (@escaping @MainActor () -> Void) -> Void = { work in
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) { MainActor.assumeIsolated { work() } }
     }
+    /// Parses a tab's transcript into its conversation. A seam, so a test can count the reads
+    /// `refreshConversation` skips.
+    var conversationRead: @Sendable (String) -> Conversation = { TranscriptStore.loadTail(path: $0) }
+    /// What each tab's conversation was read from last (`refreshConversation`): unchanged means
+    /// nothing to read.
+    private var conversationStamps: [UUID: FileStamp] = [:]
     private var resolvingIDs: Set<UUID> = []
     private var refreshingIDs: Set<UUID> = []
     private var touchedRefreshingIDs: Set<UUID> = []
@@ -748,6 +754,7 @@ public final class SessionManager: ObservableObject {
         let sessionDir = supportDir.appendingPathComponent("sessions").appendingPathComponent(session.token)
         try? FileManager.default.removeItem(at: sessionDir)
         conversations[id] = nil
+        conversationStamps[id] = nil
         chatStamps[id] = nil
         chatAnchors[id] = nil
         if let path = session.transcriptPath { transcriptLineCounts[path] = nil }
@@ -846,6 +853,7 @@ public final class SessionManager: ObservableObject {
         drivers[id]?.terminate()
         drivers[id] = nil
         conversations[id] = nil
+        conversationStamps[id] = nil
         chatStamps[id] = nil
         chatAnchors[id] = nil
         claudePIDResolved.remove(id)
@@ -1361,16 +1369,24 @@ public final class SessionManager: ObservableObject {
 
     /// Re-parse the transcript into the published conversation model. Reads the file
     /// off-main (large transcripts froze the UI every tick), with an in-flight guard.
+    /// Only a transcript whose size or modification time moved is read again, and only a
+    /// different conversation is published — this runs on every tick.
     public func refreshConversation(_ id: UUID) {
         guard let path = sessions.first(where: { $0.id == id })?.transcriptPath,
               !refreshingIDs.contains(id) else { return }
+        let stamp = FileStamp(path: path)
+        guard stamp != conversationStamps[id] else { return }
         refreshingIDs.insert(id)
+        let read = conversationRead
         Task.detached(priority: .utility) { [weak self] in
-            let convo = TranscriptStore.loadTail(path: path)
+            let convo = read(path)
             await MainActor.run {
                 guard let self else { return }
                 self.refreshingIDs.remove(id)
-                self.conversations[id] = convo
+                // Deleted meanwhile: what was read belongs to nothing, so nothing is kept.
+                guard self.sessions.contains(where: { $0.id == id }) else { return }
+                self.conversationStamps[id] = stamp
+                if self.conversations[id] != convo { self.conversations[id] = convo }
                 if let title = convo.title { self.update(id) { $0.title = title } }
             }
         }
