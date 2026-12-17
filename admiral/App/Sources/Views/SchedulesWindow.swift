@@ -137,7 +137,8 @@ struct SchedulesWindow: View {
             if overview.schedule.enabled {
                 Text(overview.summary).lineLimit(1).truncationMode(.tail)
                 if let next = overview.next {
-                    Text(" · in " + SchedulerService.countdown(to: next, from: Date())).fixedSize()
+                    // The model's clock (`scheduleDrawnAt`) moves when a countdown would.
+                    Text(" · in " + SchedulerService.countdown(to: next, from: model.scheduleDrawnAt)).fixedSize()
                 }
             } else {
                 Text("Paused")

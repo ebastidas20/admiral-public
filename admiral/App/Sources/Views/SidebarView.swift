@@ -724,8 +724,8 @@ private struct SchedulesRow: View {
     @Environment(\.accentStyle) private var accentStyle
     @EnvironmentObject var model: AppModel
     let collapsed: Bool
-    /// Read from the model, which refreshes it on its own tick: a timer held by this view is
-    /// rebuilt with the sidebar every second and never fires.
+    /// Read from the model, which refreshes it on its own tick and republishes when a countdown
+    /// would move (`AppModel.scheduleDrawnAt`), so this view holds no clock of its own.
     private var overviews: [SchedulerService.Overview] { model.scheduleOverviews }
 
     private var needsAttention: Bool { overviews.contains(where: \.needsAttention) }
@@ -742,7 +742,7 @@ private struct SchedulesRow: View {
                 if !collapsed {
                     VStack(alignment: .leading, spacing: 1) {
                         Text("Schedules").font(.system(size: 13))
-                        if let line = SchedulerService.sidebarLine(overviews, now: Date()) {
+                        if let line = SchedulerService.sidebarLine(overviews, now: model.scheduleDrawnAt) {
                             HStack(spacing: 0) {
                                 Text(line.lead).lineLimit(1).truncationMode(.tail)
                                 if let countdown = line.countdown { Text(" · " + countdown).fixedSize() }

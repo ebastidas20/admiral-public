@@ -37,16 +37,23 @@ final class AppModel: ObservableObject {
     @Published var showSchedules = false {
         didSet { if oldValue && !showSchedules { refreshScheduleOverviews() } }
     }
-    /// The sidebar Schedules row's line, refreshed on the tick (a per-view timer is rebuilt with
-    /// the sidebar every second and never fires).
+    /// The sidebar Schedules row's line, refreshed on the tick every 5 s.
     @Published private(set) var scheduleOverviews: [SchedulerService.Overview] = []
+    /// The instant the schedule views draw their countdowns from — the sidebar line and the
+    /// Schedules sheet's rows read this, never `Date()`, so it is their only clock. It moves only
+    /// when a countdown would read differently (`SchedulerService.needsRedraw`): an idle app
+    /// republishes once a minute at most, not on every refresh.
+    @Published private(set) var scheduleDrawnAt = Date()
     private var scheduleOverviewsAt = Date.distantPast
 
     func refreshScheduleOverviews() {
-        // Every 5 s on the tick: an unchanged list must not redraw the window.
         let fresh = scheduler.overview()
-        if fresh != scheduleOverviews { scheduleOverviews = fresh }
-        scheduleOverviewsAt = Date()
+        let now = Date()
+        scheduleOverviewsAt = now
+        guard SchedulerService.needsRedraw(shown: scheduleOverviews, drawnAt: scheduleDrawnAt,
+                                           fresh: fresh, now: now) else { return }
+        scheduleOverviews = fresh
+        scheduleDrawnAt = now
     }
     /// Whether this instance runs the schedules (the probe reports it).
     var holdsSchedules: Bool { schedulerLock != nil }
