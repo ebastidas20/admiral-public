@@ -252,6 +252,9 @@ extension AppModel {
     /// 2. Near the top, an older page loads and the reader stays on what they were reading.
     /// 3. Jump to latest (its real button, pressed through accessibility) lands at the bottom; and
     ///    again after scrolling up by hand (the same command twice in a row).
+    /// 4. The composer grows to several lines (typed into its text view) and back: a reader at the
+    ///    bottom stays at the bottom as the chat's viewport shrinks and grows; one scrolled up is
+    ///    not moved.
     private func assertScrolling(tab: AgentSession, scroll: NSScrollView, window: NSWindow,
                                  mirror: URL, sid: String) async -> [String] {
         var lines: [String] = []
@@ -373,6 +376,53 @@ extension AppModel {
             try? await Task.sleep(for: .milliseconds(1500))
             check("Jump to latest #\(round) lands at the bottom", pressed != nil && abs(y - bottomY) <= 2,
                   "pressed \(pressed ?? "nothing (button not found)"), y \(f(y)), bottom \(f(bottomY))")
+        }
+
+        // The composer's text view (the window's one editable, non-field-editor text view), typed
+        // into as the keyboard would, so its binding and height follow.
+        func composer() -> NSTextView? {
+            var stack: [NSView] = window.contentView.map { [$0] } ?? []
+            while let view = stack.popLast() {
+                if let text = view as? NSTextView, text.isEditable, !text.isFieldEditor { return text }
+                stack.append(contentsOf: view.subviews)
+            }
+            return nil
+        }
+        func typeIntoComposer(_ string: String) {
+            guard let text = composer() else { return }
+            text.insertText(string, replacementRange: NSRange(location: 0, length: (text.string as NSString).length))
+        }
+        let viewport = { scroll.contentView.bounds.height }
+        if composer() == nil {
+            check("the composer's text view is found", false, "no editable NSTextView in the window")
+        } else {
+            let draft = (1...7).map { "probe line \($0)" }.joined(separator: "\n")
+            for scrolledUp in [false, true] {
+                let place = scrolledUp ? "scrolled up" : "at the bottom"
+                if scrolledUp { await move(to: max(0, bottomY - 2000)) }
+                try? await Task.sleep(for: .milliseconds(800))
+                let before = y, short = viewport()
+                typeIntoComposer(draft)
+                try? await Task.sleep(for: .milliseconds(1000))
+                let tall = viewport()
+                if scrolledUp {
+                    check("a taller composer leaves a reader \(place) in place", abs(y - before) <= 2,
+                          "viewport \(f(short)) → \(f(tall)), y \(f(before)) → \(f(y))")
+                } else {
+                    check("a taller composer keeps a reader \(place) there", tall < short && abs(y - bottomY) <= 2,
+                          "viewport \(f(short)) → \(f(tall)), y \(f(y)), bottom \(f(bottomY))")
+                }
+                let held = y
+                typeIntoComposer("")
+                try? await Task.sleep(for: .milliseconds(1000))
+                if scrolledUp {
+                    check("the composer shrinking leaves a reader \(place) in place", abs(y - held) <= 2,
+                          "viewport \(f(tall)) → \(f(viewport())), y \(f(held)) → \(f(y))")
+                } else {
+                    check("the composer shrinking keeps a reader \(place) there", abs(y - bottomY) <= 2,
+                          "viewport \(f(tall)) → \(f(viewport())), y \(f(y)), bottom \(f(bottomY))")
+                }
+            }
         }
         return lines
     }

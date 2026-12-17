@@ -144,7 +144,8 @@ open -n -W --env ADMIRAL_SUPPORT_DIR=<tmp> --env ADMIRAL_PROFILE=<unique> --env 
   App/build/Build/Products/Debug/Admiral.app --args -probeChatScroll <dir> -uiTestClaudeHome <empty dir>
                                   # frame pacing while Chat scrolls a fixture up through its pages and back, idle and busy
                                   # (comet rings + pulse), measured; then asserted: the place holds through ticks and a new
-                                  # item, paging keeps it, Jump to latest lands (twice). scroll.json/.txt + PNGs; exit 1 = FAIL,
+                                  # item, paging keeps it, Jump to latest lands (twice), a taller composer keeps a reader at
+                                  # the bottom there (one scrolled up stays put). scroll.json/.txt + PNGs; exit 1 = FAIL,
                                   # 2 = INCONCLUSIVE (window not key — keep it in front; the fixture is real content: never commit it)
 ```
 
