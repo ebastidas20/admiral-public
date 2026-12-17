@@ -1,0 +1,337 @@
+import AppKit
+import QuartzCore
+import SwiftUI
+import AdmiralCore
+
+/// Probe-only counters, bumped from the views a scroll pass exercises. A plain increment: cheap
+/// enough to leave in, and read only by `-probeChatScroll`.
+enum PerfCounters {
+    nonisolated(unsafe) static var chatBody = 0
+    nonisolated(unsafe) static var statusBarPlans = 0
+
+    @discardableResult static func countChatBody() -> Bool { chatBody += 1; return true }
+}
+
+/// `-probeChatScroll <dir>`: how smoothly the Chat view scrolls a long conversation. Measures; it
+/// does not pass or fail.
+///
+/// Seeds an ACP tab (no agent) whose mirror is a copy of the transcript at
+/// `ADMIRAL_SCROLL_FIXTURE`, shows it in the real window at 1400×900 with the sidebar, then
+/// scrolls it from the bottom up through the loaded content (paging older pages in as a reader
+/// would) and back down, ~1500 pt/s for ~10 s each way. It moves the chat's `NSScrollView` clip
+/// view once per display frame (`clip.scroll(to:)` + `reflectScrolledClipView`) — what
+/// `NSScrollView.scrollWheel` does with each wheel delta, so SwiftUI sees the same bounds changes
+/// and geometry callbacks as a real scroll, at a steady, repeatable speed (wheel events are
+/// coalesced and their momentum varies). Frame pacing comes from the view's display link:
+/// the interval between the vsync timestamps of consecutive callbacks, so a main thread busy past
+/// a vsync shows as a long interval.
+///
+/// Two scenarios: (A) idle — no busy tab; (B) busy — a second tab in the sidebar and the selected
+/// tab are `.busy` (comet rings spin, the Working row's pulse runs). Then the busy ring and the
+/// Working capsule are drawn offscreen, dark and light.
+///
+/// Writes `<dir>/scroll.json`, `<dir>/scroll.txt` and the ring PNGs. Exit 0 when it ran, 2 when
+/// it could not measure honestly (no fixture, no window, no scroll view, or the window was never
+/// key / visible → INCONCLUSIVE). Run it isolated (`ADMIRAL_SUPPORT_DIR` + a unique
+/// `ADMIRAL_PROFILE`) with `open -n`, so it starts frontmost.
+extension AppModel {
+    func runChatScrollProbe(dir: String) {
+        Task { @MainActor in
+            try? FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true)
+            var notes: [String] = []
+            func give(up reason: String) -> Never {
+                let text = "chat-scroll: INCONCLUSIVE — \(reason)\n" + notes.joined(separator: "\n") + "\n"
+                try? text.write(toFile: dir + "/scroll.txt", atomically: true, encoding: .utf8)
+                exit(2)
+            }
+            let env = ProcessInfo.processInfo.environment
+            guard env["ADMIRAL_SUPPORT_DIR"].map({ !$0.isEmpty }) == true else {
+                give(up: "ADMIRAL_SUPPORT_DIR is not set; refusing to touch the real config")
+            }
+            guard let fixture = env["ADMIRAL_SCROLL_FIXTURE"], FileManager.default.fileExists(atPath: fixture) else {
+                give(up: "no fixture at ADMIRAL_SCROLL_FIXTURE")
+            }
+
+            let base = sessions.supportDir
+            let sid = UUID().uuidString.lowercased()
+            let mirror = TranscriptMirror.url(base: base, session: sid)
+            try? FileManager.default.createDirectory(at: mirror.deletingLastPathComponent(),
+                                                     withIntermediateDirectories: true)
+            try? FileManager.default.removeItem(at: mirror)
+            do { try FileManager.default.copyItem(at: URL(fileURLWithPath: fixture), to: mirror) } catch {
+                give(up: "could not copy the fixture: \(error.localizedDescription)")
+            }
+
+            @MainActor func tab(_ name: String, sid: String?, status: SessionStatus, color: String) -> AgentSession {
+                let path = sid.map { TranscriptMirror.url(base: base, session: $0).path }
+                var tab = AgentSession(
+                    callsign: name, agentType: .acp(agentName: "Probe agent"), cwd: "/path/to/project",
+                    claudeSessionID: sid, transcriptPath: path,
+                    status: status, avatarColorHex: color, avatarSymbol: "laptopcomputer")
+                tab.backend = .acp(agentName: "Probe agent")
+                tab.acpSessionID = "acp-\(name)"
+                return tab
+            }
+
+            var found: NSWindow?
+            for _ in 0..<40 {
+                found = NSApp.windows.first { $0.toolbar != nil && $0.isVisible }
+                if found != nil { break }
+                try? await Task.sleep(for: .milliseconds(250))
+            }
+            guard let window = found else { give(up: "no window with a toolbar appeared") }
+            let screen = (window.screen ?? NSScreen.main)?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1400, height: 900)
+            let size = NSSize(width: min(1400, screen.width), height: min(900, screen.height))
+            window.setFrame(NSRect(x: screen.midX - size.width / 2, y: screen.midY - size.height / 2,
+                                   width: size.width, height: size.height), display: true)
+            NSApp.activate()
+            window.makeKeyAndOrderFront(nil)
+            for _ in 0..<50 where !(NSApp.isActive && window.isKeyWindow) {
+                try? await Task.sleep(for: .milliseconds(100))
+            }
+
+            var scenarios: [[String: Any]] = []
+            var summary: [String] = []
+            var everKey = true
+            let peerSid = UUID().uuidString.lowercased()
+
+            for scenario in ["idle", "busy"] {
+                let busy = scenario == "busy"
+                // Fresh tabs per scenario (the Chat view is per tab): the selected one reads the
+                // fixture, the peer is a second row in the sidebar.
+                for old in sessions.sessions { sessions.delete(old.id) }
+                let peer = tab("busy-peer", sid: peerSid, status: busy ? .busy : .idle, color: "#3FB68B")
+                let main = tab("scroll-me", sid: sid, status: busy ? .busy : .idle, color: "#4C8DFF")
+                sessions.register(peer, handle: nil)
+                sessions.register(main, handle: nil)
+                sessions.refreshChat(main.id)
+                selectTerminal(main.id)
+                try? await Task.sleep(for: .seconds(2.5))   // the live window reads, opening page fills
+
+                if !(NSApp.isActive && window.isKeyWindow) {
+                    NSApp.activate()
+                    window.makeKeyAndOrderFront(nil)
+                    for _ in 0..<30 where !(NSApp.isActive && window.isKeyWindow) {
+                        try? await Task.sleep(for: .milliseconds(100))
+                    }
+                }
+                let key = NSApp.isActive && window.isKeyWindow && window.occlusionState.contains(.visible)
+                everKey = everKey && key
+                guard let scroll = Self.chatScrollView(in: window) else {
+                    give(up: "no chat NSScrollView found in the window (\(scenario))")
+                }
+                notes.append("\(scenario): scroll view \(type(of: scroll)), document "
+                    + "\(type(of: scroll.documentView as Any)), flipped \(scroll.documentView?.isFlipped ?? false)")
+
+                var passes: [[String: Any]] = []
+                var all = PassResult()
+                for direction in ["up", "down"] {
+                    let result = await Self.scrollPass(scroll, up: direction == "up", seconds: 10, speed: 1500)
+                    passes.append(result.json(name: direction))
+                    all.merge(result)
+                    try? await Task.sleep(for: .milliseconds(500))
+                }
+                let stillKey = NSApp.isActive && window.isKeyWindow
+                everKey = everKey && stillKey
+                var entry = all.json(name: scenario)
+                entry["passes"] = passes
+                entry["windowKey"] = key && stillKey
+                scenarios.append(entry)
+                summary.append(all.line(scenario) + (key && stillKey ? "" : "   [window not key]"))
+                for pass in passes {
+                    summary.append("    \(pass["name"] ?? "")  frames \(pass["frames"] ?? 0)  "
+                        + "scrolled \(pass["scrolledPt"] ?? 0) pt  doc \(pass["docHeightStart"] ?? 0)"
+                        + "→\(pass["docHeightEnd"] ?? 0) pt  reachedEnd \(pass["reachedEnd"] ?? false)")
+                }
+            }
+
+            // The busy ring and the Working capsule, offscreen, dark and light.
+            let ringTab = tab("ring", sid: nil, status: .busy, color: "#4C8DFF")
+            for dark in [true, false] {
+                let file = "ring-\(dark ? "dark" : "light").png"
+                let ok = await renderOffscreen(Self.ringSample(ringTab), size: NSSize(width: 300, height: 70),
+                                               dark: dark, to: dir + "/" + file)
+                notes.append("render \(file): \(ok ? "written" : "FAILED")")
+            }
+            if let view = window.contentView {
+                let rect = NSRect(x: 0, y: 0, width: min(300, view.bounds.width), height: view.bounds.height)
+                if let rep = view.bitmapImageRepForCachingDisplay(in: rect) {
+                    view.cacheDisplay(in: rect, to: rep)
+                    try? rep.representation(using: .png, properties: [:])?
+                        .write(to: URL(fileURLWithPath: dir + "/sidebar-busy.png"))
+                    notes.append("render sidebar-busy.png: the real sidebar, busy scenario")
+                }
+            }
+
+            let verdict = everKey ? "RAN" : "INCONCLUSIVE (the window was not key / visible throughout)"
+            let json: [String: Any] = [
+                "verdict": verdict, "window": ["width": window.frame.width, "height": window.frame.height],
+                "scenarios": scenarios, "notes": notes,
+            ]
+            if let data = try? JSONSerialization.data(withJSONObject: json, options: [.prettyPrinted, .sortedKeys]) {
+                try? data.write(to: URL(fileURLWithPath: dir + "/scroll.json"))
+            }
+            let header = "chat-scroll: \(verdict)  window \(Int(window.frame.width))×\(Int(window.frame.height))\n"
+                + "scenario  frames  >16.7ms  >33ms   p50    p95    p99    max   mainCPU  chatBody  barPlans"
+            let text = ([header] + summary + [""] + notes).joined(separator: "\n") + "\n"
+            try? text.write(toFile: dir + "/scroll.txt", atomically: true, encoding: .utf8)
+            exit(everKey ? 0 : 2)
+        }
+    }
+
+    /// The sidebar's busy avatar at both sizes and the Working capsule, as the app draws them.
+    private static func ringSample(_ tab: AgentSession) -> some View {
+        HStack(spacing: 22) {
+            Avatar(session: tab, size: SidebarMetrics.icon)
+                .overlay { CometRing(size: SidebarMetrics.icon + 7) }
+            Avatar(session: tab, size: SidebarMetrics.miniIcon)
+                .overlay { CometRing(size: SidebarMetrics.miniIcon + 5) }
+            WorkingCapsule(elapsed: "1m") {
+                Text("Working…").font(.system(size: 13)).foregroundStyle(Theme.secondaryText)
+            }
+            Spacer(minLength: 0)
+        }
+        .padding(.horizontal, 20)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(Theme.surface)
+    }
+
+    /// The chat's scroll view: the tallest scroll view right of the sidebar whose content
+    /// overflows it.
+    private static func chatScrollView(in window: NSWindow) -> NSScrollView? {
+        var stack: [NSView] = window.contentView.map { [$0] } ?? []
+        var best: NSScrollView?
+        while let view = stack.popLast() {
+            stack.append(contentsOf: view.subviews)
+            guard let scroll = view as? NSScrollView, let doc = scroll.documentView else { continue }
+            let frame = scroll.convert(scroll.bounds, to: nil)
+            guard frame.minX > 120, frame.height > 300, doc.frame.height > scroll.contentSize.height else { continue }
+            if best.map({ frame.height > $0.frame.height }) ?? true { best = scroll }
+        }
+        return best
+    }
+
+    /// One steady scroll, per display frame, toward the top (`up`) or the bottom, for `seconds`
+    /// or until that end stays reached for a second (paging found nothing older).
+    private static func scrollPass(
+        _ scroll: NSScrollView, up: Bool, seconds: Double, speed: Double
+    ) async -> PassResult {
+        let clip = scroll.contentView
+        let flipped = scroll.documentView?.isFlipped ?? true
+        var result = PassResult()
+        result.docHeightStart = Double(scroll.documentView?.frame.height ?? 0)
+        let bodyStart = PerfCounters.chatBody, plansStart = PerfCounters.statusBarPlans
+        let cpuStart = clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID)
+        var start: CFTimeInterval?
+        var last: CFTimeInterval?
+        var atEndSince: CFTimeInterval?
+        let driver = FrameDriver()
+        await withCheckedContinuation { (done: CheckedContinuation<Void, Never>) in
+            driver.onFrame = { link in
+                let now = link.timestamp
+                if start == nil { start = now }
+                if let last {
+                    result.intervals.append((now - last) * 1000)
+                    result.vsync = link.targetTimestamp - link.timestamp
+                }
+                let dt = min(last.map { now - $0 } ?? (1.0 / 60), 0.1)
+                last = now
+                // Toward the top is a smaller y in a flipped document, a larger one otherwise.
+                let towardTop = up == flipped ? -1.0 : 1.0
+                let before = clip.bounds.origin
+                var target = before
+                target.y += towardTop * speed * dt
+                let constrained = clip.constrainBoundsRect(NSRect(origin: target, size: clip.bounds.size)).origin
+                clip.scroll(to: constrained)
+                scroll.reflectScrolledClipView(clip)
+                result.scrolled += abs(constrained.y - before.y)
+                if abs(constrained.y - before.y) < 0.5 {
+                    if atEndSince == nil { atEndSince = now }
+                } else {
+                    atEndSince = nil
+                }
+                let reachedEnd = atEndSince.map { now - $0 > 1 } ?? false
+                if reachedEnd { result.reachedEnd = true }
+                if now - (start ?? now) >= seconds || reachedEnd {
+                    link.invalidate()
+                    done.resume()
+                }
+            }
+            let link = scroll.displayLink(target: driver, selector: #selector(FrameDriver.tick(_:)))
+            link.add(to: .main, forMode: .common)
+        }
+        withExtendedLifetime(driver) {}
+        result.mainCPU = Double(clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID) - cpuStart) / 1_000_000
+        result.wall = ((last ?? 0) - (start ?? 0)) * 1000
+        result.chatBody = PerfCounters.chatBody - bodyStart
+        result.statusBarPlans = PerfCounters.statusBarPlans - plansStart
+        result.docHeightEnd = Double(scroll.documentView?.frame.height ?? 0)
+        return result
+    }
+}
+
+/// The display link's target: hands each frame to `onFrame` (on the main thread).
+private final class FrameDriver: NSObject {
+    var onFrame: (CADisplayLink) -> Void = { _ in }
+    @objc func tick(_ link: CADisplayLink) { onFrame(link) }
+}
+
+/// One pass's (or a scenario's merged) numbers.
+private struct PassResult {
+    var intervals: [Double] = []
+    var vsync: Double = 0
+    var mainCPU: Double = 0
+    var wall: Double = 0
+    var chatBody = 0
+    var statusBarPlans = 0
+    var scrolled: Double = 0
+    var docHeightStart: Double = 0
+    var docHeightEnd: Double = 0
+    var reachedEnd = false
+
+    mutating func merge(_ other: PassResult) {
+        intervals += other.intervals
+        vsync = max(vsync, other.vsync)
+        mainCPU += other.mainCPU
+        wall += other.wall
+        chatBody += other.chatBody
+        statusBarPlans += other.statusBarPlans
+        scrolled += other.scrolled
+    }
+
+    private func percentile(_ p: Double) -> Double {
+        guard !intervals.isEmpty else { return 0 }
+        let sorted = intervals.sorted()
+        return sorted[min(sorted.count - 1, Int((Double(sorted.count - 1) * p).rounded()))]
+    }
+
+    private func share(over ms: Double) -> Double {
+        intervals.isEmpty ? 0 : Double(intervals.filter { $0 > ms }.count) * 100 / Double(intervals.count)
+    }
+
+    private static func round(_ x: Double) -> Double { (x * 10).rounded() / 10 }
+
+    func json(name: String) -> [String: Any] {
+        [
+            "name": name, "frames": intervals.count, "over16_7Pct": Self.round(share(over: 16.7)),
+            "over33Pct": Self.round(share(over: 33.4)), "p50Ms": Self.round(percentile(0.5)),
+            "p95Ms": Self.round(percentile(0.95)), "p99Ms": Self.round(percentile(0.99)),
+            "maxMs": Self.round(intervals.max() ?? 0), "vsyncMs": Self.round(vsync * 1000),
+            "mainCPUMs": Self.round(mainCPU), "wallMs": Self.round(wall),
+            "mainCPUPct": wall > 0 ? Self.round(mainCPU * 100 / wall) : 0,
+            "chatBodyEvaluations": chatBody, "statusBarPlans": statusBarPlans,
+            "scrolledPt": Int(scrolled), "docHeightStart": Int(docHeightStart), "docHeightEnd": Int(docHeightEnd),
+            "reachedEnd": reachedEnd,
+        ]
+    }
+
+    func line(_ name: String) -> String {
+        func f(_ x: Double) -> String { String(format: "%6.1f", x) }
+        return name.padding(toLength: 8, withPad: " ", startingAt: 0)
+            + String(format: "%7d", intervals.count) + "  " + f(share(over: 16.7)) + "%  " + f(share(over: 33.4)) + "% "
+            + f(percentile(0.5)) + " " + f(percentile(0.95)) + " " + f(percentile(0.99)) + " "
+            + f(intervals.max() ?? 0) + "  " + String(format: "%5.0f%%", wall > 0 ? mainCPU * 100 / wall : 0)
+            + String(format: "%9d %9d", chatBody, statusBarPlans)
+            + "   (vsync \(String(format: "%.1f", vsync * 1000)) ms)"
+    }
+}

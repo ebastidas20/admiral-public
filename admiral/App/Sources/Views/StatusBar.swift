@@ -253,6 +253,7 @@ struct StatusBarRow: Layout {
 
     /// `width` nil or infinite: every chip whole and the widest right end (the row's ideal).
     private func plan(_ width: CGFloat?, _ subviews: Subviews) -> Plan {
+        PerfCounters.statusBarPlans += 1
         let trailing = subviews.first { $0[StatusBarRole.self] == StatusBarRole.trailing }
         let left = subviews.filter { $0[StatusBarRole.self] != StatusBarRole.trailing }
         let chips = left.map(Self.chip)

@@ -831,6 +831,9 @@ final class AppModel: ObservableObject {
     /// `-probeChatSelection <dir>`: an agent reply's paragraph, list, code and table text
     /// drag-selected in the real window, and still selected after refreshes (see `SelectionProbe.swift`).
     private let probeChatSelection: String?
+    /// `-probeChatScroll <dir>`: frame pacing while the Chat view scrolls a fixture transcript,
+    /// idle and with busy tabs (see `ChatScrollProbe.swift`).
+    private let probeChatScroll: String?
     private var timer: Timer?
     /// Optional isolation profile (from `ADMIRAL_PROFILE` / `-admiralProfile`). When set, the
     /// tab list and per-tab data (open-sessions restore, appearance, footprint) live in a
@@ -886,6 +889,7 @@ final class AppModel: ObservableObject {
         self.probeChromeUI = argValue("-probeChromeUI")
         self.probeProfilesUI = argValue("-probeProfilesUI")
         self.probeChatSelection = argValue("-probeChatSelection")
+        self.probeChatScroll = argValue("-probeChatScroll")
         let testHome = argValue("-uiTestClaudeHome").map { URL(fileURLWithPath: $0) }
         // Isolation profile: `ADMIRAL_PROFILE` env (primary — a dev instance is launched by
         // direct-exec with the var set) or `-admiralProfile <slug>`. When set, the tab stores
@@ -1547,6 +1551,11 @@ final class AppModel: ObservableObject {
         // Chat selection probe: same place — one fixture ACP tab, no agent, no restore.
         if let dir = probeChatSelection {
             runChatSelectionProbe(dir: dir)
+            return
+        }
+        // Chat scroll probe: same place — fixture ACP tabs, no agent, no restore.
+        if let dir = probeChatScroll {
+            runChatScrollProbe(dir: dir)
             return
         }
 

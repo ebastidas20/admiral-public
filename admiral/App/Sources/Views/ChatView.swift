@@ -60,6 +60,7 @@ struct ChatView: View {
     private var items: [ChatItem] { ChatHistory.merged(history: history, live: chat.items) }
 
     var body: some View {
+        let _ = PerfCounters.countChatBody()
         VStack(spacing: 0) {
             ScrollView {
                 // Eager, not lazy: the prepend math needs exact heights (a lazy stack only
