@@ -18,7 +18,8 @@ import QuartzCore
 /// Drawn and animated by Core Animation (`CometRingView`): the dash phase runs in the render
 /// server, so a spinning ring costs the app no SwiftUI update and no window layout per frame.
 /// (It was a `repeatForever` SwiftUI animation, which re-laid out the whole window every display
-/// frame while any tab was busy.) Decorative — never intercepts clicks, mounted only while busy.
+/// frame while any tab was busy.) Under Reduce Motion it sits still. Decorative — never intercepts
+/// clicks, mounted only while busy.
 struct CometRing: View {
     var size: CGFloat
     var lineWidth: CGFloat = 1.5
@@ -55,6 +56,7 @@ final class CometRingView: NSView {
     private var glows: [CAShapeLayer] = []
     private var size: CGFloat = 0
     private var lineWidth: CGFloat = 0
+    private var perimeter: CGFloat = 0
 
     init(size: CGFloat, lineWidth: CGFloat) {
         super.init(frame: NSRect(x: 0, y: 0, width: size, height: size))
@@ -62,7 +64,10 @@ final class CometRingView: NSView {
         layer?.masksToBounds = false
         layer?.addSublayer(ring)
         configure(size: size, lineWidth: lineWidth)
+        ReduceMotion.observe(self, #selector(motionPreferenceChanged))
     }
+
+    @objc private func motionPreferenceChanged() { applyMotion() }
 
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
@@ -95,12 +100,13 @@ final class CometRingView: NSView {
     /// teardown: re-add it if it went.
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
-        if window != nil, strokes.first?.animation(forKey: Self.animationKey) == nil { build() }
+        if window != nil { applyMotion() }
     }
 
     private func build() {
         let radius = size * 0.28
         let perimeter = 4 * (size - 2 * radius) + 2 * .pi * radius
+        self.perimeter = perimeter
         let tailLength = perimeter * 0.32   // full comet length (faint tail → bright head)
         let headLength = perimeter * 0.04   // the bright tip
         // The same path SwiftUI strokes for `RoundedRectangle(.continuous)`, so the start point,
@@ -150,11 +156,22 @@ final class CometRingView: NSView {
                                   color: Self.cometColor(t, alpha: 0.05 + 0.95 * t * t)))   // eased fade
         }
         CATransaction.commit()
+        applyMotion()
+    }
 
+    /// The walk, on or off: off under Reduce Motion (the comet then sits still at its start),
+    /// else on — added only where it is missing, so a running loop is never restarted.
+    private func applyMotion() {
+        let shapes = glows + strokes
+        if ReduceMotion.isOn {
+            shapes.forEach { $0.removeAnimation(forKey: Self.animationKey) }
+            return
+        }
+        guard shapes.contains(where: { $0.animation(forKey: Self.animationKey) == nil }) else { return }
         // One loop forever. Each stroke carries the same animation, started at the same time, so
         // they move in lockstep.
         let begin = CACurrentMediaTime()
-        for shape in glows + strokes {
+        for shape in shapes {
             let walk = CABasicAnimation(keyPath: "lineDashPhase")
             walk.fromValue = 0
             walk.toValue = perimeter

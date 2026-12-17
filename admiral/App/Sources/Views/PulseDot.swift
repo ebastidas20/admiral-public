@@ -3,7 +3,7 @@ import AppKit
 import QuartzCore
 
 /// The amber dot that breathes while an agent works (the Working capsule): full to 35% opacity
-/// and back, 0.6 s each way, ease-in-out.
+/// and back, 0.6 s each way, ease-in-out — still, at full, under Reduce Motion.
 ///
 /// Animated by Core Animation (`PulseDotView`): the fade runs in the render server, so it costs
 /// the app no SwiftUI update and no window layout per frame. (It was a `repeatForever` SwiftUI
@@ -46,8 +46,11 @@ final class PulseDotView: NSView {
         dot.frame = CGRect(x: 0, y: 0, width: Self.diameter, height: Self.diameter)
         layer?.addSublayer(dot)
         applyColor()
-        animate()
+        applyMotion()
+        ReduceMotion.observe(self, #selector(motionPreferenceChanged))
     }
+
+    @objc private func motionPreferenceChanged() { applyMotion() }
 
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
@@ -69,7 +72,7 @@ final class PulseDotView: NSView {
 
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
-        if window != nil, dot.animation(forKey: Self.animationKey) == nil { animate() }
+        if window != nil { applyMotion() }
     }
 
     private func applyColor() {
@@ -80,7 +83,14 @@ final class PulseDotView: NSView {
         CATransaction.commit()
     }
 
-    private func animate() {
+    /// The pulse, on or off: off under Reduce Motion (the dot then stays full), else on — added
+    /// only where it is missing.
+    private func applyMotion() {
+        if ReduceMotion.isOn {
+            dot.removeAnimation(forKey: Self.animationKey)
+            return
+        }
+        guard dot.animation(forKey: Self.animationKey) == nil else { return }
         let pulse = CABasicAnimation(keyPath: "opacity")
         pulse.fromValue = 1
         pulse.toValue = 0.35
@@ -90,5 +100,19 @@ final class PulseDotView: NSView {
         pulse.isRemovedOnCompletion = false
         pulse.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
         dot.add(pulse, forKey: Self.animationKey)
+    }
+}
+
+/// The system's Reduce Motion setting, for the Core Animation loops (`CometRingView`,
+/// `PulseDotView`): read when a loop would be added, and observed so a change applies at once.
+enum ReduceMotion {
+    static var isOn: Bool { NSWorkspace.shared.accessibilityDisplayShouldReduceMotion }
+
+    /// Calls `selector` on `observer` whenever the accessibility display options change. Removed
+    /// with the observer (selector-based observers need no explicit removal).
+    static func observe(_ observer: NSObject, _ selector: Selector) {
+        NSWorkspace.shared.notificationCenter.addObserver(
+            observer, selector: selector,
+            name: NSWorkspace.accessibilityDisplayOptionsDidChangeNotification, object: nil)
     }
 }
