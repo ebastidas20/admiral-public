@@ -29,9 +29,10 @@ struct ChatView: View {
     @State private var loadingHistory = false
     /// Bumped by a clear: a page read before it must not land after it.
     @State private var clearEpoch = 0
-    /// The latest scroll geometry: where the reader is, and how tall the content is.
-    @State private var viewportTop: CGFloat = 0
-    @State private var contentHeight: CGFloat = 0
+    /// The latest scroll geometry: where the reader is, and how tall the content is. In a box
+    /// SwiftUI doesn't observe: the offset changes every frame of a scroll, and as state each
+    /// write dirtied the whole (eager) column. Nothing draws from these; paging reads them.
+    @State private var geometry = ScrollGeometryBox()
     /// Set just before a page is prepended: the reader's offset and the content height then.
     /// When the taller content lays out, the offset is pushed down by exactly the added height,
     /// so what they were reading stays put.
@@ -100,15 +101,15 @@ struct ChatView: View {
             .onScrollGeometryChange(for: CGFloat.self) { geo in
                 geo.visibleRect.minY
             } action: { _, top in
-                viewportTop = top
+                geometry.top = top
                 // Near the top of a chat the reader scrolled up through → the next older page.
                 // (`!isAtBottom`: before the opening scroll-to-bottom lands, the offset is 0.)
-                if top < 60, !isAtBottom, contentHeight > 0, pendingPrepend == nil { loadOlder() }
+                if top < 60, !isAtBottom, geometry.height > 0, pendingPrepend == nil { loadOlder() }
             }
             .onScrollGeometryChange(for: CGFloat.self) { geo in
                 geo.contentSize.height
             } action: { _, height in
-                contentHeight = height
+                geometry.height = height
                 guard let pending = pendingPrepend, height != pending.height else { return }
                 pendingPrepend = nil
                 position.scrollTo(y: pending.top + (height - pending.height))
@@ -200,7 +201,7 @@ struct ChatView: View {
                     history = page.items + history
                     position.scrollTo(edge: .bottom)
                 } else {
-                    pendingPrepend = (viewportTop, contentHeight)
+                    pendingPrepend = (geometry.top, geometry.height)
                     history = page.items + history
                 }
                 // The live window follows the history from here on: everything after its newest item.
@@ -271,6 +272,12 @@ struct ChatView: View {
             .padding(.bottom, 12)
         }
     }
+}
+
+/// `ChatView`'s scroll geometry, kept outside SwiftUI's state (see `ChatView.geometry`).
+private final class ScrollGeometryBox {
+    var top: CGFloat = 0
+    var height: CGFloat = 0
 }
 
 // MARK: - Items
