@@ -221,6 +221,12 @@ struct StatusBarRow: Layout {
         var needed: Double
     }
 
+    /// What the row measured, kept until `updateCache` — which SwiftUI calls only when the bar's
+    /// own inputs change (`StatusBar` re-evaluated). So the rule for anything put in the bar:
+    /// every chip's size must be a pure function of `StatusBar`'s inputs. A chip with its own
+    /// `@State`, observed object or timeline could change size without invalidating this cache,
+    /// and would be drawn at its stale width; drive such a change from `StatusBar` instead (as the
+    /// 30 s redraw is, around the whole row).
     struct Cache {
         /// The left chips' measurements, in subview order; nil until first needed.
         var chips: [StatusBarFit.Chip]?
