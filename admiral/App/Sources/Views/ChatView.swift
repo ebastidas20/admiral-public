@@ -591,7 +591,12 @@ private struct ChatTableView: View {
     @State private var copied = false
 
     var body: some View {
-        ScrollView(.horizontal, showsIndicators: true) {
+        // No scroll indicator, like a code block: with legacy scrollbars (a mouse attached) a
+        // horizontal ScrollView that overflows adds its scroller one layout pass after it first
+        // sizes, 17 pt taller. In a page loaded above the reader that late growth landed after
+        // the prepend restore and moved the reader by 17 pt per wide table. It still scrolls
+        // sideways (trackpad, Shift-wheel), and one NSScroller fewer per table.
+        ScrollView(.horizontal, showsIndicators: false) {
             grid
         }
         .accessibilityIdentifier("chat-table-scroll")
