@@ -3,7 +3,7 @@ import AdmiralCore
 
 /// The bottom status bar: cwd · branch · team · todo-count. The team chip opens a
 /// popover listing the other sessions on that team (excludes this one).
-struct StatusBar: View {
+struct StatusBar: View, Equatable {
     let session: AgentSession
     let conversation: Conversation
     /// Other sessions on this session's team (computed by the parent, which has the model).
@@ -19,6 +19,15 @@ struct StatusBar: View {
     var usage: ProfileUsage? = nil
     @State private var showingTeam = false
     @Environment(\.statusBarRecorder) private var recorder
+
+    /// What the bar draws. `onMerge` is left out (a new closure on every evaluation of the parent);
+    /// the merge confirm's state is compared by value. Drawn through `.equatable()`, the bar — and
+    /// its row's measurements — are left alone when the window re-evaluates for another tab.
+    static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.session == rhs.session && lhs.conversation == rhs.conversation && lhs.teammates == rhs.teammates
+            && lhs.prStatus == rhs.prStatus && lhs.confirmingMerge == rhs.confirmingMerge
+            && lhs.usage == rhs.usage
+    }
 
     var body: some View {
         // One line at any width (StatusBarFit): the left chips are cut to about 20 characters,

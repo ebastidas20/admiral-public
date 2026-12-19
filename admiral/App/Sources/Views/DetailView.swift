@@ -34,6 +34,7 @@ struct DetailView: View {
                     confirmingMerge: $model.confirmingMerge,
                     usage: model.usage.reading(for: session)
                 )
+                .equatable()
             }
             .paneBackground(Theme.contentBackground)
         } else {
