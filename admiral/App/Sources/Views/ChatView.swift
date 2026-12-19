@@ -466,7 +466,7 @@ extension View {
 
     /// `revealed(when:)` for a row's hover controls: shown while `flag` is on or `pinned` holds.
     /// The flag is read here, in the controls, and not in the row's body (`HoverFlag`).
-    fileprivate func revealed(by flag: HoverFlag, or pinned: Bool) -> some View {
+    fileprivate func revealed(by flag: HoverFlag?, or pinned: Bool) -> some View {
         modifier(FlagReveal(flag: flag, pinned: pinned))
     }
 }
@@ -476,18 +476,34 @@ extension View {
 /// the row. As the row's own `@State`, every flip re-ran the row's body — styling the whole
 /// message again, which handed SwiftUI new text to measure and re-laid out the chat column. While
 /// a chat scrolls under a still pointer, every row passing it flips twice.
-@Observable final class HoverFlag {
-    var on = false
+///
+/// Made on the row's first hover (`track`), not with the row: a row's struct is rebuilt far more
+/// often than it is hovered, and an `@State` initial value is evaluated on every rebuild. Making
+/// it writes the row's state once, so that first hover re-runs the row's body once; no flip after.
+@MainActor @Observable final class HoverFlag {
+    var on: Bool
+
+    init(on: Bool) { self.on = on }
 
     /// Writes only a change (an `@Observable` set notifies even when the value is the same).
     func set(_ hovering: Bool) { if on != hovering { on = hovering } }
+
+    /// The row's `.onHover`: sets the row's flag, making it on the first entry. Reads the binding
+    /// to find it, so a row that has one never writes its state again.
+    static func track(_ hovering: Bool, in flag: Binding<HoverFlag?>) {
+        if let existing = flag.wrappedValue {
+            existing.set(hovering)
+        } else if hovering {
+            flag.wrappedValue = HoverFlag(on: true)
+        }
+    }
 }
 
 private struct FlagReveal: ViewModifier {
-    let flag: HoverFlag
+    let flag: HoverFlag?
     let pinned: Bool
 
-    func body(content: Content) -> some View { content.revealed(when: flag.on || pinned) }
+    func body(content: Content) -> some View { content.revealed(when: (flag?.on ?? false) || pinned) }
 }
 
 /// Chat text with the file paths in it made clickable, the way claude's own output is in a
@@ -589,7 +605,7 @@ private struct ChatTableView: View {
     let cwd: String
     let fontSize: CGFloat
 
-    @State private var hover = HoverFlag()
+    @State private var hover: HoverFlag?
     @State private var copied = false
     @State private var moreToTheRight = false
     @Environment(\.openWindow) private var openWindow
@@ -635,7 +651,7 @@ private struct ChatTableView: View {
                 .revealed(by: hover, or: copied)
         }
         .contentShape(Rectangle())
-        .onHover { hover.set($0) }
+        .onHover { HoverFlag.track($0, in: $hover) }
         .contextMenu {
             Button("Copy Table", action: copy)
             Button("Open in Window") {
@@ -744,10 +760,10 @@ struct PromptBubble: View {
             }
         }
         .contentShape(Rectangle())
-        .onHover { hover.set($0) }
+        .onHover { HoverFlag.track($0, in: $hover) }
     }
 
-    @State private var hover = HoverFlag()
+    @State private var hover: HoverFlag?
     @State private var copied = false
 
     private var meta: String {
@@ -780,7 +796,7 @@ struct ReplyView: View {
     }
 
     @Environment(\.openWindow) private var openWindow
-    @State private var hover = HoverFlag()
+    @State private var hover: HoverFlag?
     @State private var copied = false
 
     var body: some View {
@@ -816,7 +832,7 @@ struct ReplyView: View {
             Spacer(minLength: 0)
         }
         .contentShape(Rectangle())
-        .onHover { hover.set($0) }
+        .onHover { HoverFlag.track($0, in: $hover) }
     }
 }
 
