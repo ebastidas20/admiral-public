@@ -3,9 +3,9 @@ import AppKit
 
 extension View {
     /// Inside a horizontal `ScrollView` (on its content): give that scroll view a thin overlay
-    /// scroller, whatever System Settings says about scroll bars, shown while it scrolls and when
-    /// the pointer comes over it. It takes no layout space, so the content's height never changes
-    /// (see `OverlayScrollerView`). Pair it with `showsIndicators: false`.
+    /// scroller, whatever System Settings says about scroll bars, shown while it scrolls. It takes
+    /// no layout space, so the content's height never changes (see `OverlayScrollerView`). Pair it
+    /// with `showsIndicators: false`.
     func overlayHorizontalScroller() -> some View {
         background(OverlayScroller())
     }
@@ -30,7 +30,6 @@ private struct OverlayScroller: NSViewRepresentable {
 final class OverlayScrollerView: NSView {
     private weak var scrollView: NSScrollView?
     private var observations: [NSKeyValueObservation] = []
-    private var tracking: NSTrackingArea?
 
     override init(frame: NSRect) {
         super.init(frame: frame)
@@ -69,25 +68,15 @@ final class OverlayScrollerView: NSView {
 
     /// Writes only what differs, so the observers above end on the next call.
     private static func configure(_ view: NSScrollView) {
+        PerfCounters.overlayConfigures += 1
         if view.scrollerStyle != .overlay { view.scrollerStyle = .overlay }
         if !view.hasHorizontalScroller { view.hasHorizontalScroller = true }
     }
 
-    // The pointer coming over the content shows the scroller, as it does over a trackpad's
-    // overlay scrollers, so a mouse user finds it without scrolling first.
-    override func updateTrackingAreas() {
-        super.updateTrackingAreas()
-        if let tracking { removeTrackingArea(tracking) }
-        let area = NSTrackingArea(rect: .zero,
-                                  options: [.mouseEnteredAndExited, .activeInKeyWindow, .inVisibleRect],
-                                  owner: self, userInfo: nil)
-        addTrackingArea(area)
-        tracking = area
-    }
-
-    override func mouseEntered(with event: NSEvent) {
-        scrollView?.flashScrollers()
-    }
+    // No tracking area (it once flashed the scroller when the pointer came over the block): AppKit
+    // calls `updateTrackingAreas` on every such view on every frame the chat scrolls, and the
+    // blocks sliding under a still pointer each flashed — per block, per scroll. The scroller
+    // shows as the block scrolls, which is when it is wanted.
 
     /// An overlay scroller's thickness: the room a fade at the trailing edge leaves it.
     static var thickness: CGFloat { NSScroller.scrollerWidth(for: .regular, scrollerStyle: .overlay) }

@@ -8,6 +8,10 @@ import AdmiralCore
 enum PerfCounters {
     nonisolated(unsafe) static var chatBody = 0
     nonisolated(unsafe) static var statusBarPlans = 0
+    /// Overlay-scroller set-ups run (`OverlayScrollerView`), and hover flags made (`HoverFlag`);
+    /// reported per pass on the integration branch's probe.
+    nonisolated(unsafe) static var overlayConfigures = 0
+    nonisolated(unsafe) static var hoverFlags = 0
 
     @discardableResult static func countChatBody() -> Bool { chatBody += 1; return true }
 }
