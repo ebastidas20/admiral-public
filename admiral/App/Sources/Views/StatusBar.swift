@@ -23,10 +23,29 @@ struct StatusBar: View, Equatable {
     /// What the bar draws. `onMerge` is left out (a new closure on every evaluation of the parent);
     /// the merge confirm's state is compared by value. Drawn through `.equatable()`, the bar — and
     /// its row's measurements — are left alone when the window re-evaluates for another tab.
+    ///
+    /// Only the fields it draws: a working tab's record changes many times a second (activity, live
+    /// output, background rows) and its conversation every time it is re-read, and each re-run
+    /// threw away the row's chip measurements (`StatusBarRow.updateCache`).
     static func == (lhs: Self, rhs: Self) -> Bool {
-        lhs.session == rhs.session && lhs.conversation == rhs.conversation && lhs.teammates == rhs.teammates
-            && lhs.prStatus == rhs.prStatus && lhs.confirmingMerge == rhs.confirmingMerge
-            && lhs.usage == rhs.usage
+        Drawn(lhs) == Drawn(rhs) && lhs.confirmingMerge == rhs.confirmingMerge
+    }
+
+    /// What of its inputs the bar shows.
+    private struct Drawn: Equatable {
+        let agentType: AgentType, backend: SessionBackend, profile: String?, cwd: String
+        let branch: String?, provider: String?, team: String?, plan: PlanModel?
+        let teammates: [Teammate], pr: PRStatus?, usage: ProfileUsage?
+
+        struct Teammate: Equatable { let id: UUID, title: String, status: SessionStatus }
+
+        init(_ bar: StatusBar) {
+            agentType = bar.session.agentType; backend = bar.session.backend
+            profile = bar.session.claudeProfile; cwd = bar.session.cwd; branch = bar.session.gitBranch
+            provider = bar.session.providerName; team = bar.session.teamName; plan = bar.conversation.plan
+            teammates = bar.teammates.map { Teammate(id: $0.id, title: $0.displayTitle, status: $0.status) }
+            pr = bar.prStatus; usage = bar.usage
+        }
     }
 
     var body: some View {
@@ -239,8 +258,10 @@ struct StatusBarRow: Layout {
     struct Cache {
         /// The left chips' measurements, in subview order; nil until first needed.
         var chips: [StatusBarFit.Chip]?
-        /// The plan for the last width asked about (nil width = the row's ideal).
-        var plan: (width: CGFloat?, plan: Plan)?
+        /// The plans for the last few widths asked about (nil width = the row's ideal). A layout
+        /// pass asks at more than one width (the ideal, then the room given), so one kept plan was
+        /// replaced on every pass.
+        var plans: [(width: CGFloat?, plan: Plan)] = []
     }
 
     func makeCache(subviews: Subviews) -> Cache { Cache() }
@@ -303,7 +324,7 @@ struct StatusBarRow: Layout {
 
     /// `width` nil or infinite: every chip whole and the widest right end (the row's ideal).
     private func plan(_ width: CGFloat?, _ subviews: Subviews, _ cache: inout Cache) -> Plan {
-        if let kept = cache.plan, kept.width == width { return kept.plan }
+        if let kept = cache.plans.first(where: { $0.width == width }) { return kept.plan }
         PerfCounters.statusBarPlans += 1
         let trailing = subviews.first { $0[StatusBarRole.self] == StatusBarRole.trailing }
         let chips = chips(subviews, &cache)
@@ -322,7 +343,7 @@ struct StatusBarRow: Layout {
         let needed = widths.reduce(0, +) + gaps + trailingWidth
         let plan = Plan(widths: widths, trailingRoom: trailingRoom ?? trailingWidth,
                         trailingWidth: trailingWidth, needed: needed)
-        cache.plan = (width, plan)
+        cache.plans = [(width, plan)] + cache.plans.prefix(3)
         return plan
     }
 }
