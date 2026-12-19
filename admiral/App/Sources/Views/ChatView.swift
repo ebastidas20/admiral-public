@@ -581,6 +581,8 @@ struct ChatMarkdownView: View {
 private struct ChatTableView: View {
     @Environment(\.accentStyle) private var accentStyle
     static let maxCellWidth: CGFloat = 360
+    /// The trailing fade that says a wide table goes on.
+    static let fadeWidth: CGFloat = 24
 
     let header: [String]
     let rows: [[String]]
@@ -589,6 +591,8 @@ private struct ChatTableView: View {
 
     @State private var hover = HoverFlag()
     @State private var copied = false
+    @State private var moreToTheRight = false
+    @Environment(\.openWindow) private var openWindow
 
     var body: some View {
         // No scroll indicator, like a code block: with legacy scrollbars (a mouse attached) a
@@ -598,6 +602,26 @@ private struct ChatTableView: View {
         // sideways (trackpad, Shift-wheel), and one NSScroller fewer per table.
         ScrollView(.horizontal, showsIndicators: false) {
             grid
+        }
+        // Wider than the column and not scrolled to its end: say there is more, since there is no
+        // scroller to. A Bool, so the state changes only when that flips, never per scroll frame.
+        .onScrollGeometryChange(for: Bool.self) { geo in
+            geo.contentSize.width > geo.containerSize.width + 1
+                && geo.visibleRect.maxX < geo.contentSize.width - 1
+        } action: { _, more in
+            if moreToTheRight != more { moreToTheRight = more }
+        }
+        // Over the content, so it costs no layout: a fade into the card's own fill at the cut edge.
+        // Inset 1 pt top and bottom so the card's border still runs past it.
+        .overlay(alignment: .trailing) {
+            if moreToTheRight {
+                LinearGradient(colors: [Theme.planCardBackground.opacity(0), Theme.planCardBackground],
+                               startPoint: .leading, endPoint: .trailing)
+                    .frame(width: Self.fadeWidth)
+                    .padding(.vertical, 1)
+                    .allowsHitTesting(false)
+                    .accessibilityHidden(true)
+            }
         }
         .accessibilityIdentifier("chat-table-scroll")
         // Floats over the table's corner on a material pill, so it reads over any cell.
@@ -612,7 +636,14 @@ private struct ChatTableView: View {
         }
         .contentShape(Rectangle())
         .onHover { hover.set($0) }
-        .contextMenu { Button("Copy Table", action: copy) }
+        .contextMenu {
+            Button("Copy Table", action: copy)
+            Button("Open in Window") {
+                openWindow(id: ExpandedMessage.windowID,
+                           value: ExpandedMessage(text: ChatMarkdown.markdown(header: header, rows: rows),
+                                                  cwd: cwd, title: "Table"))
+            }
+        }
     }
 
     private var grid: some View {
