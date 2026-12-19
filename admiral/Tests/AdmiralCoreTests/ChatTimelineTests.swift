@@ -80,4 +80,19 @@ final class ChatTimelineTests: XCTestCase {
         conversation.turns = [.user(id: "6", text: "no tools")]
         XCTAssertNil(conversation.lastToolAction)
     }
+
+    /// An append parses only the new item's time: the others are kept by id.
+    func testAnAppendParsesOnlyTheNewItemsTime() {
+        let memo = ChatTimeline.Memo(calendar: utc)
+        var live: [ChatItem] = (1...5).map {
+            .reply(id: $0, text: "r", ts: "2026-09-21T10:00:0\($0).000Z")
+        }
+        _ = memo.timeline(history: [], live: live)
+        XCTAssertEqual(memo.parses, 5)
+        live.append(.reply(id: 6, text: "r", ts: "2026-09-22T10:00:00.000Z"))
+        let grown = memo.timeline(history: [], live: live)
+        XCTAssertEqual(memo.parses, 6, "one more parse, for the new item")
+        XCTAssertEqual(grown.dayBreaks, [1, 6], "the cached times still place the dividers")
+        XCTAssertEqual(grown.dayBreaks, ChatHistory.dayBreaks(grown.items, calendar: utc))
+    }
 }

@@ -400,10 +400,16 @@ public enum ChatHistory {
     /// The ids of the items that start a new day — each gets a divider above it. The first
     /// item always does, so the reader always knows which day they're looking at.
     public static func dayBreaks(_ items: [ChatItem], calendar: Calendar = .current) -> Set<Int> {
+        dayBreaks(items, calendar: calendar, date: { date($0.ts) })
+    }
+
+    /// `dayBreaks` with each item's date from `date` (a cache of parsed times, say).
+    public static func dayBreaks(_ items: [ChatItem], calendar: Calendar = .current,
+                                 date: (ChatItem) -> Date?) -> Set<Int> {
         var breaks: Set<Int> = []
         var previous: Date?
         for item in items {
-            guard let when = date(item.ts) else { continue }
+            guard let when = date(item) else { continue }
             if previous.map({ !calendar.isDate($0, inSameDayAs: when) }) ?? true { breaks.insert(item.id) }
             previous = when
         }
