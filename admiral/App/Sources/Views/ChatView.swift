@@ -160,6 +160,7 @@ struct ChatView: View {
             .onDisappear { model.sessions.setChatAnchor(session.id, ts: nil) }
             .overlay(alignment: .bottom) { jumpToLatest }
             .environment(\.openURL, model.chatOpenURL)
+            .environment(\.modelRef, ModelRef(model: model))
             .accessibilityIdentifier("chat-content")
 
             if session.backend.isACP { AcpTabStrip(session: session) }
@@ -350,7 +351,10 @@ private struct ScrollSpot: Equatable {
 /// session's status and activity fields) doesn't rebuild rows whose content is unchanged —
 /// a rebuild clears any text the reader has selected, which made copying impossible.
 private struct ChatItemView: View, Equatable {
-    @EnvironmentObject var model: AppModel
+    /// Not `@EnvironmentObject`: observing the model re-ran every row's body on every change of any
+    /// tab (equatable or not, an observed object invalidates its views directly). A row needs the
+    /// model only to answer a card; what it draws comes in as properties.
+    @Environment(\.modelRef) private var modelRef
     let item: ChatItem
     let session: AgentSession
 
@@ -370,7 +374,7 @@ private struct ChatItemView: View, Equatable {
                 .contextMenu { CopyButton(text: text) }
         case let .ask(_, questions, _, open):
             if open {
-                AskCard(questions: questions) { model.answerAsk(questions, answers: $0, for: session) }
+                AskCard(questions: questions) { modelRef.model?.answerAsk(questions, answers: $0, for: session) }
             } else {
                 AskSummary(questions: questions)
             }

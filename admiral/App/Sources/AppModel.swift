@@ -2015,12 +2015,12 @@ final class AppModel: ObservableObject {
 
     /// What a click on a chat link does, for the tab's Chat and an expanded message alike: a
     /// file opens through `openChatFile`, a web link goes to the system, anything else is dropped.
-    var chatOpenURL: OpenURLAction {
-        OpenURLAction { [weak self] url in
-            guard url.isFileURL else { return TerminalLink.isWebURL(url) ? .systemAction : .discarded }
-            self?.openChatFile(url)
-            return .handled
-        }
+    /// Made once: handed to the Chat view's environment on every evaluation of its body, a fresh
+    /// action each time changed the environment under every message.
+    lazy var chatOpenURL = OpenURLAction { [weak self] url in
+        guard url.isFileURL else { return TerminalLink.isWebURL(url) ? .systemAction : .discarded }
+        self?.openChatFile(url)
+        return .handled
     }
 
     /// A file path clicked in the chat. `#L52` (the line the message named) is honoured by
