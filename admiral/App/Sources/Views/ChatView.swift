@@ -466,7 +466,7 @@ extension View {
 
     /// `revealed(when:)` for a row's hover controls: shown while `flag` is on or `pinned` holds.
     /// The flag is read here, in the controls, and not in the row's body (`HoverFlag`).
-    fileprivate func revealed(by flag: HoverFlag?, or pinned: Bool) -> some View {
+    fileprivate func revealed(by flag: HoverFlag, or pinned: Bool) -> some View {
         modifier(FlagReveal(flag: flag, pinned: pinned))
     }
 }
@@ -477,33 +477,25 @@ extension View {
 /// message again, which handed SwiftUI new text to measure and re-laid out the chat column. While
 /// a chat scrolls under a still pointer, every row passing it flips twice.
 ///
-/// Made on the row's first hover (`track`), not with the row: a row's struct is rebuilt far more
-/// often than it is hovered, and an `@State` initial value is evaluated on every rebuild. Making
-/// it writes the row's state once, so that first hover re-runs the row's body once; no flip after.
+/// Made with the row (an `@State` initial value), never on its first hover: made then, it wrote
+/// the row's state, so every row that slid under a still pointer during a scroll re-ran its body
+/// once. The initial value is evaluated again whenever the row's struct is rebuilt and SwiftUI
+/// keeps the first, but a chat row is rebuilt only when its item changes (`ChatItemView` is
+/// equatable), so the spare allocations are few and small.
 @MainActor @Observable final class HoverFlag {
-    var on: Bool
+    var on = false
 
-    init(on: Bool) { self.on = on }
+    init() { PerfCounters.hoverFlags += 1 }
 
     /// Writes only a change (an `@Observable` set notifies even when the value is the same).
     func set(_ hovering: Bool) { if on != hovering { on = hovering } }
-
-    /// The row's `.onHover`: sets the row's flag, making it on the first entry. Reads the binding
-    /// to find it, so a row that has one never writes its state again.
-    static func track(_ hovering: Bool, in flag: Binding<HoverFlag?>) {
-        if let existing = flag.wrappedValue {
-            existing.set(hovering)
-        } else if hovering {
-            flag.wrappedValue = HoverFlag(on: true)
-        }
-    }
 }
 
 private struct FlagReveal: ViewModifier {
-    let flag: HoverFlag?
+    let flag: HoverFlag
     let pinned: Bool
 
-    func body(content: Content) -> some View { content.revealed(when: (flag?.on ?? false) || pinned) }
+    func body(content: Content) -> some View { content.revealed(when: flag.on || pinned) }
 }
 
 /// Chat text with the file paths in it made clickable, the way claude's own output is in a
@@ -607,7 +599,7 @@ private struct ChatTableView: View {
     let cwd: String
     let fontSize: CGFloat
 
-    @State private var hover: HoverFlag?
+    @State private var hover = HoverFlag()
     @State private var copied = false
     @State private var moreToTheRight = false
     @Environment(\.openWindow) private var openWindow
@@ -654,7 +646,7 @@ private struct ChatTableView: View {
                 .revealed(by: hover, or: copied)
         }
         .contentShape(Rectangle())
-        .onHover { HoverFlag.track($0, in: $hover) }
+        .onHover { hover.set($0) }
         .contextMenu {
             Button("Copy Table", action: copy)
             Button("Open in Window") {
@@ -763,10 +755,10 @@ struct PromptBubble: View {
             }
         }
         .contentShape(Rectangle())
-        .onHover { HoverFlag.track($0, in: $hover) }
+        .onHover { hover.set($0) }
     }
 
-    @State private var hover: HoverFlag?
+    @State private var hover = HoverFlag()
     @State private var copied = false
 
     private var meta: String {
@@ -799,7 +791,7 @@ struct ReplyView: View {
     }
 
     @Environment(\.openWindow) private var openWindow
-    @State private var hover: HoverFlag?
+    @State private var hover = HoverFlag()
     @State private var copied = false
 
     var body: some View {
@@ -835,7 +827,7 @@ struct ReplyView: View {
             Spacer(minLength: 0)
         }
         .contentShape(Rectangle())
-        .onHover { HoverFlag.track($0, in: $hover) }
+        .onHover { hover.set($0) }
     }
 }
 
