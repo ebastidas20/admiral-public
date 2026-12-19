@@ -145,7 +145,9 @@ open -n -W --env ADMIRAL_SUPPORT_DIR=<tmp> --env ADMIRAL_PROFILE=<unique> --env 
                                   # frame pacing while Chat scrolls a fixture up through its pages and back, idle and busy
                                   # (comet rings + pulse), measured; then asserted: the place holds through ticks and a new
                                   # item, paging keeps it, Jump to latest lands (twice), a taller composer keeps a reader at
-                                  # the bottom there (one scrolled up stays put). scroll.json/.txt + PNGs; exit 1 = FAIL,
+                                  # the bottom there (one scrolled up stays put), tables/code blocks scroll on an overlay
+                                  # scroller (the chat keeps the system style; overlay-scroller.png mid-scroll).
+                                  # scroll.json/.txt + PNGs; exit 1 = FAIL,
                                   # 2 = INCONCLUSIVE (window not key — keep it in front; the fixture is real content: never commit it)
 ```
 
@@ -390,8 +392,10 @@ exactly what `commission` injected, then remove it. Use a scratch dir under your
   again. **Clear Chat** (⌘K) hides this tab's conversation without touching the agent: a
   ledger `cleared` event, and Chat cuts at the later of it and the mirror's `/clear` marker.
   A message, once shown, never changes. A code span that is exactly an http(s) URL is a link
-  (`ChatLinks.codeSpanURL`), wide tables scroll sideways (cells wrap at 360 pt; cells, like all
-  agent text, are selectable — `-probeChatSelection`), and any agent message expands into its own
+  (`ChatLinks.codeSpanURL`), wide tables and code blocks scroll sideways on an overlay scroller
+  whatever the system's style (`overlayHorizontalScroller`: no layout space, so no late height
+  change; cells wrap at 360 pt; cells, like all agent text, are selectable —
+  `-probeChatSelection`), and any agent message expands into its own
   window (`ExpandedMessage`). Settings → Appearance "Use the full window width"
   (`ChatFullWidth`, `admiral.chat.fullWidth`, environment `\.chatFullWidth`) lifts the
   reading-column cap. An ACP elicitation's `message` is always the question (asked once, even for

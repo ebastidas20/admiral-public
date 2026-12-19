@@ -154,7 +154,8 @@ extension AppModel {
             // item, paging keeps it, and Jump to latest lands at the bottom (twice).
             var checks: [String] = []
             if let tab = busyTab, let scroll = busyScroll {
-                checks = await assertScrolling(tab: tab, scroll: scroll, window: window, mirror: mirror, sid: sid)
+                checks = await assertScrolling(tab: tab, scroll: scroll, window: window, mirror: mirror, sid: sid,
+                                               dir: dir)
                 everKey = everKey && NSApp.isActive && window.isKeyWindow
             } else {
                 checks = ["FAIL  asserting phase — no busy tab / scroll view"]
@@ -255,8 +256,10 @@ extension AppModel {
     /// 4. The composer grows to several lines (typed into its text view) and back: a reader at the
     ///    bottom stays at the bottom as the chat's viewport shrinks and grows; one scrolled up is
     ///    not moved.
+    /// 5. Tables and code blocks have an overlay horizontal scroller; the chat's scroll view keeps
+    ///    the system's style. Draws one wide block mid-scroll (`overlay-scroller.png`).
     private func assertScrolling(tab: AgentSession, scroll: NSScrollView, window: NSWindow,
-                                 mirror: URL, sid: String) async -> [String] {
+                                 mirror: URL, sid: String, dir: String) async -> [String] {
         var lines: [String] = []
         func check(_ name: String, _ ok: Bool, _ detail: String) {
             lines.append("\(ok ? "PASS" : "FAIL")  \(name) — \(detail)")
@@ -422,6 +425,37 @@ extension AppModel {
                     check("the composer shrinking keeps a reader \(place) there", abs(y - bottomY) <= 2,
                           "viewport \(f(tall)) → \(f(viewport())), y \(f(y)), bottom \(f(bottomY))")
                 }
+            }
+        }
+        // Tables and code blocks scroll sideways on an overlay scroller whatever the system's
+        // style (`overlayHorizontalScroller`); the chat's own scroll view keeps the system's.
+        func descendants(_ root: NSView) -> [NSView] {
+            var out: [NSView] = [], stack = root.subviews
+            while let view = stack.popLast() { out.append(view); stack.append(contentsOf: view.subviews) }
+            return out
+        }
+        let nested = (scroll.documentView.map(descendants) ?? []).compactMap { $0 as? NSScrollView }
+            .filter { inner in descendants(inner).contains { $0 is OverlayScrollerView } }
+        let legacyOnes = nested.filter { $0.scrollerStyle != .overlay || !$0.hasHorizontalScroller }
+        check("tables and code blocks have an overlay horizontal scroller", !nested.isEmpty && legacyOnes.isEmpty,
+              "\(nested.count) found, \(legacyOnes.count) not overlay; system style "
+                  + (NSScroller.preferredScrollerStyle == .legacy ? "legacy" : "overlay"))
+        check("the chat's own scroll view keeps the system's style",
+              scroll.scrollerStyle == NSScroller.preferredScrollerStyle,
+              scroll.scrollerStyle == .overlay ? "overlay" : "legacy")
+        // A capture mid-scroll: the first that overflows, scrolled halfway, its scroller flashed.
+        if let wide = nested.first(where: { ($0.documentView?.frame.width ?? 0) > $0.contentView.bounds.width + 20 }),
+           let doc = wide.documentView {
+            let clip = wide.contentView
+            clip.scroll(to: NSPoint(x: (doc.frame.width - clip.bounds.width) / 2, y: clip.bounds.origin.y))
+            wide.reflectScrolledClipView(clip)
+            wide.flashScrollers()
+            try? await Task.sleep(for: .milliseconds(150))
+            if let rep = wide.bitmapImageRepForCachingDisplay(in: wide.bounds) {
+                wide.cacheDisplay(in: wide.bounds, to: rep)
+                try? rep.representation(using: .png, properties: [:])?
+                    .write(to: URL(fileURLWithPath: dir + "/overlay-scroller.png"))
+                lines.append("info  overlay-scroller.png: a wide block scrolled halfway, its scroller flashed")
             }
         }
         return lines
