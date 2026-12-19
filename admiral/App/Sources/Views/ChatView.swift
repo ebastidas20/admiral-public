@@ -463,6 +463,31 @@ private struct HoverReveal: ViewModifier {
 
 extension View {
     fileprivate func revealed(when visible: Bool) -> some View { modifier(HoverReveal(visible: visible)) }
+
+    /// `revealed(when:)` for a row's hover controls: shown while `flag` is on or `pinned` holds.
+    /// The flag is read here, in the controls, and not in the row's body (`HoverFlag`).
+    fileprivate func revealed(by flag: HoverFlag, or pinned: Bool) -> some View {
+        modifier(FlagReveal(flag: flag, pinned: pinned))
+    }
+}
+
+/// Whether the pointer is over a chat row. The row keeps one, `.onHover` writes it, and only the
+/// controls it reveals read it (`revealed(by:or:)`), so a flip redraws those controls and never
+/// the row. As the row's own `@State`, every flip re-ran the row's body — styling the whole
+/// message again, which handed SwiftUI new text to measure and re-laid out the chat column. While
+/// a chat scrolls under a still pointer, every row passing it flips twice.
+@Observable final class HoverFlag {
+    var on = false
+
+    /// Writes only a change (an `@Observable` set notifies even when the value is the same).
+    func set(_ hovering: Bool) { if on != hovering { on = hovering } }
+}
+
+private struct FlagReveal: ViewModifier {
+    let flag: HoverFlag
+    let pinned: Bool
+
+    func body(content: Content) -> some View { content.revealed(when: flag.on || pinned) }
 }
 
 /// Chat text with the file paths in it made clickable, the way claude's own output is in a
@@ -562,7 +587,7 @@ private struct ChatTableView: View {
     let cwd: String
     let fontSize: CGFloat
 
-    @State private var hovering = false
+    @State private var hover = HoverFlag()
     @State private var copied = false
 
     var body: some View {
@@ -578,10 +603,10 @@ private struct ChatTableView: View {
                 .background(Rectangle().fill(.regularMaterial))
                 .overlay(Rectangle().stroke(Theme.bubbleBorder))
                 .padding(6)
-                .revealed(when: hovering || copied)
+                .revealed(by: hover, or: copied)
         }
         .contentShape(Rectangle())
-        .onHover { hovering = $0 }
+        .onHover { hover.set($0) }
         .contextMenu { Button("Copy Table", action: copy) }
     }
 
@@ -675,7 +700,7 @@ struct PromptBubble: View {
                         .fill(accentStyle.promptBackground))
                 HStack(spacing: 4) {
                     CopyControl(label: "Copy message", copied: $copied) { ChatClipboard.copy(text) }
-                        .revealed(when: hovering || copied)
+                        .revealed(by: hover, or: copied)
                     Text(meta).font(.system(size: 11)).foregroundStyle(Theme.secondaryText)
                         .help(ChatTime.full(ts))
                 }
@@ -683,10 +708,10 @@ struct PromptBubble: View {
             }
         }
         .contentShape(Rectangle())
-        .onHover { hovering = $0 }
+        .onHover { hover.set($0) }
     }
 
-    @State private var hovering = false
+    @State private var hover = HoverFlag()
     @State private var copied = false
 
     private var meta: String {
@@ -719,7 +744,7 @@ struct ReplyView: View {
     }
 
     @Environment(\.openWindow) private var openWindow
-    @State private var hovering = false
+    @State private var hover = HoverFlag()
     @State private var copied = false
 
     var body: some View {
@@ -735,7 +760,7 @@ struct ReplyView: View {
                     Text(ChatTime.short(ts)).font(.system(size: 11)).foregroundStyle(Theme.secondaryText)
                         .help(ChatTime.full(ts))
                     CopyControl(label: "Copy message", copied: $copied) { ChatClipboard.copy(text) }
-                        .revealed(when: hovering || copied)
+                        .revealed(by: hover, or: copied)
                     Button {
                         openWindow(id: ExpandedMessage.windowID,
                                    value: ExpandedMessage(text: text, cwd: cwd, title: windowTitle))
@@ -746,7 +771,7 @@ struct ReplyView: View {
                     .buttonStyle(.plain)
                     .help("Expand — open this message in its own window")
                     .accessibilityIdentifier("message-expand")
-                    .revealed(when: hovering || copied)
+                    .revealed(by: hover, or: copied)
                 }
                 .frame(height: 18)
                 ChatMarkdownView(text: text, cwd: cwd, mentions: mentions)
@@ -755,7 +780,7 @@ struct ReplyView: View {
             Spacer(minLength: 0)
         }
         .contentShape(Rectangle())
-        .onHover { hovering = $0 }
+        .onHover { hover.set($0) }
     }
 }
 
