@@ -575,12 +575,14 @@ struct ChatMarkdownView: View {
                 .textSelection(.enabled)
                 .fixedSize(horizontal: false, vertical: true)
         case let .code(_, code):
+            // Its scroller is an overlay one, whatever the system's style (`overlayHorizontalScroller`).
             ScrollView(.horizontal, showsIndicators: false) {
                 Text(code)
                     .font(.system(size: fontSize - 1.5, design: .monospaced))
                     .textSelection(.enabled)
                     .fixedSize()
                     .padding(10)
+                    .overlayHorizontalScroller()
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             .background(RoundedRectangle(cornerRadius: 8).fill(Theme.planCardBackground))
@@ -611,13 +613,12 @@ private struct ChatTableView: View {
     @Environment(\.openWindow) private var openWindow
 
     var body: some View {
-        // No scroll indicator, like a code block: with legacy scrollbars (a mouse attached) a
-        // horizontal ScrollView that overflows adds its scroller one layout pass after it first
-        // sizes, 17 pt taller. In a page loaded above the reader that late growth landed after
-        // the prepend restore and moved the reader by 17 pt per wide table. It still scrolls
-        // sideways (trackpad, Shift-wheel), and one NSScroller fewer per table.
+        // An overlay scroller, as a code block has, whatever the system's style: SwiftUI's own one
+        // follows a legacy style (a mouse attached) and arrives a layout pass late, 17 pt taller,
+        // which moved a reader 17 pt per wide table in a page loaded above them
+        // (`overlayHorizontalScroller`).
         ScrollView(.horizontal, showsIndicators: false) {
-            grid
+            grid.overlayHorizontalScroller()
         }
         // Wider than the column and not scrolled to its end: say there is more, since there is no
         // scroller to. A Bool, so the state changes only when that flips, never per scroll frame.
@@ -628,13 +629,15 @@ private struct ChatTableView: View {
             if moreToTheRight != more { moreToTheRight = more }
         }
         // Over the content, so it costs no layout: a fade into the card's own fill at the cut edge.
-        // Inset 1 pt top and bottom so the card's border still runs past it.
+        // Inset 1 pt at the top so the card's border still runs past it, and by the scroller's
+        // thickness at the bottom so it never covers the overlay scroller's end.
         .overlay(alignment: .trailing) {
             if moreToTheRight {
                 LinearGradient(colors: [Theme.planCardBackground.opacity(0), Theme.planCardBackground],
                                startPoint: .leading, endPoint: .trailing)
                     .frame(width: Self.fadeWidth)
-                    .padding(.vertical, 1)
+                    .padding(.top, 1)
+                    .padding(.bottom, OverlayScrollerView.thickness)
                     .allowsHitTesting(false)
                     .accessibilityHidden(true)
             }
