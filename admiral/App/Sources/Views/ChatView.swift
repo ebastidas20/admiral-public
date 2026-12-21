@@ -509,6 +509,18 @@ enum ChatText {
     /// that `GroupMention` would route on is drawn in that member's color (`@all` in accent).
     static func attributed(_ text: String, cwd: String, mentions: [String: Color] = [:],
                            accent: AccentStyle) -> AttributedString {
+        // A message never changes once shown, and its styling (markdown, links found on disk) was
+        // redone every time its row was drawn again: kept per text, cwd and accent.
+        guard mentions.isEmpty else { return styled(text, cwd: cwd, mentions: mentions, accent: accent) }
+        let key = "\(accent.choice)|\(accent.systemRevision)|\(cwd)|\(text)"
+        if let kept = ChatTextCache.attributed(key) { return kept }
+        let made = styled(text, cwd: cwd, mentions: mentions, accent: accent)
+        ChatTextCache.keep(made, for: key)
+        return made
+    }
+
+    private static func styled(_ text: String, cwd: String, mentions: [String: Color],
+                               accent: AccentStyle) -> AttributedString {
         var attributed = AssistantText.styled(text, accent: accent)
         let plain = String(attributed.characters)
         if !mentions.isEmpty {
@@ -551,7 +563,7 @@ struct ChatMarkdownView: View {
     var mentions: [String: Color] = [:]
 
     var body: some View {
-        let blocks = ChatMarkdown.blocks(text)
+        let blocks = ChatTextCache.blocks(text)
         VStack(alignment: .leading, spacing: 10) {
             ForEach(blocks.indices, id: \.self) { i in block(blocks[i]) }
         }
@@ -1477,9 +1489,9 @@ struct ComposerSendButton: View {
 enum ChatTime {
     static func date(_ iso: String) -> Date? { ChatHistory.date(iso) }
 
-    static func short(_ iso: String) -> String { ChatHistory.timeLabel(iso) }
+    static func short(_ iso: String) -> String { ChatTextCache.label(iso, full: false) }
 
-    static func full(_ iso: String) -> String { ChatHistory.fullLabel(iso) }
+    static func full(_ iso: String) -> String { ChatTextCache.label(iso, full: true) }
 }
 
 /// "Today" / "Yesterday" / "Monday, September 21" — above the first message of each day, so a
