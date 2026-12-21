@@ -18,6 +18,8 @@ struct ChatView: View {
 
     @State private var position = ScrollPosition(edge: .bottom)
     @State private var isAtBottom = true
+    /// A scroll gesture (or its momentum) is running.
+    @State private var scrolling = false
 
     /// Older items paged in above the live window as the reader scrolls up (`ChatHistory`).
     /// Switching tabs frees them (the view is `.id`'d per session), and so does settling back at
@@ -84,6 +86,9 @@ struct ChatView: View {
                         WorkingRow(session: session, since: chat.lastPromptTS, liveOutput: liveOutput)
                     }
                 }
+                // No hover while a scroll gesture runs: rows sliding under a still pointer each
+                // flipped their hover; it comes back as the scroll ends.
+                .allowsHitTesting(!scrolling)
                 .chatColumnWidth(alignment: .leading)
                 .frame(maxWidth: .infinity)
                 .padding(.vertical, 22)
@@ -94,6 +99,9 @@ struct ChatView: View {
             // (nothing reads it — `geometry` and `isAtBottom` say where the reader is), so a scroll
             // dirties no state. Each `position.scrollTo` is still a change, so it still scrolls.
             .scrollPosition(Binding(get: { position }, set: { _ in }))
+            .onScrollPhaseChange { _, phase in
+                if scrolling != phase.isScrolling { scrolling = phase.isScrolling }
+            }
             // "At the bottom" is `ScrollFit.atBottom` (content coordinates, see there).
             .onScrollGeometryChange(for: Bool.self) { geo in
                 ScrollFit(geo).atBottom
