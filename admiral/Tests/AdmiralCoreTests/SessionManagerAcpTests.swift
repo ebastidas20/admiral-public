@@ -716,6 +716,24 @@ final class SessionManagerAcpTests: XCTestCase {
         XCTAssertTrue(manager.sessions.isEmpty)
     }
 
+    /// Closing an ACP tab takes its traffic log (and the rotated one); the mirror — the
+    /// transcript restore, Chat and schedules read — stays.
+    func testDeleteRemovesTheTrafficLogButKeepsTheMirror() async throws {
+        let agent = ScriptedAgent(capabilities: close)
+        let s = await readyTab(agent)
+        let sid = try XCTUnwrap(s.claudeSessionID)
+        let log = SessionManager.acpLogURL(base: base, session: sid)
+        let mirror = try XCTUnwrap(s.transcriptPath)
+        AcpLog.append("acp: note", to: log)
+        try Data("{}\n".utf8).write(to: URL(fileURLWithPath: mirror))
+        try Data("old\n".utf8).write(to: AcpLog.rotatedURL(log))
+        manager.delete(s.id)
+        await until("terminated") { agent.fake.terminated }
+        XCTAssertFalse(FileManager.default.fileExists(atPath: log.path))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: AcpLog.rotatedURL(log).path))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: mirror))
+    }
+
     func testImportListsSessionsAndSkipsAlreadyOpen() async {
         let open = ScriptedAgent()
         open.on("session/new") { _ in .result(.object(["sessionId": .string("a1")])) }

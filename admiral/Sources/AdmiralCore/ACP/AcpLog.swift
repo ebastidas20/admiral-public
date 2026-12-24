@@ -6,13 +6,81 @@ import Foundation
 ///
 /// Every writer opens it `O_APPEND`, the agent's stderr included, so lines from the process and
 /// from Admiral land at the end instead of overwriting each other at stale offsets.
+///
+/// It traces every wire line, so it is bounded: past `rotateAt` it is copied to `<session>.log.1`
+/// (the one older file kept) and truncated in place — not renamed, since the agent's stderr
+/// holds a descriptor on it, which `O_APPEND` then writes at the new end. A closed tab's log
+/// goes with it (`remove`), and a stale one at launch (`prune`). The mirror beside it,
+/// `<session>.jsonl`, is the transcript and is never touched here.
 public enum AcpLog {
     public static func url(base: URL, session: String) -> URL {
         base.appendingPathComponent("acp", isDirectory: true).appendingPathComponent("\(session).log")
     }
 
+    /// The size past which a log is rotated.
+    public static let rotateAt: UInt64 = 5 * 1024 * 1024
+    /// How long a log whose session is not open is kept (`prune`).
+    public static let pruneAfter: TimeInterval = 14 * 24 * 3600
+
+    /// The previous stretch of `url`, kept by one rotation.
+    public static func rotatedURL(_ url: URL) -> URL {
+        url.deletingLastPathComponent().appendingPathComponent(url.lastPathComponent + ".1")
+    }
+
+    /// One rotation at a time: two lines crossing the bound together must not both rotate, or
+    /// the second copies a nearly empty log over the older one.
+    private static let rotation = NSLock()
+
+    /// Copy `url` to its `.1` (replacing the older one) and truncate it, if it is over `limit`.
+    static func rotateIfNeeded(_ url: URL, limit: UInt64 = rotateAt) {
+        rotation.withLock {
+            guard size(url) > limit else { return }
+            let older = rotatedURL(url)
+            try? FileManager.default.removeItem(at: older)
+            guard (try? FileManager.default.copyItem(at: url, to: older)) != nil else { return }
+            _ = Darwin.truncate(url.path, 0)
+        }
+    }
+
+    /// Logs of closed tabs: the closing agent still traces its last lines (`session/close`, its
+    /// exit), and those must not bring the file back. Until a launch opens it again.
+    private static let retired = LockedSet()
+
+    /// A closed tab's log and its rotated older stretch. Never the mirror.
+    public static func remove(base: URL, session: String) {
+        let log = url(base: base, session: session)
+        retired.withLock { _ = $0.insert(log.path) }
+        try? FileManager.default.removeItem(at: log)
+        try? FileManager.default.removeItem(at: rotatedURL(log))
+    }
+
+    /// At launch: drop every log (and `.1`) not written for `pruneAfter` whose session is not in
+    /// `open`. Only `.log` / `.log.1` files: mirrors (`.jsonl`) stay whatever their age.
+    public static func prune(
+        base: URL, open: Set<String>, now: Date = Date(), olderThan age: TimeInterval = pruneAfter
+    ) {
+        let dir = base.appendingPathComponent("acp", isDirectory: true)
+        let keys: [URLResourceKey] = [.contentModificationDateKey]
+        guard let files = try? FileManager.default.contentsOfDirectory(
+            at: dir, includingPropertiesForKeys: keys) else { return }
+        for file in files {
+            let name = file.lastPathComponent
+            guard let suffix = [".log", ".log.1"].first(where: name.hasSuffix),
+                  !open.contains(String(name.dropLast(suffix.count))),
+                  let modified = try? file.resourceValues(forKeys: Set(keys)).contentModificationDate,
+                  now.timeIntervalSince(modified) >= age else { continue }
+            try? FileManager.default.removeItem(at: file)
+        }
+    }
+
     /// An append-only descriptor on `url`, creating the file (and its folder) first. -1 on failure.
+    /// A launch opens its log through here, which makes a removed log live again.
     static func openAppending(_ url: URL) -> Int32 {
+        _ = retired.withLock { $0.remove(url.path) }
+        return open(url)
+    }
+
+    private static func open(_ url: URL) -> Int32 {
         try? FileManager.default.createDirectory(
             at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
         return Darwin.open(url.path, O_WRONLY | O_APPEND | O_CREAT | O_CLOEXEC, 0o600)
@@ -45,12 +113,19 @@ public enum AcpLog {
         guard let handle = try? FileHandle(forReadingFrom: url) else { return nil }
         defer { try? handle.close() }
         let end = size(url)
+        let offset = sinceRotation(offset, end: end)
         let start = max(offset, end > tailBytes ? end - tailBytes : 0)
         guard (try? handle.seek(toOffset: start)) != nil, let data = try? handle.readToEnd() else { return nil }
         let marker = "acp: agent exit status "
         return String(decoding: data, as: UTF8.self).split(separator: "\n")
             .last { $0.hasPrefix(marker) || $0.hasPrefix("acp: agent signal status ") }
             .flatMap { $0.hasPrefix(marker) ? Int32($0.dropFirst(marker.count)) : nil }
+    }
+
+    /// A launch's start offset, against a log that may have been rotated since: past the end,
+    /// the launch's lines are what is left of the log, from its start.
+    private static func sinceRotation(_ offset: UInt64, end: UInt64) -> UInt64 {
+        offset > end ? 0 : offset
     }
 
     /// Why a launch failed, as the UI shows it (Test connection, a tab's `connectError`):
@@ -79,6 +154,7 @@ public enum AcpLog {
         guard let handle = try? FileHandle(forReadingFrom: url) else { return nil }
         defer { try? handle.close() }
         let end = size(url)
+        let offset = sinceRotation(offset, end: end)
         let start = max(offset, end > tailBytes ? end - tailBytes : 0)
         guard (try? handle.seek(toOffset: start)) != nil, let data = try? handle.readToEnd() else { return nil }
         let lines = String(decoding: data, as: UTF8.self).split(separator: "\n", omittingEmptySubsequences: false)
@@ -136,12 +212,27 @@ public enum AcpLog {
         return String(text[text.index(after: newline)...])
     }
 
-    /// Appends one line. Best effort: a log that cannot be written never takes a tab down.
-    public static func append(_ line: String, to url: URL) {
-        let fd = openAppending(url)
+    /// Appends one line, rotating the log once it passes `rotateAt`. Best effort: a log that
+    /// cannot be written never takes a tab down.
+    public static func append(_ line: String, to url: URL, rotateAt limit: UInt64 = rotateAt) {
+        guard !retired.withLock({ $0.contains(url.path) }) else { return }
+        let fd = open(url)
         guard fd >= 0 else { return }
-        defer { Darwin.close(fd) }
         let bytes = Array((line.hasSuffix("\n") ? line : line + "\n").utf8)
         _ = bytes.withUnsafeBytes { Darwin.write(fd, $0.baseAddress, $0.count) }
+        var info = stat()
+        let over = fstat(fd, &info) == 0 && UInt64(info.st_size) > limit
+        Darwin.close(fd)
+        if over { rotateIfNeeded(url, limit: limit) }
+    }
+}
+
+/// A set of paths behind a lock.
+private final class LockedSet: @unchecked Sendable {
+    private let lock = NSLock()
+    private var paths: Set<String> = []
+
+    func withLock<T>(_ body: (inout Set<String>) -> T) -> T {
+        lock.withLock { body(&paths) }
     }
 }

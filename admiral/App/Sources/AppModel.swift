@@ -1667,6 +1667,8 @@ final class AppModel: ObservableObject {
                     }
                 }
             }
+            // Every restored tab is known now: a stale ACP log of a tab long closed can go.
+            sessions.pruneAcpLogs()
             // Serve the bridge tools over a loopback socket so bridge_mcp (running inside
             // an Admiral-hosted claude) can drive this app's sessions.
             // Serve on this instance's socket (profile-aware) — the same path exported to

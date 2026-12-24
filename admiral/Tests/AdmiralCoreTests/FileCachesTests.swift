@@ -84,13 +84,14 @@ final class FileCachesTests: XCTestCase {
             decodes += 1
             return try? JSONDecoder().decode(ClaudeSessionFile.self, from: $0)
         }
-        write(#"{"pid":1,"sessionId":"a","status":"busy","updatedAt":1}"#, to: sessions.appendingPathComponent("1.json"))
-        write(#"{"pid":2,"sessionId":"b","status":"idle","updatedAt":1}"#, to: sessions.appendingPathComponent("2.json"))
+        let one = sessions.appendingPathComponent("1.json"), two = sessions.appendingPathComponent("2.json")
+        write(#"{"pid":1,"sessionId":"a","status":"busy","updatedAt":1}"#, to: one)
+        write(#"{"pid":2,"sessionId":"b","status":"idle","updatedAt":1}"#, to: two)
         XCTAssertEqual(ClaudeSessionFile.all(claudeHomes: [home], cache: cache).count, 2)
         _ = ClaudeSessionFile.all(claudeHomes: [home], cache: cache)
         XCTAssertEqual(decodes, 2)
-        write(#"{"pid":1,"sessionId":"a","status":"idle","updatedAt":2}"#, to: sessions.appendingPathComponent("1.json"))
-        try FileManager.default.removeItem(at: sessions.appendingPathComponent("2.json"))
+        write(#"{"pid":1,"sessionId":"a","status":"idle","updatedAt":2}"#, to: one)
+        try FileManager.default.removeItem(at: two)
         let files = ClaudeSessionFile.all(claudeHomes: [home], cache: cache)
         XCTAssertEqual(files.map(\.status), ["idle"])
         XCTAssertEqual(decodes, 3)
@@ -168,7 +169,8 @@ final class FileCachesTests: XCTestCase {
         XCTAssertEqual(store.runs(for: id).map(\.status), [.running])
         run.status = .succeeded
         store.record(run, for: id)
-        let later = ScheduleRun(trigger: .now, status: .failed, scheduledFor: nil, startedAt: Date().addingTimeInterval(5))
+        let later = ScheduleRun(trigger: .now, status: .failed, scheduledFor: nil,
+                                startedAt: Date().addingTimeInterval(5))
         store.record(later, for: id)
         XCTAssertEqual(store.runs(for: id).map(\.status), [.failed, .succeeded], "newest first, latest line per run")
         store.delete(id)

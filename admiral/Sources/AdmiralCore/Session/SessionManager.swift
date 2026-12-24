@@ -755,6 +755,8 @@ public final class SessionManager: ObservableObject {
             appearanceStore.remove(forSession: sid)
             touchedReposStore.remove(forSession: sid)
             OutputSchemaStore.set(nil, base: supportDir, session: sid)
+            // The ACP traffic log goes with the tab; its mirror (the transcript) stays.
+            if session.backend.isACP { AcpLog.remove(base: supportDir, session: sid) }
         }
         drivers[id] = nil
         acpFileLists[id] = nil

@@ -429,7 +429,8 @@ exactly what `commission` injected, then remove it. Use a scratch dir under your
   permission and elicitation requests as Chat cards (never auto-approved). An accepted input
   is certain to go out (`acceptanceIsDelivery`), so `TabRun` never retypes into an ACP tab.
   Agents write no transcript Admiral can read, so `TranscriptMirror` writes a claude-shaped
-  **mirror** at `<base>/acp/<sid>.jsonl` (traffic log beside it, `<sid>.log`, bearer masked);
+  **mirror** at `<base>/acp/<sid>.jsonl` (traffic log beside it, `<sid>.log`, bearer masked,
+  rotated to `<sid>.log.1` past 5 MB, removed with the tab and pruned after 14 days closed — `AcpLog`);
   Chat, TabRun and the Anthropic endpoint read that like any transcript. A `usage_update`
   carrying `cost` (`queryFinished`) flushes the mirror, so a turn the agent started itself
   shows. A tool result there

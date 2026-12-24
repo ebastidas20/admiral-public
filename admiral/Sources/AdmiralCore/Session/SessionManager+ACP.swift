@@ -26,6 +26,14 @@ extension SessionManager {
         AcpLog.url(base: base, session: session)
     }
 
+    /// Once at launch, after restore: drop ACP logs untouched for two weeks whose session is not
+    /// open (`AcpLog.prune`). Off-main — the folder can hold hundreds.
+    public func pruneAcpLogs(now: Date = Date()) {
+        let open = Set(sessions.compactMap(\.claudeSessionID))
+        let base = supportDir
+        Task.detached(priority: .utility) { AcpLog.prune(base: base, open: open, now: now) }
+    }
+
     /// A configured agent by name (case-insensitive, like `AcpAgentStore.agent(named:)`).
     func acpAgent(named name: String) -> AcpAgentConfig? {
         acpAgents().first { $0.name.caseInsensitiveCompare(name) == .orderedSame }
