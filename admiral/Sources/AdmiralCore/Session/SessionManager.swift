@@ -93,6 +93,25 @@ public final class SessionManager: ObservableObject {
     var acpLiveFlushScheduler: (@escaping @MainActor () -> Void) -> Void = { work in
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) { MainActor.assumeIsolated { work() } }
     }
+    /// The clock for the per-tick throttles (the activity stamp, the pid back-off). A seam for tests.
+    var now: () -> Date = Date.init
+    /// Parses a tab's transcript into its conversation. A seam, so a test can count the reads
+    /// `refreshConversation` skips.
+    var conversationRead: @Sendable (String) -> Conversation = { TranscriptStore.loadTail(path: $0) }
+    /// What each tab's conversation was read from last (`refreshConversation`): unchanged means
+    /// nothing to read.
+    private var conversationStamps: [UUID: FileStamp] = [:]
+    /// Walks the process tree from a spawned pid to claude's (`ps`). A seam for tests.
+    var claudePidLookup: @Sendable (Int32) -> Int32? = { ProcessTree.findClaudePid(spawnPid: $0) }
+    /// Tabs with a process-tree walk in flight, so a slow `ps` never overlaps the next tick's.
+    private(set) var claudePIDResolving: Set<UUID> = []
+    /// A walk that found no claude: when, and from which spawn pid. Not retried for
+    /// `claudePIDRetryAfter`, unless the tab's spawn pid changed (it relaunched) or the tab is
+    /// still in its first `claudePIDSpawnGrace` — a login shell with a heavy rc can take
+    /// seconds to start claude, and the pid upgrade should not wait 30 s for it.
+    private(set) var claudePIDMisses: [UUID: (at: Date, spawnPid: Int32)] = [:]
+    nonisolated static let claudePIDRetryAfter: TimeInterval = 30
+    nonisolated static let claudePIDSpawnGrace: TimeInterval = 10
     private var resolvingIDs: Set<UUID> = []
     private var refreshingIDs: Set<UUID> = []
     private var touchedRefreshingIDs: Set<UUID> = []
@@ -767,10 +786,12 @@ public final class SessionManager: ObservableObject {
         let sessionDir = supportDir.appendingPathComponent("sessions").appendingPathComponent(session.token)
         try? FileManager.default.removeItem(at: sessionDir)
         conversations[id] = nil
+        conversationStamps[id] = nil
         chatStamps[id] = nil
         chatAnchors[id] = nil
         if let path = session.transcriptPath { transcriptLineCounts[path] = nil }
         claudePIDResolved.remove(id)
+        claudePIDMisses[id] = nil
         sessions.removeAll { $0.id == id }
         // Follow the deleted tab to its neighbor — the next one (which has shifted into the
         // freed slot), or the previous when it was the last — instead of jumping to the top.
@@ -865,9 +886,11 @@ public final class SessionManager: ObservableObject {
         drivers[id]?.terminate()
         drivers[id] = nil
         conversations[id] = nil
+        conversationStamps[id] = nil
         chatStamps[id] = nil
         chatAnchors[id] = nil
         claudePIDResolved.remove(id)
+        claudePIDMisses[id] = nil
         backfilledIDs.remove(id)
         sessions.remove(at: index)
 
@@ -960,6 +983,7 @@ public final class SessionManager: ObservableObject {
         drivers[id]?.terminate()
         drivers[id] = nil
         claudePIDResolved.remove(id)
+        claudePIDMisses[id] = nil
         update(id) {
             $0.asleep = true
             $0.hasNotice = false   // its avatar wears the zZ now; the Dock must not count it
@@ -1365,7 +1389,7 @@ public final class SessionManager: ObservableObject {
     /// pid → `sessions/<pid>.json` → newest-in-cwd. Idempotent, called every tick.
     public func resolveTranscript(for id: UUID) {
         guard let session = sessions.first(where: { $0.id == id }),
-              session.backend.readsClaudeFiles,
+              Self.hasClaudeToFind(session),
               !resolvingIDs.contains(id),
               !session.cwd.isEmpty else { return }
         // Keep (re)resolving until we've locked the right file. For an own-spawn with a
@@ -1388,6 +1412,7 @@ public final class SessionManager: ObservableObject {
         let spawnedAt = session.spawnedAt
         let isOwnSpawn = spawnedAt != nil
         let spawnPid = session.claudePID ?? drivers[id]?.pid
+        let lookup = claudePidLookup
         Task.detached(priority: .utility) { [weak self] in
             let path: String?
             if isOwnSpawn {
@@ -1398,7 +1423,7 @@ public final class SessionManager: ObservableObject {
             } else {
                 // claude's real pid may be a descendant of the pid we spawned. Find it,
                 // like the bridge's find_claude_pid, then resolve pid → cwd.
-                let claudePid: Int32? = spawnPid.map { ProcessTree.findClaudePid(spawnPid: $0) ?? $0 }
+                let claudePid: Int32? = spawnPid.map { lookup($0) ?? $0 }
                 path = TranscriptLocator.resolve(
                     pid: claudePid ?? -1, fallbackCwd: cwd, claudeHome: home
                 ).path
@@ -1424,16 +1449,24 @@ public final class SessionManager: ObservableObject {
 
     /// Re-parse the transcript into the published conversation model. Reads the file
     /// off-main (large transcripts froze the UI every tick), with an in-flight guard.
+    /// Only a transcript whose size or modification time moved is read again, and only a
+    /// different conversation is published — this runs on every tick.
     public func refreshConversation(_ id: UUID) {
         guard let path = sessions.first(where: { $0.id == id })?.transcriptPath,
               !refreshingIDs.contains(id) else { return }
+        let stamp = FileStamp(path: path)
+        guard stamp != conversationStamps[id] else { return }
         refreshingIDs.insert(id)
+        let read = conversationRead
         Task.detached(priority: .utility) { [weak self] in
-            let convo = TranscriptStore.loadTail(path: path)
+            let convo = read(path)
             await MainActor.run {
                 guard let self else { return }
                 self.refreshingIDs.remove(id)
-                self.conversations[id] = convo
+                // Deleted meanwhile: what was read belongs to nothing, so nothing is kept.
+                guard self.sessions.contains(where: { $0.id == id }) else { return }
+                self.conversationStamps[id] = stamp
+                if self.conversations[id] != convo { self.conversations[id] = convo }
                 if let title = convo.title { self.update(id) { $0.title = title } }
             }
         }
@@ -1531,18 +1564,46 @@ public final class SessionManager: ObservableObject {
     /// claude's own pid, so we upgrade `claudePID` from the shell pid to claude's. Walks
     /// the process tree off-main, once per session, then caches. For the exec/direct
     /// recipes the spawn pid IS claude, so the walk just returns it.
+    ///
+    /// Called for every tab on every tick, so it walks only for a tab with a claude to find, one
+    /// walk at a time per tab, and after a miss (claude not up yet, or gone) waits
+    /// `claudePIDRetryAfter` before asking `ps` again — unless the spawn pid changed, or the tab
+    /// is still in its first `claudePIDSpawnGrace`.
     public func resolveClaudePID(for id: UUID) {
-        guard !claudePIDResolved.contains(id),
-              sessions.first(where: { $0.id == id })?.backend.readsClaudeFiles == true,
+        guard !claudePIDResolved.contains(id), !claudePIDResolving.contains(id),
+              let session = sessions.first(where: { $0.id == id }), Self.hasClaudeToFind(session),
               let spawnPid = drivers[id]?.pid else { return }
+        let now = now()
+        let inGrace = session.spawnedAt.map { now.timeIntervalSince($0) < Self.claudePIDSpawnGrace } ?? false
+        if !inGrace, let miss = claudePIDMisses[id], miss.spawnPid == spawnPid,
+           now.timeIntervalSince(miss.at) < Self.claudePIDRetryAfter { return }
+        claudePIDResolving.insert(id)
+        let lookup = claudePidLookup
         Task.detached(priority: .utility) { [weak self] in
-            guard let pid = ProcessTree.findClaudePid(spawnPid: spawnPid) else { return }
+            let pid = lookup(spawnPid)
             await MainActor.run {
-                guard let self, self.sessions.contains(where: { $0.id == id }) else { return }
+                guard let self else { return }
+                self.claudePIDResolving.remove(id)
+                // Deleted, asleep or relaunched meanwhile: this walk answers for a process the
+                // tab no longer has.
+                guard self.sessions.contains(where: { $0.id == id }),
+                      self.drivers[id]?.pid == spawnPid else { return }
+                guard let pid else {
+                    self.claudePIDMisses[id] = (self.now(), spawnPid)
+                    return
+                }
+                self.claudePIDMisses[id] = nil
                 self.claudePIDResolved.insert(id)
                 self.update(id) { $0.claudePID = pid }
             }
         }
+    }
+
+    /// A tab whose claude Admiral looks for in claude's own files and the process tree: a PTY
+    /// tab (`readsClaudeFiles`) running a managed agent. A bash tab has no claude — and its
+    /// folder may hold another tab's transcript, which it must never adopt.
+    nonisolated static func hasClaudeToFind(_ session: AgentSession) -> Bool {
+        session.backend.readsClaudeFiles && session.agentType.isManaged
     }
 
     /// Refresh live status (busy/idle) for every session. Match each session to its claude
@@ -1741,10 +1802,13 @@ public final class SessionManager: ObservableObject {
         update(id) { $0.status = status }
     }
 
+    /// The one write into a tab's record. Publishes only a real change: `sessions` is what
+    /// every view observes (through `AppModel`), so a per-tick write of the same values would
+    /// redraw the whole window every second.
     func update(_ id: UUID, _ mutate: (inout AgentSession) -> Void) {
         guard let index = sessions.firstIndex(where: { $0.id == id }) else { return }
         var session = sessions[index]
         mutate(&session)
-        sessions[index] = session
+        if session != sessions[index] { sessions[index] = session }
     }
 }

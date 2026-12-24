@@ -387,6 +387,28 @@ final class SchedulerServiceTests: XCTestCase {
                                    countdown: "next in " + SchedulerService.countdown(to: date(2026, 10, 2, 10), from: clock)))
     }
 
+    /// The schedule views draw countdowns at minute granularity: the model republishes when one
+    /// of them would read differently, and not otherwise.
+    func testTheViewsRedrawOnlyWhenACountdownWouldChange() throws {
+        let scheduler = service()
+        _ = try scheduler.set(spec("nightly", cron: "0 9 * * *")).get()
+        _ = try scheduler.set(spec("hourly", cron: "0 * * * *")).get()
+        let shown = scheduler.overview()
+        let drawnAt = clock.addingTimeInterval(10)
+        XCTAssertFalse(SchedulerService.needsRedraw(shown: shown, drawnAt: drawnAt,
+                                                    fresh: shown, now: clock.addingTimeInterval(50)),
+                       "same minute: nothing reads differently")
+        XCTAssertTrue(SchedulerService.needsRedraw(shown: shown, drawnAt: drawnAt,
+                                                   fresh: shown, now: clock.addingTimeInterval(70)),
+                      "a minute passed: the countdown moves")
+        _ = try scheduler.set(ScheduleSpec(name: "hourly", prompt: "something else")).get()
+        XCTAssertEqual(SchedulerService.drawn(scheduler.overview(), now: drawnAt),
+                       SchedulerService.drawn(shown, now: drawnAt), "no countdown moved")
+        XCTAssertTrue(SchedulerService.needsRedraw(shown: shown, drawnAt: drawnAt,
+                                                   fresh: scheduler.overview(), now: drawnAt),
+                      "a changed schedule always redraws")
+    }
+
     func testNoSidebarLineWhenNothingIsEnabled() throws {
         let scheduler = service()
         XCTAssertNil(SchedulerService.sidebarLine(scheduler.overview(), now: clock))

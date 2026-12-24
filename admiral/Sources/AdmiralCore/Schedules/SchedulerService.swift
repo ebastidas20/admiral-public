@@ -306,7 +306,7 @@ public final class SchedulerService {
     // MARK: - Reading
 
     /// A schedule as listed: what its cron means, when it next runs, how its last run went.
-    public struct Overview: Sendable {
+    public struct Overview: Sendable, Equatable {
         public let schedule: Schedule
         public let summary: String
         public let next: Date?
@@ -386,6 +386,26 @@ public final class SchedulerService {
         let text = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty, case let .failure(message) = BridgeCore.parseStrictSchema(text) else { return nil }
         return message
+    }
+
+    /// Every countdown the schedule views draw at `now`: the sidebar line and each schedule's row
+    /// (`in 2h 14m`, nil while paused). They read in whole minutes, so this changes at most once
+    /// a minute.
+    public struct Drawn: Equatable, Sendable {
+        public let sidebar: SidebarLine?
+        public let rows: [String?]
+    }
+
+    public static func drawn(_ overviews: [Overview], now: Date) -> Drawn {
+        Drawn(sidebar: sidebarLine(overviews, now: now),
+              rows: overviews.map { o in o.next.map { countdown(to: $0, from: now) } })
+    }
+
+    /// Whether the views showing `shown` (drawn at `drawnAt`) must redraw for `fresh` at `now`: the
+    /// schedules changed, or a countdown would read differently. An idle app then republishes at
+    /// most once a minute, not on every refresh.
+    public static func needsRedraw(shown: [Overview], drawnAt: Date, fresh: [Overview], now: Date) -> Bool {
+        fresh != shown || drawn(fresh, now: now) != drawn(shown, now: drawnAt)
     }
 
     /// `2h 14m` until `date`, in whole minutes rounded down: days and hours past a day, hours

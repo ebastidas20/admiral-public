@@ -183,6 +183,58 @@ final class SessionManagerAcpTests: XCTestCase {
         XCTAssertNil(manager.acpLivePending[s.id]?["t1"])
     }
 
+    // MARK: - Activity stamp
+
+    /// An `available_commands_update` naming one command: each is a visible change to the tab.
+    nonisolated private static func commands(_ agent: ScriptedAgent, _ name: String, session: String = "s1") {
+        agent.notify(update: .object([
+            "sessionUpdate": .string("available_commands_update"),
+            "availableCommands": .array([.object(["name": .string(name), "description": .string("")])]),
+        ]), session: session)
+    }
+
+    func testABurstOfUpdatesStampsActivityOncePerFiveSeconds() async {
+        var now = Date(timeIntervalSince1970: 2_000_000)
+        manager.now = { now }
+        let agent = ScriptedAgent()
+        let s = await readyTab(agent)
+        await until("environment probed") { session(s.id)?.acpCapabilities?.ghAuthed != nil }
+        var stamps: [Date?] = []
+        let watch = manager.$sessions.dropFirst().sink { all in
+            stamps.append(all.first { $0.id == s.id }?.lastActivityAt)
+        }
+        defer { watch.cancel() }
+
+        for (i, offset) in [0.0, 1, 2, 4.9].enumerated() {
+            now = Date(timeIntervalSince1970: 2_000_000 + offset)
+            Self.commands(agent, "c\(i)")
+            await until("update \(i) applied") { session(s.id)?.acpCommands.first?.name == "c\(i)" }
+        }
+        XCTAssertEqual(stamps.count, 4, "each update publishes its commands")
+        XCTAssertEqual(Set(stamps), [Date(timeIntervalSince1970: 2_000_000)],
+                       "a burst within 5 s stamps the activity once")
+
+        now = Date(timeIntervalSince1970: 2_000_006)
+        Self.commands(agent, "later")
+        await until("stamped again") { session(s.id)?.lastActivityAt == now }
+    }
+
+    func testAReplayedUpdateStampsNoActivity() async throws {
+        let local = UUID().uuidString.lowercased()
+        let agent = ScriptedAgent(capabilities: .object(["loadSession": .bool(true)]))
+        agent.on("session/load") { [agent] p in
+            Self.commands(agent, "old", session: p["sessionId"]?.stringValue ?? "")
+            return .result(.null)
+        }
+        scripted.append(agent)
+        let record = OpenSessionRecord(cwd: agentCwd, sessionID: local, callsign: "c",
+                                       acpAgentName: "Sandbox", acpSessionID: "acp-1")
+        let s = manager.restoreACP(record, agent: sandbox, acpSessionID: "acp-1")
+        await until("restored") { session(s.id)?.status == .idle }
+        await until("replay applied") { session(s.id)?.acpCommands.first?.name == "old" }
+        XCTAssertNil(session(s.id)?.lastActivityAt, "history is not activity")
+    }
+
     func testLiveOutputKeepsTheLast8KBAndFailedCallsDropIt() async {
         var flushes: [@MainActor () -> Void] = []
         manager.acpLiveFlushScheduler = { flushes.append($0) }

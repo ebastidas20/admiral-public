@@ -170,8 +170,13 @@ extension SessionManager {
             }
             return
         }
-        // A `session/load` replay is history: whatever it launched ended long ago, so it makes no row.
-        if !replayed { acpTrackBackground(id, event) }
+        // A `session/load` replay is history: it may restore the slash commands, and nothing else —
+        // no background row (whatever it launched ended long ago), no activity, no live output.
+        if replayed {
+            if case .availableCommands(let commands) = event { update(id) { $0.acpCommands = commands } }
+            return
+        }
+        acpTrackBackground(id, event)
         let closed: String?
         switch event {
         case .claudeTool:
@@ -191,13 +196,13 @@ extension SessionManager {
             closed = nil
         }
         // A compaction that completed: the hover says when, for a while. A replay's is history.
-        let compacted = !replayed && event == .compaction(status: "completed", error: nil)
+        let compacted = event == .compaction(status: "completed", error: nil)
         if let closed {
             acpLivePending[id]?[closed] = nil
             acpLiveClosed[id, default: []].insert(closed)
         }
         update(id) {
-            $0.lastActivityAt = Date()
+            touchActivity(&$0)
             if case .availableCommands(let commands) = event { $0.acpCommands = commands }
             if let closed { $0.acpLiveOutput[closed] = nil }
             if compacted { $0.lastCompactionAt = Date() }
@@ -220,7 +225,7 @@ extension SessionManager {
         acpLiveFlushScheduled.remove(id)
         guard let pending = acpLivePending.removeValue(forKey: id), !pending.isEmpty else { return }
         update(id) { session in
-            session.lastActivityAt = Date()
+            touchActivity(&session)
             for (call, data) in pending {
                 let joined = (session.acpLiveOutput[call] ?? "") + data
                 session.acpLiveOutput[call] = joined.utf8Tail(Self.acpLiveOutputCap)
@@ -229,6 +234,19 @@ extension SessionManager {
     }
 
     nonisolated static let acpLiveOutputCap = 8 * 1024
+
+    /// Stamps an ACP tab's activity, at most once per `activityStampInterval`: a busy agent sends
+    /// many updates a second, and a stamp on each one republished the tab (and redrew the window)
+    /// on each. The readers of `lastActivityAt` all count minutes or seconds: the scratch reaper
+    /// (`IdleReapPolicy`, 30 min by default), tab sleep (`TabSleepPolicy`, hours) and the bridge
+    /// roster's `last_activity=Ns_ago`. A stamp up to 5 s old changes none of them.
+    func touchActivity(_ session: inout AgentSession) {
+        let now = now()
+        if let last = session.lastActivityAt, now.timeIntervalSince(last) < Self.activityStampInterval { return }
+        session.lastActivityAt = now
+    }
+
+    nonisolated static let activityStampInterval: TimeInterval = 5
 
     /// The tab went idle or dead: no command of its turn is still running.
     private func acpClearLiveOutput(_ id: UUID) {
@@ -451,7 +469,7 @@ extension SessionManager {
     public func sendACP(_ tab: UUID, text: String, mentions: [String]) -> Bool {
         guard let controller = acpController(for: tab),
               let session = sessions.first(where: { $0.id == tab }) else { return false }
-        update(tab) { $0.lastActivityAt = Date() }
+        update(tab) { touchActivity(&$0) }
         let links = mentions.map { AcpResourceLink(path: $0, cwd: session.cwd) }
         return controller.accept(Self.typedText(text), links: links)
     }
