@@ -499,6 +499,8 @@ exactly what `commission` injected, then remove it. Use a scratch dir under your
   `CommandPalette.commands` so it shows in the ⌘/ palette (which doubles as the shortcuts
   cheat sheet). Forgetting the palette row is an easy miss.
 - When you change `SessionManager`/stores, add a fast unit test (they're ~ms).
+- A test that needs `UserDefaults` uses `makeTestDefaults()` (Tests/AdmiralCoreTests/TestDefaults.swift), never
+  `UserDefaults(suiteName:)`: a named suite leaves a plist in ~/Library/Preferences per test run.
 - New governance rule = a new Python rule in `hookd` (`src/hookd/hooks/rules/`), not
   anything in this repo. Assert the **exact** message string in its test; it is shown in the
   Claude Code UI.

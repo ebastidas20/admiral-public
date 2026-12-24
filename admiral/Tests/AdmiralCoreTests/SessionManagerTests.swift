@@ -197,7 +197,7 @@ final class SessionManagerTests: XCTestCase {
     }
 
     func testBashCommissionPersistsForRestore() {
-        let defaults = UserDefaults(suiteName: "admiral-test-\(UUID().uuidString)")!
+        let defaults = makeTestDefaults()
         let store = OpenSessionsStore(defaults: defaults)
         let host = FakeTerminalHost()
         let manager = SessionManager(

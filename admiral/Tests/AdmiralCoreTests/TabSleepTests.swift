@@ -15,7 +15,7 @@ final class TabSleepTests: XCTestCase {
     private func manager(host: FakeTerminalHost, claudeHome: URL? = nil, support: URL? = nil,
                          store: OpenSessionsStore? = nil,
                          appearance: SessionAppearanceStore? = nil) -> SessionManager {
-        let defaults = { UserDefaults(suiteName: "admiral-test-\(UUID().uuidString)")! }
+        let defaults = { self.makeTestDefaults() }
         // The app's recipe: one `zsh -ilc` command line, where `--session-id` becomes `--resume`.
         let recipe = AgentType(
             id: "claude_code", displayName: "Claude Code", executableName: "zsh",
@@ -259,7 +259,7 @@ final class TabSleepTests: XCTestCase {
                                                    onExit: { _ in }))
                 let clock = IdleClock(), goals = GoalsStore(base: support)
                 let watchdog = WatchdogService(
-                    manager: m, stateStore: WatchdogStateStore(defaults: UserDefaults(suiteName: "admiral-test-\(UUID().uuidString)")!),
+                    manager: m, stateStore: WatchdogStateStore(defaults: makeTestDefaults()),
                     configProvider: { WatchdogConfig(enabled: nudge == "watchdog") }, idle: clock, notify: { _, _, _ in })
                 let nudger = GoalsService(
                     manager: m, goalsStore: goals,
@@ -332,7 +332,7 @@ final class TabSleepTests: XCTestCase {
     /// launch or saved asleep still comes back awake.
     func testNeverSleepsSurvivesARestart() throws {
         let home = temp(), now = Date()
-        let looks = SessionAppearanceStore(defaults: UserDefaults(suiteName: "admiral-test-\(UUID().uuidString)")!)
+        let looks = SessionAppearanceStore(defaults: makeTestDefaults())
         let first = manager(host: FakeTerminalHost(), claudeHome: home, appearance: looks)
         let tab = first.commission(callsign: "t", cwd: "/b")
         let sid = try XCTUnwrap(tab.claudeSessionID)
@@ -443,7 +443,7 @@ final class TabSleepTests: XCTestCase {
 
     func testASleepingTabRestoresAsleepAndWakesLater() throws {
         let host = FakeTerminalHost()
-        let store = OpenSessionsStore(defaults: UserDefaults(suiteName: "admiral-test-\(UUID().uuidString)")!)
+        let store = OpenSessionsStore(defaults: makeTestDefaults())
         let m = manager(host: host, store: store)
         let keeper = m.commission(callsign: "keeper", cwd: "/a")
         let idle = m.commission(callsign: "idle", cwd: "/b")

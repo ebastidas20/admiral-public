@@ -3,13 +3,10 @@ import XCTest
 
 final class NotificationStyleTests: XCTestCase {
     private var defaults: UserDefaults!
-    private var suite: String!
 
     override func setUp() {
-        suite = "notif-style-\(UUID().uuidString)"
-        defaults = UserDefaults(suiteName: suite)
+        defaults = makeTestDefaults("notif-style")
     }
-    override func tearDown() { defaults.removePersistentDomain(forName: suite) }
 
     func testBothUntilChosenOtherwise() {
         XCTAssertEqual(NotificationStyle.current(defaults: defaults), .both)

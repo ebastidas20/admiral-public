@@ -107,7 +107,7 @@ final class CCSwitchLaunchTests: XCTestCase {
     // MARK: - The selection survives a relaunch
 
     func testLaunchOptionsRememberTheChosenProvider() {
-        let defaults = try! XCTUnwrap(UserDefaults(suiteName: "admiral-test-\(UUID().uuidString)"))
+        let defaults = makeTestDefaults()
         let store = LaunchOptionsStore(defaults: defaults)
         var options = store.load()
         options.providerID = "kimi"
@@ -120,7 +120,7 @@ final class CCSwitchLaunchTests: XCTestCase {
     /// Settings saved before this feature existed must still load — otherwise every
     /// existing user's launch options silently reset to the defaults.
     func testLaunchOptionsSavedBeforeProvidersStillLoad() throws {
-        let defaults = try XCTUnwrap(UserDefaults(suiteName: "admiral-test-\(UUID().uuidString)"))
+        let defaults = makeTestDefaults()
         let legacy = #"{"managed":true,"permissionMode":"plan","appendSystemPrompt":false,"extraFlags":"-v"}"#
         defaults.set(Data(legacy.utf8), forKey: "admiral.launchOptions.v1")
 
@@ -131,7 +131,7 @@ final class CCSwitchLaunchTests: XCTestCase {
     }
 
     func testRestoredSessionComesBackOnTheSameProvider() throws {
-        let defaults = try XCTUnwrap(UserDefaults(suiteName: "admiral-test-\(UUID().uuidString)"))
+        let defaults = makeTestDefaults()
         let store = OpenSessionsStore(defaults: defaults)
 
         store.upsert(OpenSessionRecord(cwd: "/tmp", sessionID: "sid-1", callsign: "worker", providerID: "kimi"))
@@ -140,7 +140,7 @@ final class CCSwitchLaunchTests: XCTestCase {
     }
 
     func testSessionsRecordedBeforeProvidersStillRestore() throws {
-        let defaults = try XCTUnwrap(UserDefaults(suiteName: "admiral-test-\(UUID().uuidString)"))
+        let defaults = makeTestDefaults()
         let legacy = #"[{"cwd":"/tmp","sessionID":"sid-1","callsign":"worker"}]"#
         defaults.set(Data(legacy.utf8), forKey: "admiral.openSessions.v1")
 
@@ -186,7 +186,7 @@ final class CCSwitchLaunchTests: XCTestCase {
     /// tab comes back on Anthropic after the next relaunch.
     func testSettingATeamDoesNotEraseTheStoredProvider() throws {
         let support = temporaryDirectory()
-        let defaults = try XCTUnwrap(UserDefaults(suiteName: "admiral-test-\(UUID().uuidString)"))
+        let defaults = makeTestDefaults()
         let store = OpenSessionsStore(defaults: defaults)
         let manager = makeManager(supportDir: support, catalog: [Self.kimi], openSessions: store)
         let session = manager.commission(callsign: "worker", cwd: "/tmp", provider: Self.kimi)
@@ -226,7 +226,7 @@ final class CCSwitchLaunchTests: XCTestCase {
     }
 
     private func tempDefaults() -> UserDefaults {
-        UserDefaults(suiteName: "admiral-test-\(UUID().uuidString)")!
+        makeTestDefaults()
     }
 
     private func temporaryDirectory() -> URL {

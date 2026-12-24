@@ -3,7 +3,7 @@ import XCTest
 
 @MainActor
 final class ScratchSessionTests: XCTestCase {
-    private func tempDefaults() -> UserDefaults { UserDefaults(suiteName: "admiral-test-\(UUID().uuidString)")! }
+    private func tempDefaults() -> UserDefaults { makeTestDefaults() }
 
     private func manager(_ store: OpenSessionsStore) -> SessionManager {
         SessionManager(

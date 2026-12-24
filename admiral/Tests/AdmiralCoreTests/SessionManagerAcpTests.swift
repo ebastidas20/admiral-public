@@ -72,9 +72,7 @@ final class SessionManagerAcpTests: XCTestCase {
         try await super.setUp()
         base = FileManager.default.temporaryDirectory.appendingPathComponent("acp-mgr-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: base, withIntermediateDirectories: true)
-        let suite = "acp-mgr-\(UUID().uuidString)"
-        defaults = UserDefaults(suiteName: suite)
-        defaults.removePersistentDomain(forName: suite)
+        defaults = makeTestDefaults("acp-mgr")
         manager = SessionManager(
             host: FakeTerminalHost(), claudeHome: base, executablePath: "/bin/echo",
             appearanceStore: SessionAppearanceStore(defaults: defaults),

@@ -5,7 +5,7 @@ import XCTest
 /// per-tab flag that turns it on, and reading back what it wrote for the SSE feed.
 @MainActor
 final class ReplyRedactionTests: XCTestCase {
-    private func tempDefaults() -> UserDefaults { UserDefaults(suiteName: "admiral-test-\(UUID().uuidString)")! }
+    private func tempDefaults() -> UserDefaults { makeTestDefaults() }
 
     private func manager() -> (SessionManager, FakeTerminalHost, URL) {
         let base = FileManager.default.temporaryDirectory.appendingPathComponent("admiral-redact-\(UUID().uuidString)")

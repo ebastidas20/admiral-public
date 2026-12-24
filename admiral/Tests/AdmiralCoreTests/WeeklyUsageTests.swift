@@ -592,7 +592,7 @@ final class WeeklyUsageTests: XCTestCase {
         return nil
     }
 
-    private func defaults() -> UserDefaults { UserDefaults(suiteName: "admiral-usage-\(UUID().uuidString)")! }
+    private func defaults() -> UserDefaults { makeTestDefaults("admiral-usage") }
 }
 
 private extension UsageDisplay {

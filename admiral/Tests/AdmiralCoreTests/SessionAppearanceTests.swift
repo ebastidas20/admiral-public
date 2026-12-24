@@ -4,7 +4,7 @@ import XCTest
 @MainActor
 final class SessionAppearanceTests: XCTestCase {
     private func tempDefaults() -> UserDefaults {
-        UserDefaults(suiteName: "admiral-test-\(UUID().uuidString)")!
+        makeTestDefaults()
     }
 
     private func makeManager(_ store: SessionAppearanceStore) -> SessionManager {

@@ -28,7 +28,6 @@ final class AcpEndToEndTests: XCTestCase {
     private static let package = "@agentclientprotocol/claude-agent-acp@0.100.0"
 
     private var base: URL!
-    private var suite: String!
     private var defaults: UserDefaults!
     private var manager: SessionManager!
     private var bridge: BridgeCore!
@@ -45,9 +44,7 @@ final class AcpEndToEndTests: XCTestCase {
         }
         base = FileManager.default.temporaryDirectory.appendingPathComponent("acp-e2e-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: base, withIntermediateDirectories: true)
-        suite = "acp-e2e-\(UUID().uuidString)"
-        defaults = UserDefaults(suiteName: suite)
-        defaults.removePersistentDomain(forName: suite)
+        defaults = makeTestDefaults("acp-e2e")
         manager = makeManager()
     }
 
@@ -57,7 +54,6 @@ final class AcpEndToEndTests: XCTestCase {
         if let repoDir {
             _ = Self.sh(["docker", "exec", Self.container, "rm", "-rf", repoDir], timeout: 30)
         }
-        if let suite { defaults?.removePersistentDomain(forName: suite) }
         // ADMIRAL_ACP_E2E_KEEP=1 keeps the support dir (mirrors, ACP logs) for a look afterwards.
         if let base {
             if Self.env["ADMIRAL_ACP_E2E_KEEP"] == "1" { print("E2E: kept support dir \(base.path)") }

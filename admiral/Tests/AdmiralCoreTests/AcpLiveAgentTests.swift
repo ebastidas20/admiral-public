@@ -19,7 +19,6 @@ import XCTest
 final class AcpLiveAgentTests: XCTestCase {
     private static let env = ProcessInfo.processInfo.environment
     private var base: URL!
-    private var suite: String!
     private var manager: SessionManager!
 
     override func setUp() async throws {
@@ -30,8 +29,7 @@ final class AcpLiveAgentTests: XCTestCase {
         }
         base = FileManager.default.temporaryDirectory.appendingPathComponent("acp-ws-e2e-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: base, withIntermediateDirectories: true)
-        suite = "acp-ws-e2e-\(UUID().uuidString)"
-        let defaults = UserDefaults(suiteName: suite)!
+        let defaults = makeTestDefaults("acp-ws-e2e")
         manager = SessionManager(
             host: FakeTerminalHost(), claudeHome: base, executablePath: "/bin/echo",
             appearanceStore: SessionAppearanceStore(defaults: defaults),
@@ -44,7 +42,6 @@ final class AcpLiveAgentTests: XCTestCase {
 
     override func tearDown() async throws {
         manager?.terminateAll()
-        if let suite { UserDefaults().removePersistentDomain(forName: suite) }
         if let base { try? FileManager.default.removeItem(at: base) }
         try await super.tearDown()
     }

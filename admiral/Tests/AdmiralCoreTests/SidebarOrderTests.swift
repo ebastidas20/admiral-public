@@ -5,17 +5,14 @@ import XCTest
 final class SidebarOrderTests: XCTestCase {
     private var support: URL!
     private var defaults: UserDefaults!
-    private var suite: String!
 
     override func setUp() async throws {
         support = FileManager.default.temporaryDirectory.appendingPathComponent("sidebar-\(UUID().uuidString)")
-        suite = "admiral.tests.sidebar.\(UUID().uuidString)"
-        defaults = UserDefaults(suiteName: suite)
+        defaults = makeTestDefaults("admiral.tests.sidebar")
     }
 
     override func tearDown() async throws {
         try? FileManager.default.removeItem(at: support)
-        defaults.removePersistentDomain(forName: suite)
     }
 
     private func manager() -> SessionManager {

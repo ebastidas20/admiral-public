@@ -208,9 +208,7 @@ final class AcpAgentConfigTests: XCTestCase {
     }
 
     func testDefaultAgentResolvesOnlyWhileTheAgentExists() {
-        let suite = "AcpAgentConfigTests-\(UUID().uuidString)"
-        let defaults = UserDefaults(suiteName: suite)!
-        defer { defaults.removePersistentDomain(forName: suite) }
+        let defaults = makeTestDefaults("AcpAgentConfigTests")
         let store = AcpAgentStore(defaults: defaults)
         XCTAssertNil(store.defaultAgent())
         let agent = AcpAgentConfig.sample
@@ -224,9 +222,7 @@ final class AcpAgentConfigTests: XCTestCase {
     }
 
     func testStoreRoundTripsAndFindsByName() {
-        let suite = "AcpAgentConfigTests-\(UUID().uuidString)"
-        let defaults = UserDefaults(suiteName: suite)!
-        defer { defaults.removePersistentDomain(forName: suite) }
+        let defaults = makeTestDefaults("AcpAgentConfigTests")
         let store = AcpAgentStore(defaults: defaults)
         XCTAssertEqual(store.load(), [])
         var second = AcpAgentConfig.sample

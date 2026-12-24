@@ -14,8 +14,8 @@ final class SetStructuredOutputToolTests: XCTestCase {
         manager = SessionManager(
             host: FakeTerminalHost(), claudeHome: URL(fileURLWithPath: "/tmp/none"),
             executablePath: "/usr/bin/claude",
-            appearanceStore: SessionAppearanceStore(defaults: UserDefaults(suiteName: "admiral-test-\(UUID().uuidString)")!),
-            openSessionsStore: OpenSessionsStore(defaults: UserDefaults(suiteName: "admiral-test-\(UUID().uuidString)")!),
+            appearanceStore: SessionAppearanceStore(defaults: makeTestDefaults()),
+            openSessionsStore: OpenSessionsStore(defaults: makeTestDefaults()),
             supportDir: base
         )
         bridge = BridgeCore(manager: manager)

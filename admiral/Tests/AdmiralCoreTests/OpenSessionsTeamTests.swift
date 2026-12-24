@@ -3,14 +3,14 @@ import XCTest
 
 final class OpenSessionsTeamTests: XCTestCase {
     func testTeamRoundTrips() {
-        let defaults = UserDefaults(suiteName: UUID().uuidString)!
+        let defaults = makeTestDefaults()
         let store = OpenSessionsStore(defaults: defaults)
         store.upsert(OpenSessionRecord(cwd: "/w", sessionID: "s", callsign: "c", teamName: "platform"))
         XCTAssertEqual(store.all().first?.teamName, "platform")
     }
 
     func testLegacyRecordDecodesWithNilTeam() throws {
-        let defaults = UserDefaults(suiteName: UUID().uuidString)!
+        let defaults = makeTestDefaults()
         // Simulate a record persisted before teamName existed.
         let legacy = #"[{"cwd":"/w","sessionID":"s","callsign":"c"}]"#
         defaults.set(Data(legacy.utf8), forKey: "admiral.openSessions.v1")
@@ -18,7 +18,7 @@ final class OpenSessionsTeamTests: XCTestCase {
     }
 
     func testAgentTypeIDRoundTripAndLegacyNil() {
-        let defaults = UserDefaults(suiteName: "admiral-test-\(UUID().uuidString)")!
+        let defaults = makeTestDefaults()
         let store = OpenSessionsStore(defaults: defaults)
         store.upsert(OpenSessionRecord(
             cwd: "/w", sessionID: "s", callsign: "c", agentTypeID: "bash"))

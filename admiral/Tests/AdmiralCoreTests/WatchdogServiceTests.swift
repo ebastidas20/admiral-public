@@ -22,8 +22,7 @@ final class WatchdogServiceTests: XCTestCase {
             .appendingPathComponent("wd-svc-\(UUID().uuidString)")
         manager = SessionManager(host: host, claudeHome: base, executablePath: "/bin/echo",
                                  supportDir: base)
-        defaults = UserDefaults(suiteName: "wd-svc-tests")
-        defaults.removePersistentDomain(forName: "wd-svc-tests")
+        defaults = makeTestDefaults("wd-svc")
         store = WatchdogStateStore(defaults: defaults)
         config = WatchdogConfig(enabled: true)
         notified = []

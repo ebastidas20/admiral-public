@@ -3,7 +3,7 @@ import XCTest
 
 final class LaunchOptionsTests: XCTestCase {
     private func tempDefaults() -> UserDefaults {
-        UserDefaults(suiteName: "admiral-test-\(UUID().uuidString)")!
+        makeTestDefaults()
     }
 
     // MARK: - Command-line composition (exact strings — this IS the launch contract)
@@ -135,7 +135,7 @@ final class LaunchOptionsTests: XCTestCase {
 @MainActor
 final class LaunchOptionsCommissionTests: XCTestCase {
     private func tempDefaults() -> UserDefaults {
-        UserDefaults(suiteName: "admiral-test-\(UUID().uuidString)")!
+        makeTestDefaults()
     }
 
     private func manager(host: FakeTerminalHost, provider: @escaping () -> AgentType,

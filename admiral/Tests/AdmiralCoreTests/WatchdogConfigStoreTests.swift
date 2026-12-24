@@ -3,8 +3,7 @@ import XCTest
 
 final class WatchdogConfigStoreTests: XCTestCase {
     func testDefaultWhenEmptyAndRoundTrip() {
-        let defaults = UserDefaults(suiteName: "wd-config-tests")!
-        defaults.removePersistentDomain(forName: "wd-config-tests")
+        let defaults = makeTestDefaults("wd-config")
         let store = WatchdogConfigStore(defaults: defaults)
         XCTAssertEqual(store.load(), .default)
 

@@ -47,9 +47,7 @@ final class TouchedReposSessionTests: XCTestCase {
         let fm = FileManager.default
         let support = fm.temporaryDirectory.appendingPathComponent("s-\(UUID().uuidString)")
         defer { try? fm.removeItem(at: support) }
-        let suite = "admiral-test-\(UUID().uuidString)"
-        let defaults = UserDefaults(suiteName: suite)!
-        defer { defaults.removePersistentDomain(forName: suite) }
+        let defaults = makeTestDefaults()
         let store = TouchedReposStore(defaults: defaults)
         let sid = "00000000-0000-4000-8000-00000000f1ed"
 

@@ -3,12 +3,10 @@ import XCTest
 
 final class WatchdogStateStoreTests: XCTestCase {
     private var defaults: UserDefaults!
-    private let suite = "wd-store-tests"
 
     override func setUp() {
         super.setUp()
-        defaults = UserDefaults(suiteName: suite)
-        defaults.removePersistentDomain(forName: suite)
+        defaults = makeTestDefaults("wd-store")
     }
 
     func testRoundTripAndRemove() {

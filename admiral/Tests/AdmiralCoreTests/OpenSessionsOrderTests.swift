@@ -5,9 +5,7 @@ import XCTest
 /// must not move it to the end.
 final class OpenSessionsOrderTests: XCTestCase {
     private func store() -> OpenSessionsStore {
-        let suite = "open-order-\(UUID().uuidString)"
-        let defaults = UserDefaults(suiteName: suite)!
-        defaults.removePersistentDomain(forName: suite)
+        let defaults = makeTestDefaults("open-order")
         return OpenSessionsStore(defaults: defaults)
     }
 

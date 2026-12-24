@@ -19,8 +19,8 @@ final class IdleReapPolicyTests: XCTestCase {
         return SessionManager(
             host: host, claudeHome: URL(fileURLWithPath: "/tmp/none"), executablePath: "/usr/bin/claude",
             idleReapThresholdProvider: thresholdProvider,
-            appearanceStore: SessionAppearanceStore(defaults: UserDefaults(suiteName: "admiral-test-\(UUID().uuidString)")!),
-            openSessionsStore: OpenSessionsStore(defaults: UserDefaults(suiteName: "admiral-test-\(UUID().uuidString)")!),
+            appearanceStore: SessionAppearanceStore(defaults: makeTestDefaults()),
+            openSessionsStore: OpenSessionsStore(defaults: makeTestDefaults()),
             supportDir: base
         )
     }

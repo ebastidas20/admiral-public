@@ -381,7 +381,7 @@ final class ClaudeProfilesTests: XCTestCase {
     }
 
     private func tempDefaults() -> UserDefaults {
-        UserDefaults(suiteName: "admiral-test-\(UUID().uuidString)")!
+        makeTestDefaults()
     }
 
     private func temporaryDirectory() -> URL {

@@ -57,7 +57,7 @@ final class ShellQuoteTests: XCTestCase {
 
     // MARK: - commission's launch line
 
-    private func defaults() -> UserDefaults { UserDefaults(suiteName: "admiral-test-\(UUID().uuidString)")! }
+    private func defaults() -> UserDefaults { makeTestDefaults() }
 
     private let claude = AgentType(
         id: "claude_code", displayName: "Claude", executableName: "zsh",

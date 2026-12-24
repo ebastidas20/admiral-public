@@ -3,9 +3,7 @@ import XCTest
 
 final class WindowLayoutTests: XCTestCase {
     func testThePositionDefaultsLeftAndAStoredOneWins() throws {
-        let suite = "windowlayout-\(UUID().uuidString)"
-        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
-        defer { defaults.removePersistentDomain(forName: suite) }
+        let defaults = makeTestDefaults("windowlayout")
         XCTAssertEqual(SidebarPosition.stored(in: defaults), .left)
         defaults.set("right", forKey: SidebarPosition.key)
         XCTAssertEqual(SidebarPosition.stored(in: defaults), .right)

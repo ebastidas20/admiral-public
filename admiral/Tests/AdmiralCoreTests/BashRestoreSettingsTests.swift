@@ -10,7 +10,7 @@ final class BashRestoreSettingsTests: XCTestCase {
     }
 
     func testStoreRoundTrip() {
-        let defaults = UserDefaults(suiteName: "admiral-test-\(UUID().uuidString)")!
+        let defaults = makeTestDefaults()
         let store = BashRestoreSettingsStore(defaults: defaults)
         store.save(BashRestoreSettings(enabled: false, allowlist: ["k9s", "vim"]))
         let loaded = store.load()
@@ -46,7 +46,7 @@ final class BashRestoreCommandTests: XCTestCase {
     }
 
     func testRestoreCommandSurvivesStructuralUpsert() {
-        let defaults = UserDefaults(suiteName: "admiral-test-\(UUID().uuidString)")!
+        let defaults = makeTestDefaults()
         let store = OpenSessionsStore(defaults: defaults)
         store.upsert(OpenSessionRecord(
             cwd: "/tmp", sessionID: "sid", callsign: "K9",

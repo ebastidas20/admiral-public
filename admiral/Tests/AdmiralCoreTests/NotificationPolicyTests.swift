@@ -5,13 +5,10 @@ import XCTest
 /// mapping. Both pure, so they are tested without the app.
 final class NotificationPolicyTests: XCTestCase {
     private var defaults: UserDefaults!
-    private var suite: String!
 
     override func setUp() {
-        suite = "notif-policy-\(UUID().uuidString)"
-        defaults = UserDefaults(suiteName: suite)
+        defaults = makeTestDefaults("notif-policy")
     }
-    override func tearDown() { defaults.removePersistentDomain(forName: suite) }
 
     private func allowed(_ kind: NotificationKind, viewing: Bool = false) -> Bool {
         NotificationPolicy.shouldPost(kind, viewing: viewing, defaults: defaults)

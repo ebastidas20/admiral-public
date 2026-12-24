@@ -27,7 +27,7 @@ final class RenameSyncTests: XCTestCase {
         SessionManager(
             host: FakeTerminalHost(), claudeHome: home, executablePath: "/usr/bin/claude",
             appearanceStore: SessionAppearanceStore(
-                defaults: UserDefaults(suiteName: "admiral-test-\(UUID().uuidString)")!
+                defaults: makeTestDefaults()
             )
         )
     }

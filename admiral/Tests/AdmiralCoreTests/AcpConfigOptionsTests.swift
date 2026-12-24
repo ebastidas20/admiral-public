@@ -127,9 +127,7 @@ final class AcpConfigOptionsTests: XCTestCase {
     // MARK: - Catalog store
 
     func testCatalogRoundTripsPerAgent() {
-        let suite = "acp-catalog-\(UUID().uuidString)"
-        let defaults = UserDefaults(suiteName: suite)!
-        defer { defaults.removePersistentDomain(forName: suite) }
+        let defaults = makeTestDefaults("acp-catalog")
         let store = AcpOptionCatalogStore(defaults: defaults)
         let (a, b) = (UUID(), UUID())
         let options = AcpConfigOption.decodeAll(json(Self.claudeAgentACP))

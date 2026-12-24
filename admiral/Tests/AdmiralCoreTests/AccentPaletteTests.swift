@@ -76,9 +76,7 @@ final class AccentPaletteTests: XCTestCase {
     }
 
     func testTheStoredChoiceWinsAndMissingIsViolet() throws {
-        let suite = "accent-\(UUID().uuidString)"
-        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
-        defer { defaults.removePersistentDomain(forName: suite) }
+        let defaults = makeTestDefaults("accent")
         XCTAssertEqual(AccentChoice.stored(in: defaults), .violet)
         defaults.set("teal", forKey: AccentChoice.key)
         XCTAssertEqual(AccentChoice.stored(in: defaults), .teal)

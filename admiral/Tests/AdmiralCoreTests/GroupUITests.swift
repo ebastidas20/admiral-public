@@ -149,9 +149,7 @@ final class GroupUITests: XCTestCase {
     }
 
     func testSeenCursorPersistsAndNeverMovesBack() {
-        let suite = "admiral.tests.groupseen.\(UUID().uuidString)"
-        let defaults = UserDefaults(suiteName: suite)!
-        defer { defaults.removePersistentDomain(forName: suite) }
+        let defaults = makeTestDefaults("admiral.tests.groupseen")
         let g = UUID()
         let cursor = GroupSeenCursor(defaults: defaults)
         XCTAssertEqual(cursor.seen(g), 0)
