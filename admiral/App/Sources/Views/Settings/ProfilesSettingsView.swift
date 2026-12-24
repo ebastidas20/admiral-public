@@ -538,7 +538,7 @@ struct NewProfileSheet: View {
                 Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
                 Button("Create & Log In", action: submit)
                     .keyboardShortcut(.defaultAction)
-                    .buttonStyle(.borderedProminent)
+                    .buttonStyle(.accentProminent)
                     .disabled(slug.isEmpty || problem != nil)
                     .accessibilityIdentifier("profile-create")
             }

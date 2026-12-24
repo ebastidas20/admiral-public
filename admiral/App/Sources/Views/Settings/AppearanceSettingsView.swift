@@ -31,6 +31,12 @@ struct AppearanceSettingsView: View {
                     .frame(maxWidth: 200)
                     .accessibilityIdentifier("settings-sidebar-position")
                 }
+                SettingsCard("Chat width",
+                             "Off: the conversation and the composer sit in a centered 760 pt column. "
+                                + "On: they span the whole pane. Group chats keep the column.") {
+                    Toggle("Use the full window width", isOn: $model.chatFullWidth)
+                        .accessibilityIdentifier("settings-chat-full-width")
+                }
                 SettingsCard("Accent color",
                              "Links, the send button, selected options and highlights. A colour is made "
                                 + "darker or lighter where needed so text in it stays readable.") {

@@ -18,12 +18,6 @@ struct ChatSettingsView: View {
                     Toggle("Show tool calls in the conversation", isOn: $model.showToolCallsInChat)
                         .accessibilityIdentifier("settings-chat-show-tools")
                 }
-                SettingsCard("Layout",
-                             "Off: the conversation and the composer sit in a centered 760 pt column. "
-                                + "On: they span the whole pane. Group chats keep the column.") {
-                    Toggle("Use the full window width", isOn: $model.chatFullWidth)
-                        .accessibilityIdentifier("settings-chat-full-width")
-                }
                 SettingsCard("Usage",
                              "Context is how much of the conversation\u{2019}s window is in use, in tokens. "
                                 + "The weekly limit is separate: it shows as the pills at the status "

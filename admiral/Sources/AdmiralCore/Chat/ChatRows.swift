@@ -34,13 +34,6 @@ public enum ChatRows {
         defaults.object(forKey: showToolCallsKey) as? Bool ?? true
     }
 
-    public static let fullWidthKey = "admiral.chat.fullWidth"
-
-    /// Settings → Chat "Use the full window width": a stored value wins; a missing key is off.
-    public static func fullWidth(in defaults: UserDefaults) -> Bool {
-        defaults.object(forKey: fullWidthKey) as? Bool ?? false
-    }
-
     public static func build(_ items: [ChatItem], showActivity: Bool, dayBreaks: Set<Int> = [],
                              turnTokens: ChatUsageSettings.TurnTokensMode = .collapsed) -> [ChatRow] {
         let items = turnTokens == .off ? items.filter { if case .usage = $0 { false } else { true } } : items

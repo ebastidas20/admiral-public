@@ -55,10 +55,11 @@ struct RootView: View {
             // Header is the real window titlebar (full width, on top); the panes sit below it
             // (HHHH / LRRR, or RRRL with the sidebar on the right).
             HStack(spacing: 0) {
+                // Activity renders for a tab only.
                 let panes = model.windowLayout.panes(
+                    footprint: model.showTouchedReposPanel,
                     activity: model.showActivityPanel && model.selectedGroup == nil
-                        && model.sessions.selectedSession != nil,
-                    footprint: model.showTouchedReposPanel)
+                        && model.sessions.selectedSession != nil)
                 ForEach(Array(panes.enumerated()), id: \.element) { index, pane in
                     if index > 0 { FadingTopDivider() }
                     paneView(pane)

@@ -26,9 +26,9 @@ public struct WindowLayout: Equatable, Sendable {
         sidebarSide = position == .left ? .left : .right
     }
 
-    /// Left to right. The side panels sit opposite the sidebar, Activity beside the detail and
-    /// Footprint at the outer edge; a hidden one is left out.
-    public func panes(activity: Bool, footprint: Bool) -> [Pane] {
+    /// Left to right. Footprint sits opposite the sidebar, at the outer edge, and Activity between
+    /// it and the detail; a hidden pane is left out.
+    public func panes(footprint: Bool, activity: Bool = false) -> [Pane] {
         var leftToRight: [Pane] = [.sidebar, .detail]
         if activity { leftToRight.append(.activity) }
         if footprint { leftToRight.append(.footprint) }

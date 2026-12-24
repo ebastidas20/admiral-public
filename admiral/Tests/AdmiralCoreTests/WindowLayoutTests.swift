@@ -14,16 +14,22 @@ final class WindowLayoutTests: XCTestCase {
     }
 
     func testLeftIsTodaysOrder() {
-        XCTAssertEqual(WindowLayout(.left).panes(activity: true, footprint: true),
-                       [.sidebar, .detail, .activity, .footprint])
+        XCTAssertEqual(WindowLayout(.left).panes(footprint: true), [.sidebar, .detail, .footprint])
+        XCTAssertEqual(WindowLayout(.left).panes(footprint: false), [.sidebar, .detail])
     }
 
-    /// Right mirrors it: Footprint and Activity on the left, Activity still beside the detail.
+    /// Right mirrors it: Footprint on the left.
     func testRightMirrorsTheWindow() {
-        XCTAssertEqual(WindowLayout(.right).panes(activity: true, footprint: true),
-                       [.footprint, .activity, .detail, .sidebar])
-        XCTAssertEqual(WindowLayout(.right).panes(activity: false, footprint: true), [.footprint, .detail, .sidebar])
-        XCTAssertEqual(WindowLayout(.right).panes(activity: false, footprint: false), [.detail, .sidebar])
+        XCTAssertEqual(WindowLayout(.right).panes(footprint: true), [.footprint, .detail, .sidebar])
+        XCTAssertEqual(WindowLayout(.right).panes(footprint: false), [.detail, .sidebar])
+    }
+
+    /// Activity sits between the detail and Footprint, on Footprint's side, in both positions.
+    func testActivitySitsBesideTheDetailOnFootprintsSide() {
+        XCTAssertEqual(WindowLayout(.left).panes(footprint: true, activity: true),
+                       [.sidebar, .detail, .activity, .footprint])
+        XCTAssertEqual(WindowLayout(.right).panes(footprint: false, activity: true), [.activity, .detail, .sidebar])
+        XCTAssertEqual(WindowLayout(.right).side(of: .activity), .left)
     }
 
     /// The toolbar's ends toggle the panes at the window's ends.
@@ -38,7 +44,6 @@ final class WindowLayoutTests: XCTestCase {
         let right = WindowLayout(.right)
         XCTAssertEqual(right.side(of: .sidebar), .right)
         XCTAssertEqual(right.side(of: .footprint), .left)
-        XCTAssertEqual(right.side(of: .activity), .left)
         XCTAssertEqual(WindowLayout(.left).side(of: .footprint), .right)
     }
 }

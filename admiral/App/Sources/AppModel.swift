@@ -213,10 +213,6 @@ final class AppModel: ObservableObject {
     @Published var showToolCallsInChat = true {
         didSet { chatDefaults.set(showToolCallsInChat, forKey: ChatRows.showToolCallsKey) }
     }
-    /// Settings → Chat: the Chat column spans the pane instead of the 760 pt reading column.
-    @Published var chatFullWidth = false {
-        didSet { chatDefaults.set(chatFullWidth, forKey: ChatRows.fullWidthKey) }
-    }
     /// Settings → Chat "Usage" (`ChatUsageSettings`).
     @Published var showContextReadout = true {
         didSet { chatDefaults.set(showContextReadout, forKey: ChatUsageSettings.contextReadoutKey) }
@@ -259,7 +255,6 @@ final class AppModel: ObservableObject {
     func contextChip(for session: AgentSession) -> ContextUsage.Display? {
         showContextReadout ? contextDisplay(for: session) : nil
     }
-
     private let chatDefaults: UserDefaults
     private var touchedPRFetch: [String: Date] = [:]   // repoRoot → last fetch
     private var touchedPRBranch: [String: String] = [:]  // repoRoot → branch-set signature last fetched for
@@ -329,6 +324,10 @@ final class AppModel: ObservableObject {
         return cachedAccentStyle
     }
     var windowLayout: WindowLayout { WindowLayout(sidebarPosition) }
+    /// Settings → Appearance: the Chat column spans the pane instead of the 760 pt reading column.
+    @Published var chatFullWidth = false {
+        didSet { appearanceDefaults.set(chatFullWidth, forKey: ChatFullWidth.key) }
+    }
     private let appearanceDefaults: UserDefaults
     lazy var commandHold = CommandHoldMonitor { [weak self] showing in self?.showsItemNumbers = showing }
     /// Appearance: follow system / light / dark. Persisted.
@@ -945,9 +944,9 @@ final class AppModel: ObservableObject {
         self.probeFullScreen = argValue("-probeFullScreen")
         self.probeGroupsUI = argValue("-probeGroupsUI")
         self.probeAgentsUI = argValue("-probeAgentsUI")
-        self.probeProfilesUI = argValue("-probeProfilesUI")
-        self.probeChromeUI = argValue("-probeChromeUI")
         self.probeRunsUI = argValue("-probeRunsUI")
+        self.probeChromeUI = argValue("-probeChromeUI")
+        self.probeProfilesUI = argValue("-probeProfilesUI")
         self.probeChatSelection = argValue("-probeChatSelection")
         let testHome = argValue("-uiTestClaudeHome").map { URL(fileURLWithPath: $0) }
         // Isolation profile: `ADMIRAL_PROFILE` env (primary — a dev instance is launched by
@@ -966,16 +965,16 @@ final class AppModel: ObservableObject {
         let storeDefaults: UserDefaults = self.profile
             .flatMap { UserDefaults(suiteName: "com.pedro.admiral.\($0)") } ?? .standard
         self.chatDefaults = storeDefaults
-        // Initial value, not an assignment: the didSet would store the default for a user who never chose.
-        _showToolCallsInChat = Published(initialValue: ChatRows.showToolCalls(in: storeDefaults))
-        _chatFullWidth = Published(initialValue: ChatRows.fullWidth(in: storeDefaults))
         _showContextReadout = Published(initialValue: ChatUsageSettings.contextReadout(in: storeDefaults))
         _showCompactWarning = Published(initialValue: ChatUsageSettings.compactWarning(in: storeDefaults))
         _compactWarnPercent = Published(initialValue: ChatUsageSettings.compactWarnPercent(in: storeDefaults))
         _turnTokensMode = Published(initialValue: ChatUsageSettings.turnTokens(in: storeDefaults))
         self.appearanceDefaults = storeDefaults
+        // Initial values, not assignments: the didSet would store the default for a user who never chose.
+        _showToolCallsInChat = Published(initialValue: ChatRows.showToolCalls(in: storeDefaults))
         _sidebarPosition = Published(initialValue: SidebarPosition.stored(in: storeDefaults))
         _accentChoice = Published(initialValue: AccentChoice.stored(in: storeDefaults))
+        _chatFullWidth = Published(initialValue: ChatFullWidth.stored(in: storeDefaults))
         let launchStore = LaunchOptionsStore(defaults: storeDefaults)
         self.launchOptionsStore = launchStore
         let bashRestoreStore = BashRestoreSettingsStore(defaults: storeDefaults)

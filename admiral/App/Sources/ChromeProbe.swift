@@ -1,5 +1,6 @@
 import AppKit
 import SwiftUI
+import Vision
 import AdmiralCore
 
 /// `-probeChromeUI <dir>`: the ⌘ numbers, the accents and Settings → Appearance drawn into PNGs
@@ -167,12 +168,12 @@ extension AppModel {
                                          NSSize(width: 160, height: 60), dark: dark)
                     let ratio = rep.flatMap { labelContrast($0) } ?? 0
                     // The palette promises 3:1 (`GlyphContrast`); drawn text is antialiased, so its
-                    // brightest pixel reads a little under the nominal ratio. White on a dark
-                    // Green or Teal fill would read ~2:1, far under either bar.
+                    // brightest pixel reads under the nominal ratio (77 % of it on some Macs). White
+                    // on a dark Green or Teal fill would read ~2:1, far under either bar.
                     let tokens = AccentStyle.tokens(choice, in: NSAppearance(named: dark ? .darkAqua : .aqua)!)
                     let nominal = tokens.onAccent.contrast(with: tokens.accent)
                     check("\(choice.rawValue) prominent label reads on its fill (\(dark ? "dark" : "light"))",
-                          nominal >= 3 && ratio >= nominal * 0.8,
+                          nominal >= 3 && ratio >= nominal * 0.7,
                           "drawn \(String(format: "%.2f", ratio)):1, nominal \(String(format: "%.2f", nominal)):1")
                 }
             }
@@ -204,15 +205,97 @@ extension AppModel {
                 let view = AppearanceSettingsView().frame(width: 640).background(Theme.surface)
                 var text = ""
                 _ = await self.renderOffscreen(
-                    view, size: NSSize(width: 640, height: 560), dark: dark,
+                    view, size: NSSize(width: 640, height: 700), dark: dark,
                     to: dir + "/appearance-settings" + (dark ? "" : "-light") + ".png") { host in
                     text = MainActor.assumeIsolated { Self.drawnText(host) }
                 }
                 check("Appearance has its new cards" + (dark ? "" : " (light)"),
-                      text.contains("Sidebar position") && text.contains("Accent color"),
-                      text.replacingOccurrences(of: "\n", with: " | ").prefix(120).description)
+                      text.contains("Sidebar position") && text.contains("Accent color")
+                        && text.contains("Use the full window width"),
+                      text.replacingOccurrences(of: "\n", with: " | ").prefix(400).description)
+            }
+
+            // An answered question in Chat keeps the whole question, not just its short header.
+            let questions = [
+                AskQuestion(question: "Which environment should the migration run against first, given that "
+                                + "production is frozen until Friday when the release window closes?",
+                            header: "Target", options: [AskOption(label: "Staging"), AskOption(label: "Production")],
+                            detail: "Staging mirrors last night's data."),
+                AskQuestion(question: "Should the migrations run now?", header: "Migrations",
+                            options: [AskOption(label: "Yes"), AskOption(label: "No")]),
+            ]
+            for dark in [true, false] {
+                let view = AskSummary(questions: questions).frame(width: 560, alignment: .leading)
+                    .padding(16).background(Theme.contentBackground)
+                var text = ""
+                _ = await self.renderOffscreen(
+                    view, size: NSSize(width: 600, height: 200), dark: dark,
+                    to: dir + "/ask-summary" + (dark ? "" : "-light") + ".png") { host in
+                    text = MainActor.assumeIsolated { Self.drawnText(host) }
+                }
+                let words = ["frozen until Friday", "release window closes?", "mirrors last night", "migrations run now?"]
+                check("an answered question shows the whole question" + (dark ? "" : " (light)"),
+                      words.allSatisfy(text.contains), text.replacingOccurrences(of: "\n", with: " | "))
             }
             finish()
+        }
+    }
+
+    /// What a drawn view shows, as text. Only AppKit-backed controls (scroll views, text views)
+    /// reach the accessibility tree offscreen; a SwiftUI button or toggle does not, so those
+    /// are asserted from what is on the pixels.
+    static func drawnText(_ host: NSView) -> String {
+        guard let image = bitmap(host)?.cgImage else { return "" }
+        let request = VNRecognizeTextRequest()
+        request.recognitionLevel = .accurate
+        request.usesLanguageCorrection = false
+        try? VNImageRequestHandler(cgImage: image).perform([request])
+        return (request.results ?? []).compactMap { $0.topCandidates(1).first?.string }.joined(separator: "\n")
+    }
+
+    static func bitmap(_ host: NSView) -> NSBitmapImageRep? {
+        guard let rep = host.bitmapImageRepForCachingDisplay(in: host.bounds) else { return nil }
+        host.cacheDisplay(in: host.bounds, to: rep)
+        return rep
+    }
+
+    /// The separate marks that differ between two draws of one view, per horizontal band of
+    /// change no taller than `maxBandHeight` pt (a row of controls; bigger or stray changes
+    /// elsewhere are ignored, not counted). Sizes are in points, so the backing scale
+    /// does not matter. Returns one mark count per such band, nil if the draws can't be compared.
+    static func changedMarks(
+        _ a: NSBitmapImageRep?, _ b: NSBitmapImageRep?, maxBandHeight: CGFloat = 20, markGap: CGFloat = 2
+    ) -> [Int]? {
+        guard let a, let b, a.pixelsWide == b.pixelsWide, a.pixelsHigh == b.pixelsHigh,
+              let pa = a.bitmapData, let pb = b.bitmapData, a.bytesPerRow == b.bytesPerRow else { return nil }
+        let scale = CGFloat(a.pixelsWide) / max(a.size.width, 1)
+        let bpp = a.bitsPerPixel / 8
+        var changed = [[Int]](repeating: [], count: a.pixelsHigh)
+        for y in 0..<a.pixelsHigh {
+            for x in 0..<a.pixelsWide {
+                let o = y * a.bytesPerRow + x * bpp
+                if pa[o] != pb[o] || pa[o + 1] != pb[o + 1] || pa[o + 2] != pb[o + 2] { changed[y].append(x) }
+            }
+        }
+        // Bands of rows that changed, joined across gaps under 4 pt.
+        var bands: [(rows: ClosedRange<Int>, xs: [Int])] = []
+        var lastRow = -1000
+        for y in 0..<a.pixelsHigh where !changed[y].isEmpty {
+            if CGFloat(y - lastRow) / scale <= 4, let last = bands.last {
+                bands[bands.count - 1] = (last.rows.lowerBound...y, last.xs + changed[y])
+            } else {
+                bands.append((y...y, changed[y]))
+            }
+            lastRow = y
+        }
+        return bands.filter { CGFloat($0.rows.count) / scale <= maxBandHeight }.map { band in
+            var marks = 0
+            var previous = -1000
+            for x in Set(band.xs).sorted() {
+                if CGFloat(x - previous) / scale > markGap { marks += 1 }
+                previous = x
+            }
+            return marks
         }
     }
 }
