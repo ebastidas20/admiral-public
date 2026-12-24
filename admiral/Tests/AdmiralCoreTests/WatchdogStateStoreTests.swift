@@ -27,6 +27,18 @@ final class WatchdogStateStoreTests: XCTestCase {
         XCTAssertNil(store.state(forSession: "sid1"))
     }
 
+    /// The sidebar asks for every tab's state on every redraw: the store decodes its defaults once
+    /// and answers from memory after, writes included.
+    func testReadsComeFromMemoryAfterTheFirst() {
+        let store = WatchdogStateStore(defaults: defaults)
+        var s = WatchdogState()
+        s.phase = .armed
+        store.set(s, forSession: "sid1")
+        for _ in 0..<50 { _ = store.state(forSession: "sid1"); _ = store.state(forSession: "other") }
+        XCTAssertEqual(store.decodes, 1, "decoded once, for the first write")
+        XCTAssertEqual(store.state(forSession: "sid1"), s)
+    }
+
     func testSessionsAreIndependent() {
         let store = WatchdogStateStore(defaults: defaults)
         store.set(WatchdogState(phase: .armed), forSession: "a")

@@ -35,6 +35,7 @@ struct DetailView: View {
                     usage: model.usageReading(for: session),
                     context: model.contextChip(for: session)
                 )
+                .equatable()
             }
             .paneBackground(Theme.contentBackground)
         } else {

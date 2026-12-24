@@ -54,7 +54,9 @@ enum Theme {
     static let failureRed = adaptive(light: 0xD93B3B, dark: 0xF26B6B)
 
     static let userAvatar = adaptive(light: 0x2F6BFF, dark: 0x5B8CFF)
-    static let busyAmber = adaptive(light: 0xE8912D, dark: 0xF2A93B)
+    static let busyAmber = Color(nsColor: busyAmberNS)
+    /// `busyAmber` for AppKit and Core Animation (`PulseDot`).
+    static let busyAmberNS = adaptiveNS(light: 0xE8912D, dark: 0xF2A93B)
     /// `busyAmber` for text: darkened in light mode to reach 4.5:1 on a chip (the light amber is ~2.4:1).
     static let busyAmberText = adaptive(light: 0x9A5200, dark: 0xF2A93B)
     /// A stale reading's text and ring (a stopped tab's context chip): dimmer than `secondaryText`,

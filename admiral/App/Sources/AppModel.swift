@@ -900,6 +900,9 @@ final class AppModel: ObservableObject {
     /// `-probeChatSelection <dir>`: an agent reply's paragraph, list, code and table text
     /// drag-selected in the real window, and still selected after refreshes (see `SelectionProbe.swift`).
     private let probeChatSelection: String?
+    /// `-probeChatScroll <dir>`: frame pacing while the Chat view scrolls a fixture transcript,
+    /// idle and with busy tabs (see `ChatScrollProbe.swift`).
+    private let probeChatScroll: String?
     private var timer: Timer?
     /// Optional isolation profile (from `ADMIRAL_PROFILE` / `-admiralProfile`). When set, the
     /// tab list and per-tab data (open-sessions restore, appearance, footprint) live in a
@@ -957,6 +960,7 @@ final class AppModel: ObservableObject {
         self.probeChromeUI = argValue("-probeChromeUI")
         self.probeProfilesUI = argValue("-probeProfilesUI")
         self.probeChatSelection = argValue("-probeChatSelection")
+        self.probeChatScroll = argValue("-probeChatScroll")
         let testHome = argValue("-uiTestClaudeHome").map { URL(fileURLWithPath: $0) }
         // Isolation profile: `ADMIRAL_PROFILE` env (primary — a dev instance is launched by
         // direct-exec with the var set) or `-admiralProfile <slug>`. When set, the tab stores
@@ -1637,6 +1641,11 @@ final class AppModel: ObservableObject {
             runChatSelectionProbe(dir: dir)
             return
         }
+        // Chat scroll probe: same place — fixture ACP tabs, no agent, no restore.
+        if let dir = probeChatScroll {
+            runChatScrollProbe(dir: dir)
+            return
+        }
 
         // UI-test seed: resolve a transcript through the real pid→session-file→encoded-cwd
         // chain (proves underscore-cwd resolution + render through the UI).
@@ -2097,12 +2106,12 @@ final class AppModel: ObservableObject {
 
     /// What a click on a chat link does, for the tab's Chat and an expanded message alike: a
     /// file opens through `openChatFile`, a web link goes to the system, anything else is dropped.
-    var chatOpenURL: OpenURLAction {
-        OpenURLAction { [weak self] url in
-            guard url.isFileURL else { return TerminalLink.isWebURL(url) ? .systemAction : .discarded }
-            self?.openChatFile(url)
-            return .handled
-        }
+    /// Made once: handed to the Chat view's environment on every evaluation of its body, a fresh
+    /// action each time changed the environment under every message.
+    lazy var chatOpenURL = OpenURLAction { [weak self] url in
+        guard url.isFileURL else { return TerminalLink.isWebURL(url) ? .systemAction : .discarded }
+        self?.openChatFile(url)
+        return .handled
     }
 
     /// A file path clicked in the chat. `#L52` (the line the message named) is honoured by
