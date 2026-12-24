@@ -29,6 +29,12 @@ final class SessionManagerAcpTests: XCTestCase {
         var calls: [[String]] { lock.withLock { _calls } }
         let ghAuthed: Bool
         let defaultTimeout: TimeInterval = 5
+        /// What every folder's `HEAD` says.
+        var branch: String {
+            get { lock.withLock { _branch } }
+            set { lock.withLock { _branch = newValue } }
+        }
+        private var _branch = "feature-x"
 
         /// What `git ls-files` prints; nil = it fails (not a repo).
         var lsFiles: String? {
@@ -48,6 +54,11 @@ final class SessionManagerAcpTests: XCTestCase {
             if argv == ["gh", "auth", "status"] { return (ghAuthed ? 0 : 1, "") }
             if argv.contains("--version") { return (0, "") }
             if argv.contains("symbolic-ref") { return (0, "feature-x\n") }
+            // `Git.heads`: one `sh` loop over every folder after "sh".
+            if argv.first == "sh", argv.count > 2, argv[2].contains("symbolic-ref") {
+                let folders = argv.dropFirst(4)
+                return (0, folders.map { "\(branch)\u{1F}\($0)/.git\u{1E}" }.joined())
+            }
             return (1, "")
         }
     }
@@ -754,10 +765,67 @@ final class SessionManagerAcpTests: XCTestCase {
     func testBranchRefreshRunsThroughTheTabsExecRunner() async {
         let s = await readyTab()
         await until("probes") { session(s.id)?.acpCapabilities?.git == true }
-        XCTAssertEqual(manager.gitAccess(for: try! XCTUnwrap(session(s.id)))?.interval, 5)
+        XCTAssertEqual(manager.gitAccess(for: try! XCTUnwrap(session(s.id)))?.watchesHead, false)
         manager.refreshGitBranch(for: s.id)
         await until("branch") { session(s.id)?.gitBranch == "feature-x" }
-        XCTAssertTrue(execRunner?.calls.contains(["git", "-C", agentCwd, "symbolic-ref", "--short", "HEAD"]) ?? false)
+        let reads = execRunner?.calls.filter { $0.first == "sh" } ?? []
+        XCTAssertEqual(reads.count, 1)
+        XCTAssertEqual(reads.first?.last, agentCwd, "\(reads)")
+    }
+
+    /// The cwd and every footprint repo go in ONE exec, not one each.
+    func testBranchReadsEveryFolderInOneExec() async {
+        let s = await readyTab()
+        await until("probes") { session(s.id)?.acpCapabilities?.git == true }
+        manager.update(s.id) {
+            $0.touchedRepos = [TouchedRepo(root: "/repo/a", branches: [], filesWritten: 1, insideSessionRoot: false),
+                               TouchedRepo(root: "/repo/b", branches: [], filesWritten: 1, insideSessionRoot: false)]
+        }
+        manager.refreshGitBranch(for: s.id)
+        await until("branches") { session(s.id)?.touchedRepos.allSatisfy { $0.branches == ["feature-x"] } == true }
+        let reads = execRunner?.calls.filter { $0.first == "sh" } ?? []
+        XCTAssertEqual(reads.count, 1)
+        XCTAssertEqual(Array(reads.first?.suffix(3) ?? []), [agentCwd, "/repo/a", "/repo/b"])
+    }
+
+    /// An Elsewhere tab reads its branch every 30 s, not every 5: a minute of ticks is two execs.
+    /// A git command that ends in the tab, and a selection, read it at once.
+    func testBranchPollIsSlowButAGitCommandOrASelectionReadsAtOnce() async {
+        let s = await readyTab()
+        await until("probes") { session(s.id)?.acpCapabilities?.git == true }
+        let start = Date()
+        func reads() -> Int { execRunner?.calls.filter { $0.first == "sh" }.count ?? 0 }
+        for second in 0..<60 {
+            manager.refreshGitBranch(for: s.id, now: start.addingTimeInterval(TimeInterval(second)))
+            await until("idle") { !manager.isRefreshingBranch(s.id) }
+        }
+        XCTAssertEqual(reads(), 2, "was 12 a minute at the old 5 s throttle")
+
+        execRunner?.branch = "release"
+        let checkout: JSONValue = .object(["command": .string("git checkout release")])
+        manager.acpUpdate(s.id, .toolCall(id: "c1", title: "Run", kind: "execute", status: "pending",
+                                          rawInput: nil, locations: []))
+        manager.acpUpdate(s.id, .toolCallUpdate(id: "c1", status: "in_progress", content: nil, locations: [],
+                                                rawInput: checkout))
+        manager.refreshGitBranch(for: s.id, now: start.addingTimeInterval(61))
+        XCTAssertEqual(reads(), 2, "not while the command still runs")
+        manager.acpUpdate(s.id, .toolCallUpdate(id: "c1", status: "completed", content: nil, locations: []))
+        manager.refreshGitBranch(for: s.id, now: start.addingTimeInterval(61))
+        await until("checked out") { session(s.id)?.gitBranch == "release" }
+        XCTAssertEqual(reads(), 3)
+
+        // A command with no git in it asks for nothing.
+        manager.acpUpdate(s.id, .toolCall(id: "c2", title: "Run", kind: "execute", status: "completed",
+                                          rawInput: .object(["command": .string("swift test")]), locations: []))
+        await until("idle") { !manager.isRefreshingBranch(s.id) }
+        manager.refreshGitBranch(for: s.id, now: start.addingTimeInterval(62))
+        XCTAssertEqual(reads(), 3)
+
+        manager.selectedID = nil
+        manager.selectedID = s.id
+        manager.refreshGitBranch(for: s.id, now: start.addingTimeInterval(63))
+        await until("idle") { !manager.isRefreshingBranch(s.id) }
+        XCTAssertEqual(reads(), 4)
     }
 
     func testNoExecLeavesRecordUnprobedAndBranchAlone() async {
@@ -774,9 +842,9 @@ final class SessionManagerAcpTests: XCTestCase {
         XCTAssertNil(session(s.id)?.gitBranch, "the Mac's git must never answer for the agent's cwd")
     }
 
-    func testPtyTabKeepsLocalGitOnTheTwoSecondThrottle() {
+    func testPtyTabReadsLocalGitAndWatchesHead() {
         let s = AgentSession(callsign: "x", cwd: "/tmp")
-        XCTAssertEqual(manager.gitAccess(for: s)?.interval, 2)
+        XCTAssertEqual(manager.gitAccess(for: s)?.watchesHead, true)
         XCTAssertTrue(manager.gitAccess(for: s)?.runner is LocalCommandRunner)
     }
 

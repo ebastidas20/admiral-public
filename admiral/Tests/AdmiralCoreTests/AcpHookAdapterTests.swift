@@ -21,6 +21,7 @@ final class AcpHookAdapterTests: XCTestCase {
 
         func run(_ argv: [String], cwd: String?, timeout: TimeInterval) -> (code: Int32, stdout: String)? {
             lock.withLock { _calls.append(argv) }
+            if argv.contains("--symbolic-full-name") { return (0, "/workspace/repo\nrefs/heads/main\n") }
             if argv.contains("rev-parse") { return (0, "/workspace/repo\n") }
             if argv.contains("symbolic-ref") { return (0, "main\n") }
             return (1, "")
@@ -123,12 +124,26 @@ final class AcpHookAdapterTests: XCTestCase {
         XCTAssertEqual(repos.first?.branches, ["main"])
         XCTAssertEqual(repos.first?.filesWritten, 1)
         XCTAssertEqual(repos.first?.insideSessionRoot, true)
-        XCTAssertTrue(runner.calls.contains(["git", "-C", "/workspace/repo/Sources", "rev-parse", "--show-toplevel"]),
-                      "\(runner.calls)")
+        XCTAssertTrue(runner.calls.contains(["git", "-C", "/workspace/repo/Sources", "rev-parse", "--show-toplevel",
+                                             "--symbolic-full-name", "HEAD"]), "\(runner.calls)")
         // A later update for the same call records nothing more.
         await a.onToolCall(.toolCallUpdate(id: "t1", status: "completed", content: nil,
                                            locations: ["/workspace/repo/Sources/a.swift"]))
         XCTAssertEqual(TouchedReposReader.read(base: base, token: token).first?.filesWritten, 1)
+    }
+
+    /// Each git ask may be a `docker exec`: a write costs one call (the file's root and branch
+    /// together); the session folder's root is asked once per tab, not once per write.
+    func testEditsAskTheSessionRootOnceAndOneCallPerWrite() async {
+        let runner = FakeRunner()
+        let a = adapter(runner: runner)
+        for (n, file) in ["a.swift", "b.swift", "c.swift"].enumerated() {
+            await a.onToolCall(.toolCall(id: "e\(n)", title: "Edit", kind: "edit", status: "completed",
+                                         rawInput: nil, locations: ["/workspace/repo/Sources/\(file)"]))
+        }
+        XCTAssertEqual(TouchedReposReader.read(base: base, token: token).first?.filesWritten, 3)
+        XCTAssertEqual(runner.calls.count, 4, "3 writes + 1 session-root ask: \(runner.calls)")
+        XCTAssertEqual(runner.calls.filter { $0 == ["git", "-C", "/workspace/repo", "rev-parse", "--show-toplevel"] }.count, 1)
     }
 
     /// The update can land first (the controller hands each to its own Task) — the call is

@@ -24,6 +24,8 @@ public struct AcpHookAdapter: AcpTurnHooks {
     private let runner: CommandRunner?
     private let transcriptPath: String?
     private let edits = EditTracker()
+    /// This tab's repo roots by folder — each git ask may be a `docker exec`.
+    private let roots = GitRootCache()
 
     public init(base: URL, token: String, sessionID: String, cwd: String, runner: CommandRunner?,
                 transcriptPath: String? = nil) {
@@ -68,12 +70,13 @@ public struct AcpHookAdapter: AcpTurnHooks {
         }
         guard !paths.isEmpty else { return }
         let payloads = paths.map { payload("PostToolUse", ["tool_name": "Edit", "tool_input": ["file_path": $0]]) }
-        let (base, token) = (base, token)
+        let (base, token, roots) = (base, token, roots)
         // git may be a `docker exec` away: run it off the cooperative pool.
         await withCheckedContinuation { (done: CheckedContinuation<Void, Never>) in
             DispatchQueue.global(qos: .utility).async {
                 // The PostToolUse arm itself, with the runner the dispatcher has no slot for.
-                for p in payloads { PostToolUseHandler.handle(payload: p, base: base, token: token, runner: runner) }
+                for p in payloads { PostToolUseHandler.handle(
+                    payload: p, base: base, token: token, runner: runner, roots: roots) }
                 done.resume()
             }
         }

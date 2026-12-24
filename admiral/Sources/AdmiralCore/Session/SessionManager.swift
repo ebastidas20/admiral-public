@@ -12,6 +12,7 @@ public final class SessionManager: ObservableObject {
     @Published public var selectedID: UUID? {
         didSet {
             guard let id = selectedID else { return }
+            if id != oldValue { askBranchRefresh(id) }
             update(id) {
                 if $0.hasUnseenWork { $0.hasUnseenWork = false }
                 if $0.needsAttention { $0.needsAttention = false }
@@ -81,6 +82,12 @@ public final class SessionManager: ObservableObject {
     private var touchedRefreshingIDs: Set<UUID> = []
     private var branchRefreshingIDs: Set<UUID> = []
     private var lastBranchRefresh: [UUID: Date] = [:]
+    /// Tabs whose branch is read on the next `refreshGitBranch` regardless of the poll.
+    private var branchRefreshAsked: Set<UUID> = []
+    /// The `HEAD` files a local tab's last branch read found, as they were then.
+    private var headStamps: [UUID: [FileStamp]] = [:]
+    /// ACP tool calls running a git (or gh) command, per tab: the branch is re-read once one ends.
+    var acpGitCalls: [UUID: Set<String>] = [:]
     /// Sessions whose footprint has been seeded from their existing transcript (one-time).
     private var backfilledIDs: Set<UUID> = []
     private let host: TerminalHost
@@ -752,6 +759,7 @@ public final class SessionManager: ObservableObject {
         chatAnchors[id] = nil
         if let path = session.transcriptPath { transcriptLineCounts[path] = nil }
         claudePIDResolved.remove(id)
+        forgetBranchState(id)
         sessions.removeAll { $0.id == id }
         // Follow the deleted tab to its neighbor — the next one (which has shifted into the
         // freed slot), or the previous when it was the last — instead of jumping to the top.
@@ -1605,26 +1613,43 @@ public final class SessionManager: ObservableObject {
     /// footprint. The branch set at commission (and the branch stored per footprint repo) goes
     /// stale the moment a checkout happens — which it does to raise a PR — leaving PR lookups
     /// querying the wrong head, so a freshly-opened PR never surfaces. Refresh them all and
-    /// persist when anything changed. Off-main, throttled (`gitAccess`), one refresh in flight
-    /// per session, and a no-op when nothing changed — or when the tab has no git to ask.
-    public func refreshGitBranch(for id: UUID) {
+    /// persist when anything changed. Off-main, one refresh in flight per session, and a no-op
+    /// when nothing changed — or when the tab has no git to ask.
+    ///
+    /// Called every tick for the tab on screen, it reads only when due (`branchRefreshDue`):
+    /// every `branchPollInterval`, at once after a selection or a git command
+    /// (`askBranchRefresh`), and — where git runs on this Mac — as soon as a repo's `HEAD` file
+    /// changes, which a stat sees without running git. All the folders go in one runner call.
+    public func refreshGitBranch(for id: UUID, now: Date = Date()) {
         guard let session = sessions.first(where: { $0.id == id }),
               let access = gitAccess(for: session),
               !branchRefreshingIDs.contains(id),
-              Date().timeIntervalSince(lastBranchRefresh[id] ?? .distantPast) > access.interval else { return }
+              branchRefreshDue(id, access: access, now: now) else { return }
+        branchRefreshAsked.remove(id)
         branchRefreshingIDs.insert(id)
-        lastBranchRefresh[id] = Date()
+        lastBranchRefresh[id] = now
         let cwd = session.cwd
-        let roots = session.touchedRepos.map(\.root)
+        var folders = [cwd]
+        for root in session.touchedRepos.map(\.root) where !folders.contains(root) { folders.append(root) }
         let runner = access.runner
-        Task.detached(priority: .utility) { [weak self] in
-            let sessionBranch = Git.branch(at: cwd, runner: runner)
+        let watched = access.watchesHead ? (headStamps[id] ?? []) : nil
+        Task.detached(priority: .utility) { [weak self, folders] in
+            // Stamped before the read, so a checkout during it still shows as a change next tick.
+            let before = watched.map { $0.map { FileStamp(path: $0.path) } }
+            let heads = Git.heads(at: folders, runner: runner)
+            let stamps: [FileStamp]? = before.map { before in
+                (heads ?? []).compactMap(\.headFile).map { path in
+                    before.first { $0.path == path } ?? FileStamp(path: path)
+                }
+            }
             var byRoot: [String: String?] = [:]
-            for root in roots where byRoot[root] == nil { byRoot[root] = Git.branch(at: root, runner: runner) }
+            for (folder, head) in zip(folders, heads ?? []) { byRoot[folder] = head.branch }
+            let sessionBranch = byRoot[cwd] ?? nil
             await MainActor.run {
                 guard let self else { return }
                 self.branchRefreshingIDs.remove(id)
                 guard let current = self.sessions.first(where: { $0.id == id }) else { return }
+                if let stamps { self.headStamps[id] = stamps }
                 var repos = current.touchedRepos
                 var changed = current.gitBranch != sessionBranch
                 // Add the repo's current HEAD to its branch set (so a freshly-cut PR branch
@@ -1646,6 +1671,35 @@ public final class SessionManager: ObservableObject {
                 }
             }
         }
+    }
+
+    /// A branch read is running for the tab (tests await it).
+    func isRefreshingBranch(_ id: UUID) -> Bool { branchRefreshingIDs.contains(id) }
+
+    private func forgetBranchState(_ id: UUID) {
+        branchRefreshingIDs.remove(id)
+        lastBranchRefresh[id] = nil
+        branchRefreshAsked.remove(id)
+        headStamps[id] = nil
+        acpGitCalls[id] = nil
+    }
+
+    /// How long a tab's branch may go unread when nothing says it moved.
+    public static let branchPollInterval: TimeInterval = 30
+
+    /// Read the tab's branch on its next `refreshGitBranch`, whatever the poll says: it was just
+    /// selected, or a git command finished in it.
+    public func askBranchRefresh(_ id: UUID) {
+        branchRefreshAsked.insert(id)
+    }
+
+    /// Whether `refreshGitBranch` reads now: asked, the poll came round, or a watched `HEAD`
+    /// file's stamp moved (a stat each, no git).
+    private func branchRefreshDue(_ id: UUID, access: GitAccess, now: Date) -> Bool {
+        if branchRefreshAsked.contains(id) { return true }
+        if now.timeIntervalSince(lastBranchRefresh[id] ?? .distantPast) >= Self.branchPollInterval { return true }
+        guard access.watchesHead, let stamps = headStamps[id] else { return false }
+        return stamps.contains { FileStamp(path: $0.path) != $0 }
     }
 
     // MARK: - Bridge support
