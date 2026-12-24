@@ -3,13 +3,14 @@ import Foundation
 /// UserDefaults-backed store of `WatchdogState` keyed by the session's persistent id
 /// (its `claudeSessionID`) — the same keying as `SessionAppearanceStore`, so an armed
 /// watchdog survives app relaunch and `--resume`, and two tabs in one folder stay
-/// independent. Single-writer: only the app process (WatchdogService) touches it — which is what
-/// lets it decode the defaults once and answer from memory after: the sidebar asks for every tab's
-/// state on every redraw, and each ask decoded the whole map from disk.
+/// independent. The decoded map is kept against the stored bytes it came from: the sidebar asks for
+/// every tab's state on every redraw, and each ask decoded the whole map from disk. A read whose
+/// bytes are what was decoded answers from memory; bytes another writer changed (a second Admiral on
+/// the same profile) are decoded again, and a write merges into them, never over them.
 public final class WatchdogStateStore {
     private let defaults: UserDefaults
     private let key = "admiral.watchdogStates.v1"
-    private var cache: [String: WatchdogState]?
+    private var cache: (data: Data?, map: [String: WatchdogState])?
     /// How many times it decoded the defaults (for tests).
     private(set) var decodes = 0
 
@@ -29,17 +30,17 @@ public final class WatchdogStateStore {
     }
 
     private func load() -> [String: WatchdogState] {
-        if let cache { return cache }
+        let data = defaults.data(forKey: key)
+        if let cache, cache.data == data { return cache.map }
         decodes += 1
-        let map = defaults.data(forKey: key)
-            .flatMap { try? JSONDecoder().decode([String: WatchdogState].self, from: $0) } ?? [:]
-        cache = map
+        let map = data.flatMap { try? JSONDecoder().decode([String: WatchdogState].self, from: $0) } ?? [:]
+        cache = (data, map)
         return map
     }
 
     private func save(_ map: [String: WatchdogState]) {
-        cache = map
         guard let data = try? JSONEncoder().encode(map) else { return }
         defaults.set(data, forKey: key)
+        cache = (data, map)
     }
 }

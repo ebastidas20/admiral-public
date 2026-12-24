@@ -39,6 +39,20 @@ final class WatchdogStateStoreTests: XCTestCase {
         XCTAssertEqual(store.state(forSession: "sid1"), s)
     }
 
+    /// Two Admirals on one profile share these defaults: a store that answered from memory must
+    /// see the other's write, and its own write must keep it.
+    func testAnotherWritersChangesAreReadAndKept() {
+        let mine = WatchdogStateStore(defaults: defaults)
+        let theirs = WatchdogStateStore(defaults: defaults)
+        mine.set(WatchdogState(phase: .armed), forSession: "a")
+        XCTAssertNil(theirs.state(forSession: "b"))        // theirs has read (and kept) the map
+        theirs.set(WatchdogState(phase: .probing), forSession: "b")
+        XCTAssertEqual(mine.state(forSession: "b")?.phase, .probing, "their write is read")
+        mine.set(WatchdogState(phase: .probing), forSession: "a")
+        XCTAssertEqual(theirs.state(forSession: "b")?.phase, .probing, "my write kept theirs")
+        XCTAssertEqual(WatchdogStateStore(defaults: defaults).state(forSession: "a")?.phase, .probing)
+    }
+
     func testSessionsAreIndependent() {
         let store = WatchdogStateStore(defaults: defaults)
         store.set(WatchdogState(phase: .armed), forSession: "a")
