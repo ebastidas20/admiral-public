@@ -58,4 +58,22 @@ public struct ClaudeSessionFile: Decodable, Sendable {
                 .flatMap { try? decoder.decode(ClaudeSessionFile.self, from: $0) }
         }
     }
+
+    /// `all` over several homes, through `cache`: the tick lists the folders every second, and
+    /// only a file that changed since is read and decoded again.
+    static func all(claudeHomes: [URL], cache: StampedFileCache<ClaudeSessionFile>) -> [ClaudeSessionFile] {
+        var paths = Set<String>()
+        var files: [ClaudeSessionFile] = []
+        for home in claudeHomes {
+            let dir = home.appendingPathComponent("sessions")
+            guard let names = try? FileManager.default.contentsOfDirectory(atPath: dir.path) else { continue }
+            for name in names where name.hasSuffix(".json") {
+                let url = dir.appendingPathComponent(name)
+                paths.insert(url.path)
+                if let file = cache.value(at: url) { files.append(file) }
+            }
+        }
+        cache.retain(paths)
+        return files
+    }
 }

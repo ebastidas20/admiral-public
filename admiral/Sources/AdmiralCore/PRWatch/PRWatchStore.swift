@@ -10,12 +10,13 @@ import Foundation
 public final class PRWatchStore {
     private let base: URL
 
+    /// Decoded once per change — the watcher asks every tick for every watched session.
+    private let cache = StampedFileCache<PRWatchState> { try? JSONDecoder().decode(PRWatchState.self, from: $0) }
+
     public init(base: URL) { self.base = base }
 
     public func state(forSession sessionID: String) -> PRWatchState? {
-        let url = AdmiralPaths.prWatchFile(base: base, session: sessionID)
-        guard let data = try? Data(contentsOf: url) else { return nil }
-        return try? JSONDecoder().decode(PRWatchState.self, from: data)
+        cache.value(at: AdmiralPaths.prWatchFile(base: base, session: sessionID))
     }
 
     public func set(_ state: PRWatchState?, forSession sessionID: String) {

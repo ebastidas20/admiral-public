@@ -80,6 +80,14 @@ public final class SessionManager: ObservableObject {
     private var resolvingIDs: Set<UUID> = []
     private var refreshingIDs: Set<UUID> = []
     private var touchedRefreshingIDs: Set<UUID> = []
+    /// Each tab's structured-output slots, decoded once per change (`structuredOutputState`).
+    let structuredOutputCache = StampedFileCache<StructuredOutputSlots>(decode: StructuredOutputStore.decode)
+    /// claude's `sessions/<pid>.json` files, decoded once per change (`refreshStatuses`).
+    private let sessionFileCache = StampedFileCache<ClaudeSessionFile> {
+        try? JSONDecoder().decode(ClaudeSessionFile.self, from: $0)
+    }
+    /// Each tab's touched log, folded as it grows (`refreshTouchedRepos`).
+    private var touchedFolds: [UUID: TouchedReposFold] = [:]
     private var branchRefreshingIDs: Set<UUID> = []
     private var lastBranchRefresh: [UUID: Date] = [:]
     /// Tabs whose branch is read on the next `refreshGitBranch` regardless of the poll.
@@ -759,6 +767,7 @@ public final class SessionManager: ObservableObject {
         chatAnchors[id] = nil
         if let path = session.transcriptPath { transcriptLineCounts[path] = nil }
         claudePIDResolved.remove(id)
+        touchedFolds[id] = nil
         forgetBranchState(id)
         sessions.removeAll { $0.id == id }
         // Follow the deleted tab to its neighbor — the next one (which has shifted into the
@@ -899,13 +908,20 @@ public final class SessionManager: ObservableObject {
         }
     }
 
+    /// The sweeps' goals reader, kept so its decode cache lasts from one sweep to the next.
+    private lazy var sweepGoals = GoalsStore(base: supportDir)
+
+    /// How often the app tick runs the scratch reaper and the sleep sweep. Their thresholds are
+    /// minutes to hours, so a sweep every second only re-read every tab's goals for nothing.
+    public static let idleSweepInterval: TimeInterval = 30
+
     /// Reap scratch tabs that have gone idle (no output, no programmatic input for the
     /// configured threshold — 30 minutes unless Settings → Bridge & API says otherwise)
     /// and have no open goals — same teardown as Delete, no confirmation. Called on the
     /// app tick; `now` is injectable for tests.
     public func reapIdleScratchTabs(now: Date = Date()) {
         let threshold = idleReapThresholdProvider?() ?? IdleReapPolicy.idleThreshold
-        let goals = GoalsStore(base: supportDir)
+        let goals = sweepGoals
         let withOpenGoals = Set(sessions.filter { s in
             guard s.scratch, let sid = s.claudeSessionID else { return false }
             return goals.goals(forSession: sid)?.outstanding.isEmpty == false
@@ -927,7 +943,7 @@ public final class SessionManager: ObservableObject {
     /// Put to sleep every tab `TabSleepPolicy` picks (inactive for the threshold, not working,
     /// not waiting on the user, no open goals). Called on the app tick; `now` is injectable.
     public func sleepIdleTabs(now: Date = Date()) {
-        let goals = GoalsStore(base: supportDir)
+        let goals = sweepGoals
         let withOpenGoals = Set(sessions.filter { s in
             guard TabSleepPolicy.canSleep(s), let sid = s.claudeSessionID else { return false }
             return goals.goals(forSession: sid)?.outstanding.isEmpty == false
@@ -1385,18 +1401,22 @@ public final class SessionManager: ObservableObject {
     }
 
     /// Re-read this session's hook log into `touchedRepos`, preserving any PR status already
-    /// fetched (keyed by repo root) so the 30s enrichment isn't wiped each tick. Off-main.
+    /// fetched (keyed by repo root) so the 30s enrichment isn't wiped each tick. Off-main, and
+    /// incremental: only lines appended since the last read are decoded (`TouchedReposFold`),
+    /// and a log with nothing new costs a stat.
     public func refreshTouchedRepos(for id: UUID) {
         guard let session = sessions.first(where: { $0.id == id }),
               !touchedRefreshingIDs.contains(id) else { return }
         touchedRefreshingIDs.insert(id)
-        let base = supportDir
-        let token = session.token
+        let log = AdmiralPaths.touchedLog(base: supportDir, token: session.token)
+        let fold = touchedFolds[id] ?? TouchedReposFold()
+        touchedFolds[id] = fold
         Task.detached(priority: .utility) { [weak self] in
-            let repos = TouchedReposReader.read(base: base, token: token)
+            let read = fold.read(log)
             await MainActor.run {
                 guard let self else { return }
                 self.touchedRefreshingIDs.remove(id)
+                guard let repos = read else { return }
                 guard let current = self.sessions.first(where: { $0.id == id }) else { return }
                 // Union the live log with the session's current footprint (which includes any
                 // repos restored from the persistent store). Existing entries keep their order
@@ -1499,7 +1519,7 @@ public final class SessionManager: ObservableObject {
     public func refreshStatuses() {
         var bySession: [String: ClaudeSessionFile] = [:]
         // Each profile's claude writes its session file in its own config dir.
-        for f in sessionFileHomes.flatMap({ ClaudeSessionFile.all(claudeHome: $0) }) {
+        for f in ClaudeSessionFile.all(claudeHomes: sessionFileHomes, cache: sessionFileCache) {
             guard let sid = f.sessionId else { continue }
             if let cur = bySession[sid], (cur.updatedAt ?? 0) >= (f.updatedAt ?? 0) { continue }
             bySession[sid] = f

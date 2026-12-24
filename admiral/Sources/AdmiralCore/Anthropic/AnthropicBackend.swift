@@ -118,7 +118,9 @@ extension SessionManager: AnthropicBackend {
 
     public func structuredOutputState(tabID: UUID, type: ArmType) -> StructuredOutputState? {
         guard let s = sessions.first(where: { $0.id == tabID }) else { return nil }
-        return StructuredOutputStore.read(base: supportDir, token: s.token, type: type)
+        // The watchdog and the goals nudge ask for every tab every second: decode on change only.
+        let url = AdmiralPaths.structuredOutputFile(base: supportDir, token: s.token)
+        return structuredOutputCache.value(at: url)?[type]
     }
 
     public func clearStructuredOutput(tabID: UUID, type: ArmType) {

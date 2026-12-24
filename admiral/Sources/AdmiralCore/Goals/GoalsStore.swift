@@ -18,12 +18,14 @@ public final class GoalsStore: ObservableObject {
     /// even while the session sits idle and nothing else redraws.
     public let objectWillChange = ObservableObjectPublisher()
 
+    /// Decoded once per change: the nudge and the sleep sweep ask for every tab, and the file
+    /// changes only when goals do (here, or from the hook helper).
+    private let cache = StampedFileCache<SessionGoals> { try? JSONDecoder().decode(SessionGoals.self, from: $0) }
+
     public init(base: URL) { self.base = base }
 
     public func goals(forSession sessionID: String) -> SessionGoals? {
-        let url = AdmiralPaths.goalsFile(base: base, session: sessionID)
-        guard let data = try? Data(contentsOf: url) else { return nil }
-        return try? JSONDecoder().decode(SessionGoals.self, from: data)
+        cache.value(at: AdmiralPaths.goalsFile(base: base, session: sessionID))
     }
 
     /// `nil` — or an empty list — removes the file, so "no goals" has one representation

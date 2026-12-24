@@ -106,6 +106,11 @@ public enum StructuredOutputStore {
     public static func readAll(base: URL, token: String) -> StructuredOutputSlots {
         let url = AdmiralPaths.structuredOutputFile(base: base, token: token)
         guard let data = try? Data(contentsOf: url) else { return StructuredOutputSlots() }
+        return decode(data)
+    }
+
+    /// A slots file's bytes, either shape.
+    static func decode(_ data: Data) -> StructuredOutputSlots {
         if let slots = try? JSONDecoder().decode(StructuredOutputSlots.self, from: data) {
             return slots
         }

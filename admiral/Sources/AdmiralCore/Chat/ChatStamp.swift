@@ -9,18 +9,23 @@ struct ChatStamp: Equatable, Sendable {
     var anchor: String?
 }
 
-/// A file's path, size and modification time (nil for a file that isn't there).
+/// A file's path, size, modification time and inode (nil for a file that isn't there). The
+/// inode tells a file replaced by an atomic write from the one it replaced.
 struct FileStamp: Equatable, Sendable {
     var path: String
     var size: UInt64?
     var modified: Date?
+    var inode: UInt64?
 
     init(path: String) {
         self.path = path
         let attributes = try? FileManager.default.attributesOfItem(atPath: path)
         size = (attributes?[.size] as? NSNumber)?.uint64Value
         modified = attributes?[.modificationDate] as? Date
+        inode = (attributes?[.systemFileNumber] as? NSNumber)?.uint64Value
     }
+
+    var exists: Bool { size != nil }
 }
 
 /// One live-chat read's inputs (`SessionManager.liveChatRead`).

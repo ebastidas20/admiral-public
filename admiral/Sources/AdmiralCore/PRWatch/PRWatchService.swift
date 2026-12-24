@@ -55,8 +55,9 @@ public final class PRWatchService: ObservableObject {
             // log incrementally.
             manager.backfillTouchedRepos(for: session.id)
             manager.refreshTouchedRepos(for: session.id)
-            deliver(for: session, sid: sid, now: now)
-            poll(session: session, sid: sid, now: now)
+            // Read once a tick: `deliver` hands back what it left on disk, for `poll`.
+            let stored = deliver(for: session, sid: sid, stored: store.state(forSession: sid), now: now)
+            poll(session: session, sid: sid, stored: stored, now: now)
         }
     }
 
@@ -67,14 +68,14 @@ public final class PRWatchService: ObservableObject {
         for task in running { await task.value }
     }
 
-    private func deliver(for session: AgentSession, sid: String, now: Date) {
+    /// Returns the session's state as it now stands — the stored one, or what this tick wrote.
+    private func deliver(for session: AgentSession, sid: String, stored: PRWatchState?, now: Date) -> PRWatchState? {
         let landed = fresh.removeValue(forKey: sid).flatMap { $0.isEmpty ? nil : $0 }
-        let stored = store.state(forSession: sid)
         // Held news is retried on EVERY tick, against the last poll — not only on the tick a
         // fetch happens to land. The next fetch is 60s away, or 600s once the repo has
         // settled: long enough for a PR to go mergeable and merge with the session never told.
         let digests = landed.map { $0.mapValues { $0.map { PRDigest($0) } } } ?? (stored?.repos ?? [:])
-        guard !digests.isEmpty else { return }
+        guard !digests.isEmpty else { return stored }
         let result = PRWatchMachine.step(.init(
             stored: stored,
             fresh: digests,
@@ -93,6 +94,7 @@ public final class PRWatchService: ObservableObject {
         }
         // Only a real poll or an actual injection changes anything worth keeping; a retry tick
         // that stayed silent would otherwise rewrite `checkedAt` to disk every second.
+        let current = landed != nil || !result.effects.isEmpty ? result.state : stored
         if landed != nil || !result.effects.isEmpty {
             store.set(result.state, forSession: sid)
         }
@@ -101,10 +103,10 @@ public final class PRWatchService: ObservableObject {
         for (root, statuses) in landed ?? [:] {
             manager.setTouchedRepoPRs(session.id, root: root, prs: statuses)
         }
+        return current
     }
 
-    private func poll(session: AgentSession, sid: String, now: Date) {
-        let stored = store.state(forSession: sid)
+    private func poll(session: AgentSession, sid: String, stored: PRWatchState?, now: Date) {
         for repo in session.touchedRepos {
             let branches = repo.branches.filter { !$0.isEmpty }
             guard !branches.isEmpty else { continue }
