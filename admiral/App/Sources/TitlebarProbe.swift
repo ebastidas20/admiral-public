@@ -125,15 +125,20 @@ extension AppModel {
                 }
             }
 
+            var clicks = 0
             func click(_ p: NSPoint) async {
-                func event(_ type: NSEvent.EventType) -> NSEvent? {
-                    NSEvent.mouseEvent(with: type, location: p, modifierFlags: [],
-                                       timestamp: ProcessInfo.processInfo.systemUptime,
-                                       windowNumber: window.windowNumber, context: nil,
-                                       eventNumber: 0, clickCount: 1, pressure: 1)
+                // Both through the queue, down first and stamped earlier, as a real click arrives. An
+                // up queued ahead of its down gets every other click dropped on macOS 27.
+                clicks += 1
+                let now = ProcessInfo.processInfo.systemUptime
+                for (type, time) in [(NSEvent.EventType.leftMouseDown, now), (.leftMouseUp, now + 0.05)] {
+                    if let event = NSEvent.mouseEvent(
+                        with: type, location: p, modifierFlags: [], timestamp: time,
+                        windowNumber: window.windowNumber, context: nil,
+                        eventNumber: clicks, clickCount: 1, pressure: type == .leftMouseDown ? 1 : 0) {
+                        NSApp.postEvent(event, atStart: false)
+                    }
                 }
-                if let up = event(.leftMouseUp) { NSApp.postEvent(up, atStart: false) }
-                if let down = event(.leftMouseDown) { NSApp.sendEvent(down) }
                 try? await Task.sleep(for: .milliseconds(500))
             }
             /// Click a toolbar toggle twice: it must flip, then flip back (so nothing persists).

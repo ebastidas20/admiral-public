@@ -975,7 +975,7 @@ private struct AskPendingRow: View {
 }
 
 /// An answered (or closed) question: each question in full — wrapping, selectable — after its
-/// header as a small chip, then the answer. The header alone is a ≤12-character label, never
+/// header as a small chip. The header alone is a ≤12-character label, never
 /// the question.
 struct AskSummary: View {
     let questions: [AskQuestion]
@@ -983,7 +983,6 @@ struct AskSummary: View {
     var leading: CGFloat = 34
 
     var body: some View {
-        let answered = answers.flatMap { $0.count == questions.count ? $0 : nil }
         VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 6) {
                 Image(systemName: "checkmark.circle.fill").foregroundStyle(Theme.checkGreen)
@@ -1013,8 +1012,9 @@ struct AskSummary: View {
                             .textSelection(.enabled)
                             .fixedSize(horizontal: false, vertical: true)
                     }
-                    if let answered {
-                        Text("→ " + (answered[i].isEmpty ? "(no answer)" : answered[i]))
+                    // The recorded answer (a ledger `.answered`), when the card was answered here.
+                    if let answers, answers.count == questions.count {
+                        Text("→ " + (answers[i].isEmpty ? "(no answer)" : answers[i]))
                             .foregroundStyle(Theme.secondaryText)
                             .textSelection(.enabled)
                             .fixedSize(horizontal: false, vertical: true)
@@ -1441,7 +1441,7 @@ struct DayDivider: View {
     }
 }
 
-/// The Chat column's width, decided once: 760 pt, or the whole pane when Settings → Chat asks.
+/// The Chat column's width, decided once: 760 pt, or the whole pane when Settings → Appearance asks.
 enum ChatColumn {
     static func maxWidth(fullWidth: Bool) -> CGFloat { fullWidth ? .infinity : 760 }
 }

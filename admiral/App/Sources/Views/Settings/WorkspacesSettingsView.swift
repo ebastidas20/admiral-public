@@ -318,7 +318,7 @@ struct AddWorkspaceSheet: View {
                 Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
                 Button("Add Workspace", action: submit)
                     .keyboardShortcut(.defaultAction)
-                    .buttonStyle(.borderedProminent)
+                    .buttonStyle(.accentProminent)
                     .disabled(!canAdd)
                     .accessibilityIdentifier("workspace-add-confirm")
             }

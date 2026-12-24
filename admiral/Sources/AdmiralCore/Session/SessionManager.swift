@@ -41,12 +41,12 @@ public final class SessionManager: ObservableObject {
     @Published public private(set) var conversations: [UUID: Conversation] = [:]
     /// Each session's chat (its ledger, folded) — what the Chat view draws.
     @Published public private(set) var chats: [UUID: ChatTranscript] = [:]
-    /// How many times each tab's chat was cleared this run (`clearChat`): its Chat view watches
-    /// this to drop the history it had paged in.
-    @Published public private(set) var chatClearCounts: [UUID: Int] = [:]
     /// The selected tab's Activity panel (`ChatActivity`), newest first. Read only while the
     /// panel is open (`refreshActivity`).
     @Published public private(set) var activity: [UUID: [ActivityEntry]] = [:]
+    /// How many times each tab's chat was cleared this run (`clearChat`): its Chat view watches
+    /// this to drop the history it had paged in.
+    @Published public private(set) var chatClearCounts: [UUID: Int] = [:]
 
     /// Each live tab's driver — the one place its input goes. Which kind it is (PTY today)
     /// is decided when the tab is launched, so no input funnel asks again.
@@ -1286,6 +1286,30 @@ public final class SessionManager: ObservableObject {
         }
     }
 
+    /// Re-read a tab's activity from its transcript, off the main thread, only when the file
+    /// changed since the last read. A tab with no transcript yet has none.
+    public func refreshActivity(_ id: UUID) {
+        guard let session = sessions.first(where: { $0.id == id }),
+              !activityRefreshingIDs.contains(id) else { return }
+        guard let path = session.transcriptPath,
+              let attributes = try? FileManager.default.attributesOfItem(atPath: path) else {
+            if activity[id] != [] { activity[id] = [] }
+            return
+        }
+        let stamp = [path, "\(attributes[.size] ?? 0)", "\(attributes[.modificationDate] ?? "")"]
+        guard stamp != activityStamps[id] else { return }
+        activityRefreshingIDs.insert(id)
+        Task.detached(priority: .utility) { [weak self] in
+            let entries = ChatActivity.read(transcriptPath: path)
+            await MainActor.run {
+                guard let self else { return }
+                self.activityRefreshingIDs.remove(id)
+                self.activityStamps[id] = stamp
+                if self.activity[id] != entries { self.activity[id] = entries }
+            }
+        }
+    }
+
     /// Anchor the tab's live chat to its Chat view's loaded history: with `ts` (the newest loaded
     /// item's), the live window is everything from then on, so nothing falls between the two;
     /// nil is the plain newest-`pageSize` window. A new anchor is a new read (`ChatStamp`).
@@ -1310,30 +1334,6 @@ public final class SessionManager: ObservableObject {
 
     /// A chat refresh is in flight for the tab.
     func isRefreshingChat(_ id: UUID) -> Bool { chatRefreshingIDs.contains(id) }
-
-    /// Re-read a tab's activity from its transcript, off the main thread, only when the file
-    /// changed since the last read. A tab with no transcript yet has none.
-    public func refreshActivity(_ id: UUID) {
-        guard let session = sessions.first(where: { $0.id == id }),
-              !activityRefreshingIDs.contains(id) else { return }
-        guard let path = session.transcriptPath,
-              let attributes = try? FileManager.default.attributesOfItem(atPath: path) else {
-            if activity[id] != [] { activity[id] = [] }
-            return
-        }
-        let stamp = [path, "\(attributes[.size] ?? 0)", "\(attributes[.modificationDate] ?? "")"]
-        guard stamp != activityStamps[id] else { return }
-        activityRefreshingIDs.insert(id)
-        Task.detached(priority: .utility) { [weak self] in
-            let entries = ChatActivity.read(transcriptPath: path)
-            await MainActor.run {
-                guard let self else { return }
-                self.activityRefreshingIDs.remove(id)
-                self.activityStamps[id] = stamp
-                if self.activity[id] != entries { self.activity[id] = entries }
-            }
-        }
-    }
 
     /// Visible viewport text for a live terminal, or nil if there is no driver / no screen.
     public func readScreen(_ id: UUID) -> String? {

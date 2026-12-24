@@ -16,12 +16,6 @@ struct ChatSettingsView: View {
                     Toggle("Show tool calls in the conversation", isOn: $model.showToolCallsInChat)
                         .accessibilityIdentifier("settings-chat-show-tools")
                 }
-                SettingsCard("Layout",
-                             "Off: the conversation and the composer sit in a centered 760 pt column. "
-                                + "On: they span the whole pane. Group chats keep the column.") {
-                    Toggle("Use the full window width", isOn: $model.chatFullWidth)
-                        .accessibilityIdentifier("settings-chat-full-width")
-                }
             }
             .padding(20)
         }

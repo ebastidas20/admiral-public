@@ -419,13 +419,14 @@ exactly what `commission` injected, then remove it. Use a scratch dir under your
   `ChatHistory.shouldDropHistory` drops the paged-in history and the newest page is read
   again. **Clear Chat** (⌘K) hides this tab's conversation without touching the agent: a
   ledger `cleared` event, and Chat cuts at the later of it and the mirror's `/clear` marker.
-  A message, once shown, never changes. A code span that is exactly an http(s) URL is a link (`ChatLinks.codeSpanURL`),
-  wide tables scroll sideways (cells wrap at 360 pt; cells, like all agent text, are selectable —
-  `-probeChatSelection`), and any agent message expands into its own window (`ExpandedMessage`).
-  Settings → Chat "Use the full window width" (`admiral.chat.fullWidth`, environment
-  `\.chatFullWidth`) lifts the reading-column cap. An ACP elicitation's `message` is always the
-  question (asked once, even for a multi-field form); each field's description sits under it,
-  and an answered card shows the whole question. The composer **types** into the PTY (`SessionManager.sendTyped`): it never uses a
+  A message, once shown, never changes. A code span that is exactly an http(s) URL is a link
+  (`ChatLinks.codeSpanURL`), wide tables scroll sideways (cells wrap at 360 pt; cells, like all
+  agent text, are selectable — `-probeChatSelection`), and any agent message expands into its own
+  window (`ExpandedMessage`). Settings → Appearance "Use the full window width"
+  (`ChatFullWidth`, `admiral.chat.fullWidth`, environment `\.chatFullWidth`) lifts the
+  reading-column cap. An ACP elicitation's `message` is always the question (asked once, even for
+  a multi-field form); each field's description sits under it, and an answered card shows the
+  whole question. The composer **types** into the PTY (`SessionManager.sendTyped`): it never uses a
   bracketed paste, because claude wraps a paste in `<pasted_content>` and treats it as
   untrusted, and newlines go as LF (Ctrl+J). `\`+CR left a literal backslash in longer
   messages. An unsent message is kept per tab (`ComposerDrafts` on `AppModel`, in memory, not

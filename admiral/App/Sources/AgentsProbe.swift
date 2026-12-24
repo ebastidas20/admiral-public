@@ -250,64 +250,6 @@ extension AppModel {
         return out
     }
 
-    /// What a drawn view shows, as text. Only AppKit-backed controls (scroll views, text views)
-    /// reach the accessibility tree offscreen; a SwiftUI button or toggle does not, so those
-    /// are asserted from what is on the pixels.
-    static func drawnText(_ host: NSView) -> String {
-        guard let image = bitmap(host)?.cgImage else { return "" }
-        let request = VNRecognizeTextRequest()
-        request.recognitionLevel = .accurate
-        request.usesLanguageCorrection = false
-        try? VNImageRequestHandler(cgImage: image).perform([request])
-        return (request.results ?? []).compactMap { $0.topCandidates(1).first?.string }.joined(separator: "\n")
-    }
-
-    static func bitmap(_ host: NSView) -> NSBitmapImageRep? {
-        guard let rep = host.bitmapImageRepForCachingDisplay(in: host.bounds) else { return nil }
-        host.cacheDisplay(in: host.bounds, to: rep)
-        return rep
-    }
-
-    /// The separate marks that differ between two draws of one view, per horizontal band of
-    /// change no taller than `maxBandHeight` pt (a row of controls; bigger or stray changes
-    /// elsewhere are ignored, not counted). Sizes are in points, so the backing scale
-    /// does not matter. Returns one mark count per such band, nil if the draws can't be compared.
-    static func changedMarks(
-        _ a: NSBitmapImageRep?, _ b: NSBitmapImageRep?, maxBandHeight: CGFloat = 20, markGap: CGFloat = 2
-    ) -> [Int]? {
-        guard let a, let b, a.pixelsWide == b.pixelsWide, a.pixelsHigh == b.pixelsHigh,
-              let pa = a.bitmapData, let pb = b.bitmapData, a.bytesPerRow == b.bytesPerRow else { return nil }
-        let scale = CGFloat(a.pixelsWide) / max(a.size.width, 1)
-        let bpp = a.bitsPerPixel / 8
-        var changed = [[Int]](repeating: [], count: a.pixelsHigh)
-        for y in 0..<a.pixelsHigh {
-            for x in 0..<a.pixelsWide {
-                let o = y * a.bytesPerRow + x * bpp
-                if pa[o] != pb[o] || pa[o + 1] != pb[o + 1] || pa[o + 2] != pb[o + 2] { changed[y].append(x) }
-            }
-        }
-        // Bands of rows that changed, joined across gaps under 4 pt.
-        var bands: [(rows: ClosedRange<Int>, xs: [Int])] = []
-        var lastRow = -1000
-        for y in 0..<a.pixelsHigh where !changed[y].isEmpty {
-            if CGFloat(y - lastRow) / scale <= 4, let last = bands.last {
-                bands[bands.count - 1] = (last.rows.lowerBound...y, last.xs + changed[y])
-            } else {
-                bands.append((y...y, changed[y]))
-            }
-            lastRow = y
-        }
-        return bands.filter { CGFloat($0.rows.count) / scale <= maxBandHeight }.map { band in
-            var marks = 0
-            var previous = -1000
-            for x in Set(band.xs).sorted() {
-                if CGFloat(x - previous) / scale > markGap { marks += 1 }
-                previous = x
-            }
-            return marks
-        }
-    }
-
     /// Draws one PNG (name, view, size, dark), handing the laid-out view to the last closure.
     typealias ProbeDraw = (String, AnyView, NSSize, Bool, @escaping (NSView) -> Void) async -> Void
 
@@ -634,7 +576,7 @@ extension AppModel {
                         && !text.contains("Submit"), flat(text))
         }
         let linked = ChatText.attributed("`http://localhost:3000/orders/1042`", cwd: "/path/to/project",
-                                         accent: AccentStyle(choice: .system))
+                                        accent: AccentStyle(choice: .violet))
             .runs.compactMap(\.link)
         check("a code-span URL is a link", linked == [URL(string: "http://localhost:3000/orders/1042")!],
               linked.map(\.absoluteString).joined(separator: ", "))
