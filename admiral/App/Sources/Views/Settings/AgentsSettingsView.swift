@@ -212,7 +212,7 @@ struct AgentsSettingsView: View {
                     Spacer()
                     Button("Cancel") { draft = nil }
                     Button("Save") { save(config) }
-                        .buttonStyle(.borderedProminent)
+                        .buttonStyle(.accentProminent)
                         .disabled(!errors.isEmpty)
                         .accessibilityIdentifier("agent-save")
                 }

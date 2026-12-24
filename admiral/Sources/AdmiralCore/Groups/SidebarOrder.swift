@@ -169,3 +169,16 @@ public enum GroupMembers {
         sessions.first { $0.stableKey == key }
     }
 }
+
+extension SidebarOrder {
+    /// ⌘1–⌘9 select the list's first nine items (`AdmiralCommands`); holding ⌘ shows those numbers.
+    public static let shortcutCount = 9
+
+    /// The ⌘ number that selects `item` (1–9), or nil from the tenth item on and for an item not
+    /// in the list (a scratch tab). Counted in the full list, so a row the search field leaves on
+    /// screen still shows the number that selects it.
+    public static func shortcutNumber(of item: SidebarItem, in items: [SidebarItem]) -> Int? {
+        guard let index = items.firstIndex(of: item), index < shortcutCount else { return nil }
+        return index + 1
+    }
+}

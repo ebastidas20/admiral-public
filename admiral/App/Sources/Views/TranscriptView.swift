@@ -23,6 +23,7 @@ enum TranscriptLayout {
 /// - Follow-tail: stays pinned to the bottom as new turns stream in, but stops the
 ///   moment you scroll up to read history. A "jump to bottom" button resumes tailing.
 struct TranscriptView: View {
+    @Environment(\.accentStyle) private var accentStyle
     let conversation: Conversation
 
     @State private var position = ScrollPosition(edge: .bottom)
@@ -80,10 +81,10 @@ struct TranscriptView: View {
             } label: {
                 Label("Jump to latest", systemImage: "arrow.down")
                     .font(.system(size: 12, weight: .semibold))
-                    .foregroundStyle(.white)
+                    .foregroundStyle(accentStyle.onColor)
                     .padding(.horizontal, 14)
                     .padding(.vertical, 8)
-                    .background(Rectangle().fill(Theme.accent).shadow(radius: 6, y: 2))
+                    .background(Rectangle().fill(accentStyle.color).shadow(radius: 6, y: 2))
             }
             .buttonStyle(.plain)
             .padding(.bottom, 16)
@@ -137,13 +138,14 @@ struct TurnView: View {
 /// in a transcript the user's own lines don't need a face, and a guessed initial is
 /// worse than none.
 struct UserPrompt: View {
+    @Environment(\.accentStyle) private var accentStyle
     let text: String
 
     var body: some View {
         HStack(alignment: .firstTextBaseline, spacing: 10) {
             Text("❯")
                 .font(.system(size: 14, weight: .bold, design: .monospaced))
-                .foregroundStyle(Theme.accent)
+                .foregroundStyle(accentStyle.color)
             Text(text)
                 .font(.system(size: 14))
                 .foregroundStyle(Theme.primaryText)
@@ -153,10 +155,10 @@ struct UserPrompt: View {
         }
         .padding(.vertical, 12)
         .padding(.horizontal, 14)
-        .background(RoundedRectangle(cornerRadius: 10).fill(Theme.userPromptBackground))
+        .background(RoundedRectangle(cornerRadius: 10).fill(accentStyle.promptBackground))
         .overlay(alignment: .leading) {
             RoundedRectangle(cornerRadius: 1.5)
-                .fill(Theme.accent)
+                .fill(accentStyle.color)
                 .frame(width: 3)
                 .padding(.vertical, 6)
         }
@@ -164,11 +166,12 @@ struct UserPrompt: View {
 }
 
 struct AssistantText: View {
+    @Environment(\.accentStyle) private var accentStyle
     let markdown: String
 
     var body: some View {
         HStack {
-            Text(Self.styled(markdown))
+            Text(Self.styled(markdown, accent: accentStyle))
                 .font(.system(size: 14, design: .monospaced))
                 .foregroundStyle(Theme.primaryText)
                 .textSelection(.enabled)
@@ -181,14 +184,14 @@ struct AssistantText: View {
 
     /// Render inline markdown, styling inline `code` spans as chips. A chip that is exactly
     /// a URL is also a link (`ChatLinks.codeSpanURL`).
-    static func styled(_ source: String) -> AttributedString {
+    static func styled(_ source: String, accent: AccentStyle) -> AttributedString {
         var attr = (try? AttributedString(
             markdown: source,
             options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace)
         )) ?? AttributedString(source)
         for run in attr.runs where run.inlinePresentationIntent?.contains(.code) == true {
-            attr[run.range].backgroundColor = Theme.codeChipBackground
-            attr[run.range].foregroundColor = Theme.codeChipText
+            attr[run.range].backgroundColor = accent.chipBackground
+            attr[run.range].foregroundColor = accent.chipText
             attr[run.range].font = .system(size: 13.5, weight: .medium, design: .monospaced)
             if let url = ChatLinks.codeSpanURL(String(attr[run.range].characters)) {
                 attr[run.range].link = url

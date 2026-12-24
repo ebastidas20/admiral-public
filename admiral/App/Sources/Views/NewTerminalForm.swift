@@ -179,7 +179,7 @@ struct NewTerminalForm: View {
                     .keyboardShortcut(.cancelAction)
                 Button("Create") { create() }
                     .keyboardShortcut(.defaultAction)
-                    .buttonStyle(.borderedProminent)
+                    .buttonStyle(.accentProminent)
                     .disabled(!canCreate)
                     .accessibilityIdentifier("new-session-create")
             }

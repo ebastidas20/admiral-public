@@ -800,7 +800,8 @@ struct AcpElicitationForm {
         guard case let .object(props)? = params["requestedSchema"]?["properties"], !props.isEmpty else { return nil }
         let required = (params["requestedSchema"]?["required"]?.arrayValue ?? []).compactMap(\.stringValue)
         let keys = required.filter { props[$0] != nil } + props.keys.filter { !required.contains($0) }.sorted()
-        let message = params["message"]?.stringValue ?? ""
+        // Whitespace alone asks nothing.
+        let message = (params["message"]?.stringValue ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
         var fields: [Field] = []
         var questions: [AskQuestion] = []
         let companions = Set(keys.filter { key in
@@ -814,11 +815,18 @@ struct AcpElicitationForm {
             if companions.contains(key + "_custom") { field.other = key + "_custom" }
             fields.append(field)
             let title = schema["title"]?.stringValue
+            let description = schema["description"]?.stringValue.flatMap { $0.isEmpty ? nil : $0 }
+            // The elicitation's message is what the agent asked: the question, shown once — on the
+            // first field. A field's description is secondary text under it, never instead of it.
+            // Later fields (and every field when there is no message) ask with their own
+            // description, title or key.
+            let question = questions.isEmpty && !message.isEmpty ? message : (description ?? title ?? key)
             questions.append(AskQuestion(
-                question: schema["description"]?.stringValue ?? title ?? message,
+                question: question,
                 header: title ?? key,
                 multiSelect: field.kind == .multi,
-                options: field.choices.map { AskOption(label: $0.label) }))
+                options: field.choices.map { AskOption(label: $0.label) },
+                detail: description == question ? nil : description))
         }
         self.fields = fields
         self.questions = questions

@@ -9,6 +9,7 @@ import AdmiralCore
 /// `CLAUDE_CONFIG_DIR`. A profile can be held to a list of folders, and then no tab — New form,
 /// schedule, MCP `commission`, restore, reload, fork — opens under it anywhere else.
 struct ProfilesSettingsView: View {
+    @Environment(\.accentStyle) private var accentStyle
     @EnvironmentObject private var model: AppModel
     @State private var profiles: [ClaudeProfile] = []
     /// nil = the default profile.
@@ -106,7 +107,7 @@ struct ProfilesSettingsView: View {
                 ForEach(ProfileColor.swatches, id: \.self) { hex in
                     let picked = shownHex.caseInsensitiveCompare(hex) == .orderedSame
                     Button { setColor(profile.slug, hex) } label: {
-                        Circle().fill(Color(hexString: hex) ?? Theme.accent)
+                        Circle().fill(Color(hexString: hex) ?? accentStyle.color)
                             .frame(width: 20, height: 20)
                             .overlay(Circle().strokeBorder(Theme.bubbleBorder, lineWidth: 0.5))
                             .overlay(Circle().strokeBorder(Theme.primaryText.opacity(picked ? 0.65 : 0), lineWidth: 2)
@@ -404,7 +405,7 @@ struct ProfilesSettingsView: View {
         let exists = FileManager.default.fileExists(atPath: (folder as NSString).expandingTildeInPath)
         return Button { selectedFolder = folder } label: {
             HStack(spacing: 10) {
-                Image(systemName: "folder.fill").foregroundStyle(Theme.accent).frame(width: 14)
+                Image(systemName: "folder.fill").foregroundStyle(accentStyle.color).frame(width: 14)
                 Text((folder as NSString).abbreviatingWithTildeInPath)
                     .font(.system(size: 12, design: .monospaced)).foregroundStyle(Theme.primaryText)
                     .lineLimit(1).truncationMode(.middle)
@@ -537,7 +538,7 @@ struct NewProfileSheet: View {
                 Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
                 Button("Create & Log In", action: submit)
                     .keyboardShortcut(.defaultAction)
-                    .buttonStyle(.borderedProminent)
+                    .buttonStyle(.accentProminent)
                     .disabled(slug.isEmpty || problem != nil)
                     .accessibilityIdentifier("profile-create")
             }

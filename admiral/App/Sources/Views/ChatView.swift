@@ -12,6 +12,7 @@ import AdmiralCore
 /// Terminal view shows — it keeps no conversation state of its own, which is what keeps the
 /// two views in step.
 struct ChatView: View {
+    @Environment(\.accentStyle) private var accentStyle
     @EnvironmentObject var model: AppModel
     let session: AgentSession
 
@@ -21,11 +22,15 @@ struct ChatView: View {
     @Environment(\.chatActivityRunsStartExpanded) private var runsStartExpanded
 
     /// Older items paged in above the live window as the reader scrolls up (`ChatHistory`).
-    /// They stay while the tab is open; switching tabs frees them (the view is `.id`'d per
-    /// session). Dropping them on reaching the bottom made the scroll jumpy.
+    /// Switching tabs frees them (the view is `.id`'d per session), and so does settling back at
+    /// the bottom (`dropHistoryIfFollowing`): only after a second there, since dropping them the
+    /// moment the bottom was touched made the scroll jumpy.
     @State private var history: [ChatItem] = []
-    @State private var historyExhausted = false
+    /// Where paging found nothing older, kept against the item it paged before (`PagingEnd`).
+    @State private var pagingEnd = ChatHistory.PagingEnd()
     @State private var loadingHistory = false
+    /// Bumped by a clear: a page read before it must not land after it.
+    @State private var clearEpoch = 0
     /// The latest scroll geometry: where the reader is, and how tall the content is.
     @State private var viewportTop: CGFloat = 0
     @State private var contentHeight: CGFloat = 0
@@ -65,11 +70,9 @@ struct ChatView: View {
         return nil
     }
 
-    /// History first, then the live window — without an item both happen to hold.
-    private var items: [ChatItem] {
-        let live = Set(chat.items.map(\.id))
-        return history.filter { !live.contains($0.id) } + chat.items
-    }
+    /// History first, then the live window — without an item both happen to hold. Once history
+    /// is loaded the live window is anchored to its newest item, so the two never part.
+    private var items: [ChatItem] { ChatHistory.merged(history: history, live: chat.items) }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -104,7 +107,7 @@ struct ChatView: View {
                         WorkingRow(session: session, since: chat.lastPromptTS, liveOutput: liveOutput)
                     }
                 }
-                .frame(maxWidth: 760, alignment: .leading)
+                .chatColumnWidth(alignment: .leading)
                 .frame(maxWidth: .infinity)
                 .padding(.vertical, 22)
                 .padding(.horizontal, 28)
@@ -134,13 +137,34 @@ struct ChatView: View {
                 pendingPrepend = nil
                 position.scrollTo(y: pending.top + (height - pending.height))
             }
-            .onChange(of: chat.items.count) { followTail(); fillIfShort() }
+            .onChange(of: chat.items.count) { followTail(); fillIfShort(); dropHistoryIfFollowing() }
+            .onChange(of: isAtBottom) { _, atBottom in
+                guard atBottom else { return }
+                Task {
+                    try? await Task.sleep(for: .seconds(1))
+                    dropHistoryIfFollowing()   // re-checks: they may have scrolled away again
+                }
+            }
             .onChange(of: session.transcriptPath) { fillIfShort() }
+            // Clear Chat: the history paged in is from before the cut, and paging can't go past it.
+            // (`clearChat` already reset the anchor.)
+            .onChange(of: model.sessions.chatClearCounts[session.id]) {
+                clearEpoch += 1
+                history = []
+                // Not an end: past 30 post-clear items the first ones leave the live window and are
+                // paged back (`page` itself never goes past the cut).
+                pagingEnd.reset()
+                loadingHistory = false
+                pendingPrepend = nil
+                position.scrollTo(edge: .bottom)
+            }
             .onChange(of: isWorking) { followTail() }
             .onAppear {
                 position.scrollTo(edge: .bottom)
                 fillIfShort()
             }
+            // The history goes with the view, so the live window goes back to the newest page.
+            .onDisappear { model.sessions.setChatAnchor(session.id, ts: nil) }
             .overlay(alignment: .bottom) { jumpToLatest }
             .environment(\.openURL, model.chatOpenURL)
             .accessibilityIdentifier("chat-content")
@@ -185,7 +209,10 @@ struct ChatView: View {
     private func loadOlder(opening: Bool = false) {
         guard !loadingHistory, !historyExhausted, let sid = session.claudeSessionID else { return }
         loadingHistory = true
-        let cursor = (history.first ?? chat.items.first)?.ts
+        let epoch = clearEpoch
+        let first = history.first ?? chat.items.first
+        let cursor = first?.ts
+        let cursorID = first?.id
         let base = model.sessions.supportDir
         let transcript = session.transcriptPath
         let tools = session.backend.isACP
@@ -193,9 +220,14 @@ struct ChatView: View {
             let page = ChatHistory.page(
                 base: base, session: sid, transcriptPath: transcript, before: cursor, tools: tools)
             await MainActor.run {
+                guard epoch == clearEpoch else { return }   // cleared meanwhile: this page is from before the cut
                 loadingHistory = false
                 // No transcript yet (claude hasn't written it): not the end, just not ready.
-                historyExhausted = !page.hasMore && transcript != nil
+                if !page.hasMore, transcript != nil {
+                    pagingEnd.reached(before: page.items.first?.id ?? cursorID)
+                } else {
+                    pagingEnd.reset()
+                }
                 guard !page.items.isEmpty else { return }
                 if opening {
                     history = page.items + history
@@ -204,14 +236,42 @@ struct ChatView: View {
                     pendingPrepend = (viewportTop, contentHeight)
                     history = page.items + history
                 }
+                // The live window follows the history from here on: everything after its newest item.
+                model.sessions.setChatAnchor(session.id, ts: history.last?.ts)
+                dropHistoryIfFollowing()
             }
         }
+    }
+
+    /// Back at the bottom, following the tail: the paged-in history goes, and the live window
+    /// returns to the newest page (an anchored one grows, and its reads get dearer, with every
+    /// message). Scrolling up pages it back in.
+    private func dropHistoryIfFollowing() {
+        guard ChatHistory.shouldDropHistory(historyCount: history.count, liveCount: chat.items.count,
+                                            atBottom: isAtBottom,
+                                            paging: loadingHistory || pendingPrepend != nil) else { return }
+        history = []
+        pagingEnd.reset()
+        model.sessions.setChatAnchor(session.id, ts: nil)
+        position.scrollTo(edge: .bottom)
+    }
+
+    /// Nothing older than what is shown now. Against the CURRENT first item: while no history is
+    /// loaded that is the live window's, which slides as the agent writes.
+    private var historyExhausted: Bool {
+        pagingEnd.isReached(cursor: (history.first ?? chat.items.first)?.id)
+    }
+
+    /// The first thing shown is a clear notice: it is the beginning, and says so itself.
+    private var startsAtClear: Bool {
+        guard case let .notice(_, text, _)? = items.first else { return false }
+        return text == ChatHistory.chatClearedNotice || text == ChatHistory.clearedNotice
     }
 
     @ViewBuilder private var historyHeader: some View {
         if loadingHistory {
             HStack { Spacer(); ProgressView().controlSize(.small); Spacer() }
-        } else if historyExhausted, !items.isEmpty {
+        } else if historyExhausted, !items.isEmpty, !startsAtClear {
             Text("Beginning of conversation")
                 .font(.system(size: 11)).foregroundStyle(Theme.secondaryText)
                 .frame(maxWidth: .infinity)
@@ -236,9 +296,9 @@ struct ChatView: View {
             } label: {
                 Label("Jump to latest", systemImage: "arrow.down")
                     .font(.system(size: 12, weight: .semibold))
-                    .foregroundStyle(.white)
+                    .foregroundStyle(accentStyle.onColor)
                     .padding(.horizontal, 14).padding(.vertical, 8)
-                    .background(Rectangle().fill(Theme.accent).shadow(radius: 6, y: 2))
+                    .background(Rectangle().fill(accentStyle.color).shadow(radius: 6, y: 2))
             }
             .buttonStyle(.plain)
             .padding(.bottom, 12)
@@ -374,8 +434,9 @@ extension View {
 enum ChatText {
     /// `mentions` (group window only): lowercased member handle → its color. Each `@handle`
     /// that `GroupMention` would route on is drawn in that member's color (`@all` in accent).
-    static func attributed(_ text: String, cwd: String, mentions: [String: Color] = [:]) -> AttributedString {
-        var attributed = AssistantText.styled(text)
+    static func attributed(_ text: String, cwd: String, mentions: [String: Color] = [:],
+                           accent: AccentStyle) -> AttributedString {
+        var attributed = AssistantText.styled(text, accent: accent)
         let plain = String(attributed.characters)
         if !mentions.isEmpty {
             for token in GroupMention.mentions(plain, names: Array(mentions.keys)) {
@@ -384,7 +445,7 @@ enum ChatText {
                                                    limitedBy: characters.endIndex),
                       let end = characters.index(start, offsetBy: token.length,
                                                  limitedBy: characters.endIndex) else { continue }
-                attributed[start..<end].foregroundColor = mentions[token.name.lowercased()] ?? Theme.accent
+                attributed[start..<end].foregroundColor = mentions[token.name.lowercased()] ?? accent.color
                 attributed[start..<end].font = .system(size: 14, weight: .medium)
             }
         }
@@ -399,7 +460,7 @@ enum ChatText {
             guard let url = components?.url else { continue }
             attributed[start..<end].link = url
             attributed[start..<end].underlineStyle = .single
-            attributed[start..<end].foregroundColor = Theme.accent
+            attributed[start..<end].foregroundColor = accent.color
         }
         return attributed
     }
@@ -409,6 +470,7 @@ enum ChatText {
 /// tables as a grid, fenced code monospaced, headings bold, paragraphs as styled text with
 /// file paths clickable. Each block stays selectable.
 struct ChatMarkdownView: View {
+    @Environment(\.accentStyle) private var accentStyle
     let text: String
     let cwd: String
     var fontSize: CGFloat = 14
@@ -425,13 +487,13 @@ struct ChatMarkdownView: View {
     @ViewBuilder private func block(_ block: ChatBlock) -> some View {
         switch block {
         case let .paragraph(text):
-            Text(ChatText.attributed(text, cwd: cwd, mentions: mentions))
+            Text(ChatText.attributed(text, cwd: cwd, mentions: mentions, accent: accentStyle))
                 .font(.system(size: fontSize))
                 .lineSpacing(3)
                 .textSelection(.enabled)
                 .fixedSize(horizontal: false, vertical: true)
         case let .heading(level, text):
-            Text(ChatText.attributed(text, cwd: cwd))
+            Text(ChatText.attributed(text, cwd: cwd, accent: accentStyle))
                 .font(.system(size: level <= 1 ? fontSize + 3 : fontSize + 1, weight: .semibold))
                 .textSelection(.enabled)
                 .fixedSize(horizontal: false, vertical: true)
@@ -456,6 +518,7 @@ struct ChatMarkdownView: View {
 /// on the clipboard as markdown and as tab-separated rows for spreadsheets. Wider than the
 /// message, it scrolls sideways and keeps its width; a cell wraps at `maxCellWidth`.
 private struct ChatTableView: View {
+    @Environment(\.accentStyle) private var accentStyle
     static let maxCellWidth: CGFloat = 360
 
     let header: [String]
@@ -508,9 +571,11 @@ private struct ChatTableView: View {
 
     private func cell(_ text: String, bold: Bool = false) -> some View {
         CappedWidth(cap: Self.maxCellWidth) {
-            Text(ChatText.attributed(text, cwd: cwd))
+            Text(ChatText.attributed(text, cwd: cwd, accent: accentStyle))
                 .font(.system(size: fontSize - 1))
                 .fontWeight(bold ? .semibold : .regular)
+                // Each cell its own selection, as each paragraph is; Copy table takes the grid.
+                .textSelection(.enabled)
                 .fixedSize(horizontal: false, vertical: true)
         }
     }
@@ -585,6 +650,7 @@ private struct NoticeLine: View {
 
 /// The human's message, right-aligned. Shared with the group window.
 struct PromptBubble: View {
+    @Environment(\.accentStyle) private var accentStyle
     let text: String
     let source: String?
     let ts: String
@@ -600,7 +666,7 @@ struct PromptBubble: View {
                     .padding(.horizontal, 13).padding(.vertical, 9)
                     .background(UnevenRoundedRectangle(topLeadingRadius: 14, bottomLeadingRadius: 14,
                                                        bottomTrailingRadius: 4, topTrailingRadius: 14)
-                        .fill(Theme.userPromptBackground))
+                        .fill(accentStyle.promptBackground))
                 HStack(spacing: 4) {
                     CopyControl(label: "Copy message", copied: $copied) { ChatClipboard.copy(text) }
                         .revealed(when: hovering || copied)
@@ -801,8 +867,7 @@ struct AskCard: View {
                 HStack {
                     Spacer()
                     Button("Submit answers") { onSubmit(draft.answers) }
-                        .buttonStyle(.borderedProminent)
-                        .tint(Theme.accent)
+                        .buttonStyle(.accentProminent)
                         .disabled(!draft.isComplete)
                         .keyboardShortcut(.return, modifiers: .command)
                         .accessibilityIdentifier("ask-submit")
@@ -821,6 +886,7 @@ struct AskCard: View {
 /// One question of an `AskCard`: header chip, text, its options and the Other field, all
 /// reading and writing the shared `AskDraft` so the card and the overlay stay in step.
 struct AskQuestionView: View {
+    @Environment(\.accentStyle) private var accentStyle
     @Binding var draft: AskDraft
     let index: Int
 
@@ -840,7 +906,14 @@ struct AskQuestionView: View {
                     Text("Pick any").font(.system(size: 11)).foregroundStyle(Theme.secondaryText)
                 }
             }
-            Text(question.question).font(.system(size: 14, weight: .medium)).fixedSize(horizontal: false, vertical: true)
+            Text(question.question).font(.system(size: 14, weight: .medium))
+                .textSelection(.enabled)
+                .fixedSize(horizontal: false, vertical: true)
+            if let detail = question.detail, !detail.isEmpty {
+                Text(detail).font(.system(size: 12.5)).foregroundStyle(Theme.secondaryText)
+                    .textSelection(.enabled)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
             ForEach(question.options.indices, id: \.self) { o in
                 option(q, o, question.options[o], multi: question.multiSelect)
             }
@@ -858,7 +931,7 @@ struct AskQuestionView: View {
                 Image(systemName: multi ? (selected ? "checkmark.square.fill" : "square")
                                         : (selected ? "largecircle.fill.circle" : "circle"))
                     .font(.system(size: 14))
-                    .foregroundStyle(selected ? Theme.accent : Theme.secondaryText)
+                    .foregroundStyle(selected ? accentStyle.color : Theme.secondaryText)
                 VStack(alignment: .leading, spacing: 2) {
                     Text(option.label).font(.system(size: 13, weight: .medium)).foregroundStyle(Theme.primaryText)
                     if let description = option.description, !description.isEmpty {
@@ -876,8 +949,9 @@ struct AskQuestionView: View {
                 Spacer(minLength: 0)
             }
             .padding(.horizontal, 10).padding(.vertical, 8)
-            .background(RoundedRectangle(cornerRadius: 8).fill(selected ? Theme.accent.opacity(0.1) : Theme.bubbleBackground))
-            .overlay(RoundedRectangle(cornerRadius: 8).stroke(selected ? Theme.accent : Theme.bubbleBorder))
+            .background(RoundedRectangle(cornerRadius: 8)
+                .fill(selected ? accentStyle.color.opacity(0.1) : Theme.bubbleBackground))
+            .overlay(RoundedRectangle(cornerRadius: 8).stroke(selected ? accentStyle.color : Theme.bubbleBorder))
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -900,31 +974,58 @@ private struct AskPendingRow: View {
     }
 }
 
+/// An answered (or closed) question: each question in full — wrapping, selectable — after its
+/// header as a small chip. The header alone is a ≤12-character label, never
+/// the question.
 struct AskSummary: View {
     let questions: [AskQuestion]
     var answers: [String]? = nil
     var leading: CGFloat = 34
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 2) {
+        VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 6) {
                 Image(systemName: "checkmark.circle.fill").foregroundStyle(Theme.checkGreen)
-                Text("Asked: " + questions.map { $0.header.isEmpty ? $0.question : $0.header }
-                    .joined(separator: " · "))
+                Text(questions.count > 1 ? "Asked \(questions.count) questions" : "Asked")
                     .foregroundStyle(Theme.secondaryText)
             }
-            if let answers, answers.count == questions.count {
-                ForEach(questions.indices, id: \.self) { i in
-                    let q = questions[i]
-                    let answer = answers[i].isEmpty ? "(no answer)" : answers[i]
-                    Text("\(q.header.isEmpty ? q.question : q.header) → \(answer)")
-                        .foregroundStyle(Theme.secondaryText)
-                        .textSelection(.enabled)
+            ForEach(questions.indices, id: \.self) { i in
+                let q = questions[i]
+                VStack(alignment: .leading, spacing: 2) {
+                    HStack(alignment: .firstTextBaseline, spacing: 6) {
+                        if !q.header.isEmpty {
+                            Text(q.header.uppercased())
+                                .font(.system(size: 9.5, weight: .semibold)).tracking(0.4)
+                                .foregroundStyle(Theme.secondaryText)
+                                .padding(.horizontal, 5).padding(.vertical, 2)
+                                .background(Rectangle().fill(Theme.chipBackground))
+                                .fixedSize()
+                        }
+                        Text(q.question)
+                            .foregroundStyle(Theme.primaryText)
+                            .textSelection(.enabled)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    if let detail = q.detail, !detail.isEmpty {
+                        Text(detail)
+                            .foregroundStyle(Theme.secondaryText)
+                            .textSelection(.enabled)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    // The recorded answer (a ledger `.answered`), when the card was answered here.
+                    if let answers, answers.count == questions.count {
+                        Text("→ " + (answers[i].isEmpty ? "(no answer)" : answers[i]))
+                            .foregroundStyle(Theme.secondaryText)
+                            .textSelection(.enabled)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
                 }
+                .padding(.leading, 20)
             }
         }
         .font(.system(size: 11.5))
         .padding(.leading, leading)
+        .accessibilityIdentifier("ask-summary")
     }
 }
 
@@ -940,7 +1041,7 @@ private struct NeedsCard: View {
                 Text(text).font(.system(size: 13.5)).fixedSize(horizontal: false, vertical: true)
                 HStack(spacing: 8) {
                     Button("Allow") { model.allowPermission(session) }
-                        .buttonStyle(.borderedProminent).tint(Theme.accent)
+                        .buttonStyle(.accentProminent)
                     Button("Deny") { model.interrupt(session) }
                     // An ACP tab has no terminal to open.
                     if !session.backend.isACP {
@@ -979,6 +1080,7 @@ private struct CardHeader: View {
 /// Shift+Enter is a newline, files dropped or attached ride along as escaped paths, and
 /// while the agent works the send button becomes Stop (Esc).
 struct ChatComposer: View {
+    @Environment(\.accentStyle) private var accentStyle
     @EnvironmentObject var model: AppModel
     let session: AgentSession
     let isWorking: Bool
@@ -1112,7 +1214,7 @@ struct ChatComposer: View {
                                    onStop: { model.interrupt(session) }, onSend: send)
             }
         }
-        .composerBox(focused: focused || slashOpen || fileMenu != nil)
+        .composerBox(focused: focused || slashOpen || fileMenu != nil, accent: accentStyle.color)
         // Anchored above the box: a zero-height strip on its top edge, the list hanging up from it.
         .overlay(alignment: .top) {
             if slashOpen {
@@ -1239,20 +1341,20 @@ struct ChatComposer: View {
 /// The composer's box: padding, radius, the accent border while focused, the reading width.
 /// Shared by the tab and group composers so the two can't drift.
 extension View {
-    func composerChrome(focused: Bool) -> some View {
-        composerBox(focused: focused).composerColumn()
+    func composerChrome(focused: Bool, accent: Color) -> some View {
+        composerBox(focused: focused, accent: accent).composerColumn()
     }
 
     /// The box itself.
-    func composerBox(focused: Bool) -> some View {
+    func composerBox(focused: Bool, accent: Color) -> some View {
         padding(.horizontal, 10).padding(.vertical, 8)
             .background(RoundedRectangle(cornerRadius: 12).fill(Theme.bubbleBackground))
-            .overlay(RoundedRectangle(cornerRadius: 12).stroke(focused ? Theme.accent : Theme.bubbleBorder))
+            .overlay(RoundedRectangle(cornerRadius: 12).stroke(focused ? accent : Theme.bubbleBorder))
     }
 
     /// Where the box sits: the timeline's reading width and margins.
     func composerColumn() -> some View {
-        frame(maxWidth: 760)
+        chatColumnWidth()
             .frame(maxWidth: .infinity)
             .padding(.horizontal, 28).padding(.top, 6).padding(.bottom, 10)
     }
@@ -1273,6 +1375,7 @@ struct ComposerHint: View {
 
 /// Send, or Stop while the agent works and nothing is typed.
 struct ComposerSendButton: View {
+    @Environment(\.accentStyle) private var accentStyle
     let stop: Bool
     let hasContent: Bool
     let isWorking: Bool
@@ -1291,9 +1394,10 @@ struct ComposerSendButton: View {
             .accessibilityIdentifier("chat-stop")
         } else {
             Button(action: onSend) {
-                Image(systemName: "arrow.up").font(.system(size: 13, weight: .bold)).foregroundStyle(.white)
+                Image(systemName: "arrow.up").font(.system(size: 13, weight: .bold))
+                    .foregroundStyle(accentStyle.onColor)
                     .frame(width: 28, height: 28)
-                    .background(Circle().fill(hasContent ? Theme.accent : Theme.pendingGray))
+                    .background(Circle().fill(hasContent ? accentStyle.color : Theme.pendingGray))
             }
             .buttonStyle(.plain)
             .disabled(!hasContent)
@@ -1334,5 +1438,24 @@ struct DayDivider: View {
         .padding(.vertical, 4)
         .accessibilityElement(children: .combine)
         .accessibilityAddTraits(.isHeader)
+    }
+}
+
+/// The Chat column's width, decided once: 760 pt, or the whole pane when Settings → Appearance asks.
+enum ChatColumn {
+    static func maxWidth(fullWidth: Bool) -> CGFloat { fullWidth ? .infinity : 760 }
+}
+
+private struct ChatColumnWidth: ViewModifier {
+    @Environment(\.chatFullWidth) private var fullWidth
+    let alignment: Alignment
+    func body(content: Content) -> some View {
+        content.frame(maxWidth: ChatColumn.maxWidth(fullWidth: fullWidth), alignment: alignment)
+    }
+}
+
+extension View {
+    func chatColumnWidth(alignment: Alignment = .center) -> some View {
+        modifier(ChatColumnWidth(alignment: alignment))
     }
 }

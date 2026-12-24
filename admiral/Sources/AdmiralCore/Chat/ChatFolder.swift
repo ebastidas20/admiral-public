@@ -128,6 +128,8 @@ public enum ChatFolder {
             case .hook:
                 guard let text = event.text, !text.isEmpty else { continue }
                 items.append(.hook(id: index, text: text, ts: event.ts))
+            case .cleared:
+                continue   // read as the cut and its notice (`ChatHistory.timeline(sinceClear:)`)
             case .resolved:
                 closeOpen(&items, asks: true)
             case .answered:

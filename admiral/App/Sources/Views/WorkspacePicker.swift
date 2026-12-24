@@ -5,6 +5,7 @@ import AdmiralCore
 /// opening `WorkspaceMenu`. Drawn by us rather than as a system pop-up so each entry can carry
 /// its folder, a "last used" note and a "not found" state.
 struct WorkspaceField: View {
+    @Environment(\.accentStyle) private var accentStyle
     let workspace: SavedWorkspace?
     let open: Bool
     let toggle: () -> Void
@@ -14,7 +15,7 @@ struct WorkspaceField: View {
             HStack(spacing: 9) {
                 Image(systemName: "folder")
                     .font(.system(size: 13))
-                    .foregroundStyle(workspace == nil ? Theme.secondaryText : Theme.accent)
+                    .foregroundStyle(workspace == nil ? Theme.secondaryText : accentStyle.color)
                 if let workspace {
                     Text(workspace.name).font(.system(size: 12.5, weight: .medium))
                         .foregroundStyle(Theme.primaryText).lineLimit(1).layoutPriority(1)
@@ -30,7 +31,7 @@ struct WorkspaceField: View {
             .padding(.horizontal, 9).padding(.vertical, 7)
             .background(RoundedRectangle(cornerRadius: 7, style: .continuous).fill(Theme.chipBackground))
             .overlay(RoundedRectangle(cornerRadius: 7, style: .continuous)
-                .stroke(open ? Theme.accent : Color.clear, lineWidth: 1))
+                .stroke(open ? accentStyle.color : Color.clear, lineWidth: 1))
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)

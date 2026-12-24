@@ -34,6 +34,9 @@ public struct ChatEvent: Codable, Equatable, Sendable {
         /// A tool call and, once it ended, its result — read from an ACP tab's transcript
         /// (`ChatHistory`'s `tools`), never written to the ledger. Carries `tool`.
         case tool
+        /// The user cleared this tab's Chat window (`SessionManager.clearChat`): nothing older is
+        /// shown. Hides only; the agent and the transcript are untouched.
+        case cleared
     }
 
     public var ts: String
@@ -155,15 +158,20 @@ public struct AskQuestion: Codable, Equatable, Sendable {
     public var header: String
     public var multiSelect: Bool
     public var options: [AskOption]
+    /// Secondary text under the question, never instead of it: an ACP elicitation field's
+    /// `description` when the elicitation's `message` is the question.
+    public var detail: String?
 
-    public init(question: String, header: String, multiSelect: Bool = false, options: [AskOption]) {
+    public init(question: String, header: String, multiSelect: Bool = false, options: [AskOption],
+                detail: String? = nil) {
         self.question = question
         self.header = header
         self.multiSelect = multiSelect
         self.options = options
+        self.detail = detail
     }
 
-    enum CodingKeys: String, CodingKey { case question, header, multiSelect, options }
+    enum CodingKeys: String, CodingKey { case question, header, multiSelect, options, detail }
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -171,6 +179,7 @@ public struct AskQuestion: Codable, Equatable, Sendable {
         header = try c.decodeIfPresent(String.self, forKey: .header) ?? ""
         multiSelect = try c.decodeIfPresent(Bool.self, forKey: .multiSelect) ?? false
         options = try c.decodeIfPresent([AskOption].self, forKey: .options) ?? []
+        detail = try c.decodeIfPresent(String.self, forKey: .detail)
     }
 }
 

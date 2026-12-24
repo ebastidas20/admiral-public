@@ -7,6 +7,7 @@ import AdmiralCore
 /// lives there, not here. Closed by Close in its `SheetFooter` (or Esc): nothing is
 /// lost on the way out, since a schedule saves with Save and Enabled applies at once.
 struct SchedulesWindow: View {
+    @Environment(\.accentStyle) private var accentStyle
     @EnvironmentObject private var model: AppModel
     @Environment(\.dismiss) private var dismiss
     @State private var overviews: [SchedulerService.Overview] = []
@@ -113,7 +114,7 @@ struct SchedulesWindow: View {
                     Spacer(minLength: 0)
                     if overview.lastRun != nil {
                         Circle()
-                            .fill(ScheduleStyle.color(overview))
+                            .fill(ScheduleStyle.color(overview, accent: accentStyle.color))
                             .frame(width: 7, height: 7)
                             .opacity(schedule.enabled ? 1 : 0.45)
                             .help(ScheduleStyle.lastRunHelp(overview))
@@ -210,7 +211,7 @@ struct SchedulesWindow: View {
             Text("A schedule sends a prompt to a new tab, in a folder, on a cron.")
                 .font(.system(size: 12)).foregroundStyle(Theme.secondaryText)
             Button("New Schedule", action: startCreating)
-                .buttonStyle(.borderedProminent)
+                .buttonStyle(.accentProminent)
                 .padding(.top, 4)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -543,7 +544,7 @@ struct ScheduleEditor: View {
     private var actions: some View {
         HStack(spacing: 8) {
             Button(schedule == nil ? "Create Schedule" : "Save Changes", action: save)
-                .buttonStyle(.borderedProminent)
+                .buttonStyle(.accentProminent)
                 .keyboardShortcut(.defaultAction)
                 .accessibilityIdentifier("schedule-save")
             if schedule != nil {
@@ -668,6 +669,7 @@ struct ScheduleEditor: View {
 /// A schedule's runs, newest first. A run that got a session opens it — its tab, or the
 /// conversation resumed in a new one.
 struct ScheduleRunsView: View {
+    @Environment(\.accentStyle) private var accentStyle
     @EnvironmentObject private var model: AppModel
     let schedule: Schedule
 
@@ -696,7 +698,7 @@ struct ScheduleRunsView: View {
     private func row(_ run: ScheduleRun) -> some View {
         HStack(spacing: 10) {
             HStack(spacing: 6) {
-                Circle().fill(ScheduleStyle.color(run.status)).frame(width: 7, height: 7)
+                Circle().fill(ScheduleStyle.color(run.status, accent: accentStyle.color)).frame(width: 7, height: 7)
                 Text(ScheduleStyle.label(run.status))
                     .font(.system(size: 12, weight: .medium)).foregroundStyle(Theme.primaryText)
             }
@@ -724,11 +726,11 @@ struct ScheduleRunsView: View {
 }
 
 enum ScheduleStyle {
-    static func color(_ status: ScheduleRun.Status?) -> Color {
+    static func color(_ status: ScheduleRun.Status?, accent: Color) -> Color {
         switch status {
         case .succeeded: return Theme.checkGreen
         case .failed, .timedOut: return .red
-        case .running: return Theme.accent
+        case .running: return accent
         case .skipped, .missed: return .orange
         case nil: return Theme.secondaryText.opacity(0.4)
         }
@@ -736,8 +738,8 @@ enum ScheduleStyle {
 
     /// A list row's dot: red while the latest fire went wrong, as the sidebar's dot, else how
     /// the last run ended.
-    static func color(_ overview: SchedulerService.Overview) -> Color {
-        overview.needsAttention ? color(.failed) : color(overview.lastRun?.status)
+    static func color(_ overview: SchedulerService.Overview, accent: Color) -> Color {
+        overview.needsAttention ? color(.failed, accent: accent) : color(overview.lastRun?.status, accent: accent)
     }
 
     static func lastRunHelp(_ overview: SchedulerService.Overview) -> String {
