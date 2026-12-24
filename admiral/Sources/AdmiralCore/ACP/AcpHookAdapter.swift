@@ -24,6 +24,8 @@ public struct AcpHookAdapter: AcpTurnHooks {
     private let runner: CommandRunner?
     private let transcriptPath: String?
     private let edits = EditTracker()
+    /// Tool calls still being tracked (tests).
+    var trackedToolCalls: Int { edits.openCount }
     /// This tab's repo roots by folder — each git ask may be a `docker exec`.
     private let roots = GitRootCache()
 
@@ -107,28 +109,50 @@ public struct AcpHookAdapter: AcpTurnHooks {
 }
 
 /// Per-tool-call state for `onToolCall`: what is known so far, and whether it was recorded.
+/// A call is forgotten once it can record nothing more — recorded, failed, or completed as
+/// something other than an edit — so a long session does not keep every call it ever made;
+/// the last `finishedCap` finished ids are kept so a late update cannot record one again.
 private final class EditTracker: @unchecked Sendable {
     private struct Call {
         var kind: String?
         var completed = false
         var locations: [String] = []
-        var recorded = false
     }
+    static let finishedCap = 256
     private let lock = NSLock()
     private var calls: [String: Call] = [:]
+    private var finished: Set<String> = []
+    private var finishedOrder: [String] = []
 
     /// Folds an event in; returns the paths to record now (empty unless this event made the
     /// call a completed edit with locations for the first time).
     func merge(id: String, kind: String?, status: String?, locations: [String]) -> [String] {
         lock.withLock {
+            guard !finished.contains(id) else { return [] }
             var call = calls[id] ?? Call()
             if let kind { call.kind = kind }
             if status == "completed" { call.completed = true }
             for path in locations where !call.locations.contains(path) { call.locations.append(path) }
-            defer { calls[id] = call }
-            guard !call.recorded, call.completed, call.kind == "edit", !call.locations.isEmpty else { return [] }
-            call.recorded = true
-            return call.locations
+            if call.completed, call.kind == "edit", !call.locations.isEmpty {
+                finish(id)
+                return call.locations
+            }
+            if status == "failed" || (call.completed && call.kind != nil && call.kind != "edit") {
+                finish(id)
+            } else {
+                calls[id] = call
+            }
+            return []
         }
+    }
+
+    /// Open entries (tests).
+    var openCount: Int { lock.withLock { calls.count } }
+
+    private func finish(_ id: String) {
+        calls[id] = nil
+        finished.insert(id)
+        finishedOrder.append(id)
+        if finishedOrder.count > Self.finishedCap { finished.remove(finishedOrder.removeFirst()) }
     }
 }

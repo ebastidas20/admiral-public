@@ -145,7 +145,7 @@ public final class ProcessAcpTransport: AcpTransport, @unchecked Sendable {
     }
 
     /// Splits a byte stream into `\n`-terminated lines (tolerating `\r\n`).
-    private final class LineBuffer: @unchecked Sendable {
+    final class LineBuffer: @unchecked Sendable {
         private var buffer = Data()
         private var finished = false
         private let lock = NSLock()
@@ -162,11 +162,15 @@ public final class ProcessAcpTransport: AcpTransport, @unchecked Sendable {
             lock.lock()
             defer { lock.unlock() }
             buffer.append(data)
+            // Walk the lines in place and drop what they used once: copying the rest of the
+            // buffer after every line made a chunk of many short lines quadratic.
             var out: [String] = []
-            while let nl = buffer.firstIndex(of: 0x0A) {
-                out.append(Self.string(buffer[buffer.startIndex..<nl]))
-                buffer = Data(buffer[buffer.index(after: nl)...])
+            var start = buffer.startIndex
+            while let nl = buffer[start...].firstIndex(of: 0x0A) {
+                out.append(Self.string(buffer[start..<nl]))
+                start = buffer.index(after: nl)
             }
+            if start != buffer.startIndex { buffer.removeSubrange(buffer.startIndex..<start) }
             return out
         }
 

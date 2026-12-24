@@ -47,10 +47,15 @@ public actor JSONRPCConnection {
 
     /// A wire line as it may go in the log: bearer tokens masked, cut at `traceLimit`. Every
     /// logged line from the agent passes through here — traced, non-JSON or unmatched.
+    ///
+    /// Cut first, then masked: a replayed history can be megabytes, and the regex and a full
+    /// `count` over it, per line, was the cost. A token the cut splits is masked by what is
+    /// left of it; anything past the cut is gone either way.
     static func loggable(_ line: String) -> String {
-        let masked = line.replacingOccurrences(
+        let head = line.prefix(traceLimit)
+        let masked = head.replacingOccurrences(
             of: #"Bearer [^"\\]+"#, with: "Bearer ***", options: .regularExpression)
-        return masked.count > traceLimit ? String(masked.prefix(traceLimit)) + "\u{2026}" : masked
+        return head.endIndex < line.endIndex ? masked + "\u{2026}" : masked
     }
 
     public func onRequest(_ handler: @escaping @Sendable (String, JSONValue) async throws -> JSONValue) {

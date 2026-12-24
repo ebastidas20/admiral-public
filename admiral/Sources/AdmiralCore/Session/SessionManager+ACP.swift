@@ -282,11 +282,16 @@ extension SessionManager {
     /// A chat-ledger timestamp for an ACP event, to the millisecond like the mirror's lines.
     /// The ledger and the mirror are merged by time, so a whole-second stamp would sort a
     /// permission card BEFORE the prompt that led to it — and that prompt would close it.
-    nonisolated public static func acpChatTimestamp(_ now: Date = Date()) -> String {
+    /// One formatter, kept on the main actor (every caller is), instead of one built per stamp.
+    public static func acpChatTimestamp(_ now: Date = Date()) -> String {
+        acpChatFormatter.string(from: now)
+    }
+
+    private static let acpChatFormatter: ISO8601DateFormatter = {
         let f = ISO8601DateFormatter()
         f.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-        return f.string(from: now)
-    }
+        return f
+    }()
 
     /// The agent's open requests were answered or cancelled: their cards close.
     private func acpRequestsResolved(_ id: UUID) {
