@@ -585,6 +585,7 @@ struct SessionRowContent: View, Equatable {
     }
 
     var body: some View {
+        let _ = PerfCounters.countSidebarRowBody()
         ItemButton(
             icon: {
                 // While busy a comet orbits the avatar. Unseen work shows as a badge on it in the

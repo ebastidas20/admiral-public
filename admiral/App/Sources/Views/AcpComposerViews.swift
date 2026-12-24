@@ -12,8 +12,13 @@ struct AcpOptionChips: View {
     let onError: (String?) -> Void
 
     var body: some View {
-        ViewThatFits(in: .horizontal) {
-            chips
+        let _ = PerfCounters.countOptionChips()
+        // One structure, never a `ViewThatFits` of the chips and a scroll view of them: that measured
+        // both on every layout of the window, and as the composer's row was offered different
+        // widths it swapped between them, tearing down and making every chip's menu (an
+        // NSPopUpButton) again — about a fifth of the main thread in a real app with tabs streaming.
+        // The scroll view is as wide as the chips when they fit, and scrolls when they don't.
+        UpToIdealWidth {
             ScrollView(.horizontal, showsIndicators: false) { chips }
         }
     }
@@ -33,6 +38,22 @@ struct AcpOptionChips: View {
         Task {
             if let error = await model.setACPConfigOption(session, id: option.id, value: value) { onError(error) }
         }
+    }
+}
+
+/// Its one child at its ideal width, or the width offered when that is less: what `ViewThatFits`
+/// between content and a scroll view of it gives, without two structures to swap between.
+struct UpToIdealWidth: Layout {
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        guard let child = subviews.first else { return .zero }
+        let ideal = child.sizeThatFits(ProposedViewSize(width: nil, height: proposal.height))
+        let width = min(ideal.width, proposal.width ?? ideal.width)
+        let height = child.sizeThatFits(ProposedViewSize(width: width, height: proposal.height)).height
+        return CGSize(width: width, height: height)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        subviews.first?.place(at: bounds.origin, proposal: ProposedViewSize(bounds.size))
     }
 }
 

@@ -9,8 +9,18 @@ struct ToolCard: View {
     /// A label before the status mark — the Activity panel's duration. Chat leaves it off.
     var trailing: String? = nil
 
-    @State private var expanded = false
+    @State private var localExpanded = false
     @Environment(\.toolCardsStartExpanded) private var startExpanded
+    @Environment(\.chatRowChoices) private var choices
+
+    /// Open or not: the Chat view's record of it (`ChatRowChoices`), so the card comes back open
+    /// after a spell drawn as a spacer; elsewhere (the Activity panel) the card's own.
+    private var expanded: Bool {
+        get { choices?.isOn("tool:\(tool.id)", otherwise: false) ?? localExpanded }
+        nonmutating set {
+            if let choices { choices.set("tool:\(tool.id)", newValue) } else { localExpanded = newValue }
+        }
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -79,8 +89,9 @@ struct ToolCard: View {
     @ViewBuilder private var detail: some View {
         switch tool.detail {
         case .none: EmptyView()
-        case let .output(text): ToolOutputView(text: text)
-        case let .diff(path, hunks, created): ToolDiffView(path: path, hunks: hunks, created: created)
+        case let .output(text): ToolOutputView(text: text, heightKey: "output:\(tool.id)")
+        case let .diff(path, hunks, created):
+            ToolDiffView(path: path, hunks: hunks, created: created, choiceKey: "diff:\(tool.id)")
         }
     }
 
@@ -139,13 +150,24 @@ private struct ToolOutputView: View {
     @State private var copied = false
     @State private var hovering = false
     @State private var contentHeight: CGFloat = 0
+    /// Where the Chat view keeps the measured height (`ChatRowChoices.heights`): drawn again after
+    /// a spell as a spacer, the output opens at its height at once — measuring from zero made it
+    /// short for a frame, then full, and each change moved the reader's offset.
+    let heightKey: String?
+    @Environment(\.chatRowChoices) private var choices
 
     /// 12 lines of 11.5pt mono, plus the text's vertical padding.
     private static let maxHeight: CGFloat = 12 * 14 + 16
 
-    init(text: String) {
+    init(text: String, heightKey: String? = nil) {
         self.text = text
         self.shown = ChatTool.shown(text)
+        self.heightKey = heightKey
+    }
+
+    /// The measured height, or the one kept from before while this view has not measured yet.
+    private var height: CGFloat {
+        contentHeight > 0 ? contentHeight : heightKey.flatMap { choices?.heights[$0] } ?? 0
     }
 
     var body: some View {
@@ -158,9 +180,12 @@ private struct ToolOutputView: View {
             }
             // Height from the measured content, so wrapped long lines count too.
             ScrollView(.vertical) {
-                content.onGeometryChange(for: CGFloat.self) { $0.size.height } action: { contentHeight = $0 }
+                content.onGeometryChange(for: CGFloat.self) { $0.size.height } action: { measured in
+                    contentHeight = measured
+                    if let heightKey { choices?.heights[heightKey] = measured }
+                }
             }
-            .frame(height: min(contentHeight, Self.maxHeight))
+            .frame(height: min(height, Self.maxHeight))
         }
         .overlay(alignment: .topTrailing) {
             CopyControl(label: "Copy output", copied: $copied) { ChatClipboard.copy(text) }
@@ -190,15 +215,26 @@ private struct ToolDiffView: View {
     private let rows: [LineDiff.NumberedLine]
     private let gutter: CGFloat
 
-    @State private var showAll = false
+    /// The Chat view's record of "Show all" (`ChatRowChoices`), under this key; else the view's own.
+    let choiceKey: String?
+    @State private var localShowAll = false
+    @Environment(\.chatRowChoices) private var choices
+
+    private var showAll: Bool {
+        get { choiceKey.flatMap { choices?.isOn($0, otherwise: false) } ?? localShowAll }
+        nonmutating set {
+            if let choiceKey, let choices { choices.set(choiceKey, newValue) } else { localShowAll = newValue }
+        }
+    }
 
     private static let collapsedLines = 40
     /// "Show all" still stops here: every row is its own view in an eager stack.
     private static let maxLines = 500
 
-    init(path: String, hunks: [LineDiff.Hunk], created: Bool) {
+    init(path: String, hunks: [LineDiff.Hunk], created: Bool, choiceKey: String? = nil) {
         self.path = path
         self.created = created
+        self.choiceKey = choiceKey
         let rows = LineDiff.numbered(hunks)
         self.rows = rows
         self.gutter = Self.gutterWidth(rows)

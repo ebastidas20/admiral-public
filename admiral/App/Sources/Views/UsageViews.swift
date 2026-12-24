@@ -52,7 +52,19 @@ struct CompactGlyph: View {
 /// The quiet line under a turn's reply (ACP or Claude): the totals, opening on one row per model.
 struct TurnTokensFooter: View {
     let tokens: TurnTokens
-    @State private var open: Bool
+    /// The Chat view's record of open (`ChatRowChoices`), under this key; else the view's own.
+    let choiceKey: String?
+    private let initiallyOpen: Bool
+    @State private var localOpen: Bool
+    @Environment(\.chatRowChoices) private var choices
+
+    private var open: Bool {
+        // In a Chat view: the setting (`initiallyOpen`) until the reader opens or closes this one.
+        get { choiceKey.flatMap { choices?.isOn($0, otherwise: initiallyOpen) } ?? localOpen }
+        nonmutating set {
+            if let choiceKey, let choices { choices.set(choiceKey, newValue) } else { localOpen = newValue }
+        }
+    }
 
     /// The chevron's column: the summary starts at the same x whether it is open or not, and the
     /// model rows start where the summary does.
@@ -61,9 +73,11 @@ struct TurnTokensFooter: View {
     static let help = "Tokens processed across this turn\u{2019}s requests \u{2014} "
         + "not the conversation\u{2019}s context."
 
-    init(tokens: TurnTokens, expanded: Bool) {
+    init(tokens: TurnTokens, expanded: Bool, choiceKey: String? = nil) {
         self.tokens = tokens
-        _open = State(initialValue: expanded)
+        self.choiceKey = choiceKey
+        initiallyOpen = expanded
+        _localOpen = State(initialValue: expanded)
     }
 
     var body: some View {

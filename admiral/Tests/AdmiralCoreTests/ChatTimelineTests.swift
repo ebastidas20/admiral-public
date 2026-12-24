@@ -81,6 +81,27 @@ final class ChatTimelineTests: XCTestCase {
         XCTAssertNil(conversation.lastToolAction)
     }
 
+    /// The rows the list draws (`ChatRows.build`) come with the timeline, folded or not as the
+    /// options say, and a change of options is a rebuild.
+    func testRowsFollowTheOptions() {
+        let live: [ChatItem] = [
+            .prompt(id: 1, text: "a", source: nil, ts: "2026-09-21T10:00:00.000Z"),
+            tool(2, "2026-09-21T10:00:01.000Z"),
+            tool(3, "2026-09-21T10:00:02.000Z"),
+            .reply(id: 4, text: "b", ts: "2026-09-21T10:00:03.000Z"),
+        ]
+        let memo = ChatTimeline.Memo(calendar: utc)
+        let shown = memo.timeline(history: [], live: live, options: .init(showActivity: true))
+        XCTAssertEqual(shown.rows, ChatRows.build(shown.items, showActivity: true, dayBreaks: shown.dayBreaks))
+        XCTAssertEqual(shown.rows.map(\.id), [1, 2, 3, 4])
+        let folded = memo.timeline(history: [], live: live, options: .init(showActivity: false))
+        XCTAssertEqual(folded.rows, ChatRows.build(folded.items, showActivity: false, dayBreaks: folded.dayBreaks))
+        XCTAssertEqual(folded.rows.map(\.id), [1, 2, 4], "the two calls fold into one row")
+        XCTAssertEqual(memo.builds, 2, "a change of options rebuilds")
+        _ = memo.timeline(history: [], live: live, options: .init(showActivity: false))
+        XCTAssertEqual(memo.builds, 2, "the same options: kept")
+    }
+
     /// An append parses only the new item's time: the others are kept by id.
     func testAnAppendParsesOnlyTheNewItemsTime() {
         let memo = ChatTimeline.Memo(calendar: utc)
@@ -94,5 +115,31 @@ final class ChatTimelineTests: XCTestCase {
         XCTAssertEqual(memo.parses, 6, "one more parse, for the new item")
         XCTAssertEqual(grown.dayBreaks, [1, 6], "the cached times still place the dividers")
         XCTAssertEqual(grown.dayBreaks, ChatHistory.dayBreaks(grown.items, calendar: utc))
+    }
+
+    /// An open question or permission card, and the newest row, are always drawn; an answered card
+    /// is not.
+    func testOpenCardsAndTheNewestRowAreAlwaysDrawn() {
+        let ts = "2026-09-21T10:00:00.000Z"
+        let live: [ChatItem] = [
+            .ask(id: 1, questions: [], ts: ts, open: true, answers: nil),
+            .ask(id: 2, questions: [], ts: ts, open: false, answers: nil),
+            .needs(id: 3, text: "allow?", ts: ts, open: true),
+            .reply(id: 4, text: "r", ts: ts),
+            .reply(id: 5, text: "r", ts: ts),
+        ]
+        XCTAssertEqual(ChatTimeline(history: [], live: live, calendar: utc).alwaysDrawn, [1, 3, 5])
+        XCTAssertTrue(ChatTimeline(history: [], live: []).alwaysDrawn.isEmpty)
+    }
+
+    /// A reset forgets the kept timeline and the parsed times.
+    func testMemoResetForgetsEverything() {
+        let memo = ChatTimeline.Memo(calendar: utc)
+        let live: [ChatItem] = [.reply(id: 1, text: "r", ts: "2026-09-21T10:00:00.000Z")]
+        _ = memo.timeline(history: [], live: live)
+        memo.reset()
+        _ = memo.timeline(history: [], live: live)
+        XCTAssertEqual(memo.builds, 2)
+        XCTAssertEqual(memo.parses, 2, "the time is parsed again")
     }
 }

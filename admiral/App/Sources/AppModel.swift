@@ -829,7 +829,7 @@ final class AppModel: ObservableObject {
     /// `--session-id` ⇒ no transcript/hooks). Still gets a persistent id and restores on
     /// relaunch via OpenSessionsStore. Spawned via the manager's `executablePath`
     /// (`/bin/zsh`), so only the args differ from claude.
-    private let bashAgentType = AgentType(
+    let bashAgentType = AgentType(
         id: "bash", displayName: "Bash", executableName: "zsh",
         defaultArgs: ["-il"], symbolName: "terminal"
     )
@@ -921,6 +921,38 @@ final class AppModel: ObservableObject {
     /// reopened (the app stays alive), and re-running the restore loop would duplicate sessions.
     private var started = false
     private var bag = Set<AnyCancellable>()
+
+    /// The session manager's changes, passed on to the views at most ten times a second
+    /// (`PublishThrottle`): with many tabs streaming the manager changes dozens of times a second,
+    /// and each forwarded change re-laid out the whole window's SwiftUI root on the main thread a
+    /// scroll needs. What the reader does goes at once (`handlingInput`, and a tab picked, opened,
+    /// closed or moved), so a click or a key never waits and an animation it starts keeps its
+    /// transaction.
+    lazy var managerForward = PublishThrottle(
+        interval: 0.1, now: { ProcessInfo.processInfo.systemUptime },
+        schedule: { delay, run in DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: run) },
+        send: { [weak self] in self?.objectWillChange.send() })
+
+    /// The main thread is dispatching the reader's own key or click right now: set by a local event
+    /// monitor as the event arrives (`watchInput`), cleared on the next turn of the loop once it has
+    /// been handled. `NSApp.currentEvent` would not do: it is the last event dequeued and stays set,
+    /// so for a while after every keystroke all changes counted as the reader's.
+    /// An accessibility press has no event: its changes wait for the throttle (at most 0.1 s).
+    nonisolated(unsafe) static var handlingInput = false
+    private var inputMonitor: Any?
+
+    private func watchInput() {
+        guard inputMonitor == nil else { return }
+        let input: NSEvent.EventTypeMask = [.keyDown, .keyUp, .leftMouseDown, .leftMouseUp, .rightMouseDown,
+                                            .rightMouseUp, .otherMouseDown, .otherMouseUp, .leftMouseDragged]
+        inputMonitor = NSEvent.addLocalMonitorForEvents(matching: input) { event in
+            if !Self.handlingInput {
+                Self.handlingInput = true
+                DispatchQueue.main.async { Self.handlingInput = false }
+            }
+            return event
+        }
+    }
 
     init() {
         let args = ProcessInfo.processInfo.arguments
@@ -1157,9 +1189,24 @@ final class AppModel: ObservableObject {
 
         // SwiftUI does NOT propagate a nested ObservableObject's changes to observers of
         // the parent, so forward the SessionManager's change notifications. Without this,
-        // mutating `sessions` never redraws the views.
+        // mutating `sessions` never redraws the views. Through `managerForward`, at most ten
+        // times a second, except at once for what the reader did (see there).
+        watchInput()
         manager.objectWillChange
-            .sink { [weak self] in self?.objectWillChange.send() }
+            .sink { [weak self] in self?.managerForward.changed(immediate: Self.handlingInput) }
+            .store(in: &bag)
+        // Picking a tab, a tab opening or closing, or the tabs reordered (a live drag in the sidebar,
+        // an animated move) redraws at once whoever caused it.
+        manager.$selectedID
+            .dropFirst()
+            .removeDuplicates()
+            .sink { [weak self] _ in self?.managerForward.changed(immediate: true) }
+            .store(in: &bag)
+        manager.$sessions
+            .map { $0.map(\.id) }
+            .removeDuplicates()
+            .dropFirst()
+            .sink { [weak self] _ in self?.managerForward.changed(immediate: true) }
             .store(in: &bag)
         // The Dock icon carries the number of badged tabs, unless Settings hide the badge.
         manager.$sessions
@@ -2135,7 +2182,7 @@ final class AppModel: ObservableObject {
         sessions.allowPermission(session.id)
     }
 
-    private func tick() {
+    func tick() {
         sessions.refreshStatuses()
         if scratchAutoClose { sessions.reapIdleScratchTabs() }
         sessions.sleepIdleTabs()

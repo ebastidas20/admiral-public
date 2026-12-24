@@ -149,10 +149,20 @@ open -n -W --env ADMIRAL_SUPPORT_DIR=<tmp> --env ADMIRAL_PROFILE=<unique> App/bu
 open -n -W --env ADMIRAL_SUPPORT_DIR=<tmp> --env ADMIRAL_PROFILE=<unique> --env ADMIRAL_SCROLL_FIXTURE=<mirror.jsonl> \
   App/build/Build/Products/Debug/Admiral.app --args -probeChatScroll <dir> -uiTestClaudeHome <empty dir>
                                   # frame pacing while Chat scrolls a fixture up through its pages and back, idle and busy
-                                  # (comet rings + pulse), measured; then asserted: the place holds through ticks and a new
+                                  # (comet rings + pulse), each with Show tool calls on and folded (ADMIRAL_SCROLL_TOOLCALLS=
+                                  # on|off for one); realistic (24 tabs, two streaming) and the page seam (up to a page, back
+                                  # and forth, bottom, back up: page loads, drops, first measures; the table's rows
+                                  # created/reused/measured and height notes), before and after the
+                                  # accessibility tree is live (+ax); measured; then asserted (folded): the place holds through ticks and a new
                                   # item, paging keeps it, Jump to latest lands (twice), a taller composer keeps a reader at
                                   # the bottom there (one scrolled up stays put), tables/code blocks scroll on an overlay
                                   # scroller (the chat keeps the system style; overlay-scroller.png mid-scroll).
+                                  # ADMIRAL_SCROLL_ONLY=assert runs the asserting phase alone (~1 min); =wheel the realistic
+                                  # scenarios alone, driven by synthetic trackpad events handed to the chat's scroll view
+                                  # (phases + momentum; UNVERIFIED — trust it only when its passes show live scrolls > 0
+                                  # and points scrolled; ADMIRAL_SCROLL_DRIVE=wheel drives any run that way). Probe tabs
+                                  # carry option chips. Each pass: root layouts/s, publishes/s by source (manager fields,
+                                  # goals, usage, the forward throttle's sent/folded), the chat's fitting-size asks.
                                   # scroll.json/.txt + PNGs; exit 1 = FAIL,
                                   # 2 = INCONCLUSIVE (window not key — keep it in front; the fixture is real content: never commit it)
 ```
@@ -435,22 +445,48 @@ exactly what `commission` injected, then remove it. Use a scratch dir under your
   from the transcript's tail **by bytes** with exact line ids (`ChatHistory+Tail.swift`; a
   per-path line-count cache, dropped when the file moves), and only when a `ChatStamp`
   (transcript, ledger, anchor) changed since the last read; the timeline sorts on dates parsed
-  once per event. Older pages load on scroll-up. Once history is paged in, the live window is
+  once per event. The column is an **AppKit table** (`ChatListView`, App): a single-column
+  `NSTableView` with views only for the rows on screen, reused as the reader scrolls, each cell an
+  `NSHostingView` holding the row's own SwiftUI view (so rows look and act as before; a cell gets
+  the Chat view's environment handed down, `ChatListRender`, since a hosting view inherits none).
+  Its rows are flat, from Core (`ChatList.rows`: header, empty state, day dividers, timeline rows,
+  an opened run's items, Working, the bottom margin; the 18/4 pt spacing is each row's `gap`), and a
+  change is inserts/removals/reloads by id (`ChatList.diff`), never a reload of the list. Heights are
+  measured once per row content and column width + row options (`ChatListHeights`), offscreen at the
+  column's width: rows near the view at once, the rest a few ms per turn of the loop; until then a
+  row stands at an estimate (or its old height), and a cell whose content changes size inside itself
+  (a tool card opened) reports it. The reader's place is kept by anchor (`ChatList.Anchor`: the rows in
+  view, nearest the middle first, with their offsets, put back on the first still shown after any
+  change — a page prepended, a row measured; on a prepend the estimated rows above it are measured
+  first); a
+  reader at the bottom (within 40 pt) stays there through every change, the viewport's own included.
+  No hover while a scroll gesture runs (`ChatListScrolling`; opened again at a click in the chat,
+  before it is dispatched, and after half a second without movement). Through a width change (a
+  live resize, the sidebar sliding) the heights are kept and the cells on screen report theirs; the
+  heights' key moves once the width holds for 0.3 s or the live resize ends. **Unverified:**
+  VoiceOver reading and Tab focus moving across cells (each a hosting view of its own) have had no
+  manual pass yet. An open question card's draft lives in
+  `ChatRowChoices.askDrafts`, beside the other row choices (a tool card opened, a full diff, turn
+  tokens, a table's offset), so a reused cell comes back as it was. A selection inside a row is lost
+  once the row scrolls off and its cell is reused. `ADMIRAL_CHAT_TABLE=off` brings back the old
+  SwiftUI column: an eager stack whose rows far from the reader are clear spacers of their measured
+  height (`ChatWindow`, `WindowedRow`, `ChatTimeline.alwaysDrawn`; `ADMIRAL_CHAT_WINDOWING=off`
+  draws every row there) with its own prepend restore. Older pages load on scroll-up. Once history is paged in, the live window is
   **anchored** (`setChatAnchor`) to the loaded history so no message falls between them, and
-  `ChatHistory.merged(history:live:)` joins the two; when the reader is back at the bottom
-  `ChatHistory.shouldDropHistory` drops the paged-in history and the newest page is read
-  again. **Clear Chat** (⌘K) hides this tab's conversation without touching the agent: a
+  `ChatHistory.merged(history:live:)` joins the two; once the reader has been back at the bottom
+  for 15 s `ChatHistory.shouldDropHistory` drops the paged-in history and the newest page is read
+  again (heights stay known, so a page paged in again needs no re-measure; the older page is read
+  1.5 screens before the top, `ChatList.nearTop`). **Clear Chat** (⌘K) hides this tab's conversation without touching the agent: a
   ledger `cleared` event, and Chat cuts at the later of it and the mirror's `/clear` marker.
-  A message, once shown, never changes. A code span that is exactly an http(s) URL is a link
-  (`ChatLinks.codeSpanURL`), wide tables and code blocks scroll sideways on an overlay scroller
-  whatever the system's style (`overlayHorizontalScroller`: no layout space, so no late height
-  change; cells wrap at 360 pt; cells, like all agent text, are selectable —
-  `-probeChatSelection`), and any agent message expands into its own
-  window (`ExpandedMessage`). Settings → Appearance "Use the full window width"
-  (`ChatFullWidth`, `admiral.chat.fullWidth`, environment `\.chatFullWidth`) lifts the
-  reading-column cap. An ACP elicitation's `message` is always the question (asked once, even for
-  a multi-field form); each field's description sits under it, and an answered card shows the
-  whole question. The composer **types** into the PTY (`SessionManager.sendTyped`): it never uses a
+  A message, once shown, never changes. A code span that is exactly an http(s) URL is a link (`ChatLinks.codeSpanURL`),
+  wide tables and code blocks scroll sideways on an overlay scroller whatever the system's style
+  (`overlayHorizontalScroller`: no layout space, so no late height change), a wide table fading
+  at its cut edge (cells wrap at 360 pt; cells, like all agent text, are selectable —
+  `-probeChatSelection`), and any agent message expands into its own window (`ExpandedMessage`).
+  Settings → Appearance "Use the full window width" (`ChatFullWidth`, `admiral.chat.fullWidth`,
+  environment `\.chatFullWidth`) lifts the reading-column cap. An ACP elicitation's `message` is always the
+  question (asked once, even for a multi-field form); each field's description sits under it,
+  and an answered card shows the whole question. The composer **types** into the PTY (`SessionManager.sendTyped`): it never uses a
   bracketed paste, because claude wraps a paste in `<pasted_content>` and treats it as
   untrusted, and newlines go as LF (Ctrl+J). `\`+CR left a literal backslash in longer
   messages. An unsent message is kept per tab (`ComposerDrafts` on `AppModel`, in memory, not
@@ -565,7 +601,9 @@ exactly what `commission` injected, then remove it. Use a scratch dir under your
   not a subclass. (Diagnosed: not the launch/focus/accessibility — works in iTerm2,
   whose emulator negotiates the protocol.)
 - **UI** — `AppModel` wires it all and forwards the `SessionManager`'s `ObservableObject`
-  changes; `RootView` (titlebar header + sidebar + detail), `SidebarView`, `DetailView`.
+  changes — through `managerForward` (`PublishThrottle`, Core): at most ten a second, except at
+  once for a tab picked, opened or closed and for the reader's own key or click (`handlingInput`),
+  since each forwarded change re-lays out the window's whole SwiftUI root; `RootView` (titlebar header + sidebar + detail), `SidebarView`, `DetailView`.
   `Theme` centralizes colors (one `surface` color for header/sidebar/content/terminal so
   the blacks match; dark = Warp `#181818`).
   Holding ⌘ alone ~0.5 s shows the ⌘1–⌘9 numbers: `CommandHold` (Core) is the state machine,

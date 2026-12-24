@@ -209,6 +209,10 @@ extension SessionManager {
         }
     }
 
+    /// One agent update into a tab through the same path a live agent's take (`acpUpdate`), for a
+    /// probe or test that drives tabs without an agent. Nothing else calls it.
+    public func injectACPUpdate(_ id: UUID, _ event: AcpUpdate) { acpUpdate(id, event) }
+
     /// The stored reading already says what `reading` says: the same numbers, and — for a live
     /// reading — a time under `contextRestamp` old. Then nothing publishes: an agent reports usage
     /// after every model query, and the "as of" in the hover only needs to move once a minute.

@@ -1440,6 +1440,13 @@ final class SessionManagerAcpTests: XCTestCase {
         XCTAssertEqual(session(s.id)?.contextUsage?.used, 4, "replaced, never accumulated (a compaction drops it)")
     }
 
+    /// The probe seam takes the live path: an injected update lands as the agent's would.
+    func testAnInjectedUpdateTakesTheLivePath() async throws {
+        let s = await readyTab()
+        manager.injectACPUpdate(s.id, .usage(context: ContextUsage(used: 7, size: 100, model: nil), weekly: nil))
+        XCTAssertEqual(session(s.id)?.contextUsage?.used, 7)
+    }
+
     /// An agent reports usage after every model query: the same numbers publish once, and again only
     /// once the stored time is a minute old (so the hover's "as of" moves).
     func testTheSameReadingPublishesOnceAMinute() async {

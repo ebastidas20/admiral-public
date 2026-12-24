@@ -1,4 +1,5 @@
 import AppKit
+import Combine
 import QuartzCore
 import SwiftUI
 import AdmiralCore
@@ -8,12 +9,52 @@ import AdmiralCore
 enum PerfCounters {
     nonisolated(unsafe) static var chatBody = 0
     nonisolated(unsafe) static var statusBarPlans = 0
-    /// Overlay-scroller set-ups run (`OverlayScrollerView`), and hover flags made (`HoverFlag`);
-    /// reported per pass on the integration branch's probe.
+    /// Reply and prompt row bodies run (a hover flip used to re-run one).
+    nonisolated(unsafe) static var rowBodies = 0
+    /// Overlay-scroller set-ups run (`OverlayScrollerView`), and hover flags made (`HoverFlag`).
     nonisolated(unsafe) static var overlayConfigures = 0
     nonisolated(unsafe) static var hoverFlags = 0
+    /// The fan-out of one change: publishes of the session manager and of the app model, chat item
+    /// row bodies (`ChatItemView`) and sidebar tab row bodies (`SessionRow`) run.
+    nonisolated(unsafe) static var managerPublishes = 0
+    nonisolated(unsafe) static var modelPublishes = 0
+    nonisolated(unsafe) static var chatItemBodies = 0
+    nonisolated(unsafe) static var sidebarRowBodies = 0
+    /// The seam: older pages loaded, paged-in history dropped, rows measured for the first time,
+    /// and moves of the drawn-row window.
+    nonisolated(unsafe) static var pageLoads = 0
+    nonisolated(unsafe) static var historyDrops = 0
+    nonisolated(unsafe) static var firstMeasures = 0
+    nonisolated(unsafe) static var windowMoves = 0
+    /// The Chat table (`ChatList`): cells made and reused, rows measured offscreen, and passes that
+    /// noted changed row heights to the table.
+    nonisolated(unsafe) static var tableRowsCreated = 0
+    nonisolated(unsafe) static var tableRowsReused = 0
+    nonisolated(unsafe) static var tableRowsMeasured = 0
+    nonisolated(unsafe) static var tableHeightNotes = 0
+    /// Layouts of the table's cell hosting views; scroll gestures the chat's scroll view began (a
+    /// live scroll: only wheel-driven passes make them); bodies of the composer's option chips.
+    nonisolated(unsafe) static var tableCellLayouts = 0
+    nonisolated(unsafe) static var liveScrolls = 0
+    nonisolated(unsafe) static var optionChips = 0
+    /// Layouts of the window's root hosting view (`countRootLayouts`), fitting-size asks of the chat's
+    /// scroll view, and publishes by source ("manager.sessions", "manager.chats", …, "model").
+    nonisolated(unsafe) static var rootLayouts = 0
+    nonisolated(unsafe) static var chatFittingSizes = 0
+    nonisolated(unsafe) static var publishes: [String: Int] = [:]
+    /// The model's forwarding throttle (`AppModel.managerForward`), read at the start and end of a pass.
+    nonisolated(unsafe) static var forwardSent: () -> Int = { 0 }
+    nonisolated(unsafe) static var forwardFolded: () -> Int = { 0 }
+    /// The row the Chat table last put the reader back on, and where (`ChatListController.keepingPlace`).
+    nonisolated(unsafe) static var lastAnchor = ""
+    /// The last prepend restore: the content height it measured before and after the page.
+    nonisolated(unsafe) static var lastRestore: (before: CGFloat, after: CGFloat)?
 
     @discardableResult static func countChatBody() -> Bool { chatBody += 1; return true }
+    @discardableResult static func countOptionChips() -> Bool { optionChips += 1; return true }
+    @discardableResult static func countRowBody() -> Bool { rowBodies += 1; return true }
+    @discardableResult static func countChatItemBody() -> Bool { chatItemBodies += 1; return true }
+    @discardableResult static func countSidebarRowBody() -> Bool { sidebarRowBodies += 1; return true }
 }
 
 /// `-probeChatScroll <dir>`: how smoothly the Chat view scrolls a long conversation (measured, never
@@ -75,6 +116,9 @@ extension AppModel {
                     status: status, avatarColorHex: color, avatarSymbol: "laptopcomputer")
                 tab.backend = .acp(agentName: "Probe agent")
                 tab.acpSessionID = "acp-\(name)"
+                // The composer's option chips, as a real agent's tab has them (their menus were a
+                // fifth of the main thread in a real app, and a probe tab without them never showed it).
+                tab.acpConfigOptions = Self.probeTabOptions
                 return tab
             }
 
@@ -97,13 +141,96 @@ extension AppModel {
 
             var scenarios: [[String: Any]] = []
             var summary: [String] = []
+            // Every publish counted, for the fan-out columns.
+            let publishCounters = [
+                sessions.objectWillChange.sink { PerfCounters.managerPublishes += 1 },
+                objectWillChange.sink { PerfCounters.modelPublishes += 1 },
+            ] + publishSources().map { name, publisher in
+                publisher.sink { PerfCounters.publishes[name, default: 0] += 1 }
+            }
+            if let root = window.contentView { Self.countRootLayouts(of: root) }
+            PerfCounters.forwardSent = { [weak self] in self?.managerForward.sent ?? 0 }
+            PerfCounters.forwardFolded = { [weak self] in self?.managerForward.folded ?? 0 }
             var everKey = true
             var busyTab: AgentSession?
             var busyScroll: NSScrollView?
+            var assertedOn = ""
             let peerSid = UUID().uuidString.lowercased()
 
-            for scenario in ["idle", "busy"] {
-                let busy = scenario == "busy"
+            // Settings → Chat "Show tool calls in the conversation", both ways unless
+            // ADMIRAL_SCROLL_TOOLCALLS says "on" or "off": tool calls are most of a long ACP
+            // conversation, and off folds each run into one row. The asserting phase runs on the
+            // last busy scenario — folded when both run, the setting users who fold have.
+            let toolCalls: [Bool] = switch env["ADMIRAL_SCROLL_TOOLCALLS"] {
+            case "on": [true]
+            case "off": [false]
+            default: [true, false]
+            }
+            let savedShowToolCalls = showToolCallsInChat
+            let runs = ["idle", "busy"].flatMap { scenario in toolCalls.map { (scenario, $0) } }
+            /// The up and down passes on `scroll`, recorded as `scenario`.
+            func measure(_ scenario: String, scroll: NSScrollView, key: Bool) async {
+                var passes: [[String: Any]] = []
+                var all = PassResult()
+                for direction in ["up", "down"] {
+                    let result = await Self.scrollPass(scroll, up: direction == "up", seconds: 10, speed: 1500)
+                    passes.append(result.json(name: direction))
+                    all.merge(result)
+                    try? await Task.sleep(for: .milliseconds(500))
+                }
+                record(scenario, all: all, passes: passes, key: key)
+            }
+
+            /// One scenario's numbers into the report.
+            func record(_ scenario: String, all: PassResult, passes: [[String: Any]], key: Bool) {
+                let stillKey = NSApp.isActive && window.isKeyWindow
+                everKey = everKey && stillKey
+                var entry = all.json(name: scenario)
+                entry["intervalsMs"] = nil   // each pass carries its own
+                entry["passes"] = passes
+                entry["windowKey"] = key && stillKey
+                scenarios.append(entry)
+                summary.append(all.line(scenario) + (key && stillKey ? "" : "   [window not key]"))
+                for pass in passes {
+                    summary.append("    \(pass["name"] ?? "")  frames \(pass["frames"] ?? 0)  "
+                        + "scrolled \(pass["scrolledPt"] ?? 0) pt  doc \(pass["docHeightStart"] ?? 0)"
+                        + "→\(pass["docHeightEnd"] ?? 0) pt  reachedEnd \(pass["reachedEnd"] ?? false)"
+                        + "  overlayConfigures \(pass["overlayConfigures"] ?? 0)"
+                        + "  hoverFlags \(pass["hoverFlags"] ?? 0)")
+                    summary.append("      fan-out per s: manager \(pass["managerPublishesPerS"] ?? 0)"
+                        + "  model \(pass["modelPublishesPerS"] ?? 0)  chatBody \(pass["chatBodyPerS"] ?? 0)"
+                        + "  chatItems \(pass["chatItemBodiesPerS"] ?? 0)"
+                        + "  sidebarRows \(pass["sidebarRowBodiesPerS"] ?? 0)"
+                        + "  barPlans \(pass["statusBarPlansPerS"] ?? 0)")
+                    summary.append("      seam: page loads \(pass["pageLoads"] ?? 0)"
+                        + "  history drops \(pass["historyDrops"] ?? 0)"
+                        + "  first measures \(pass["firstMeasures"] ?? 0)  window moves \(pass["windowMoves"] ?? 0)")
+                    summary.append("      table: rows created \(pass["tableRowsCreated"] ?? 0)"
+                        + "  reused \(pass["tableRowsReused"] ?? 0)  measured \(pass["tableRowsMeasured"] ?? 0)"
+                        + "  height notes \(pass["tableHeightNotes"] ?? 0)"
+                        + "  cell layouts \(pass["tableCellLayoutsPerS"] ?? 0)/s"
+                        + "  live scrolls \(pass["liveScrolls"] ?? 0)  option chips \(pass["optionChipsPerS"] ?? 0)/s")
+                    let perSource = (pass["publishesPerS"] as? [String: Double] ?? [:])
+                        .sorted { $0.value > $1.value }.map { "\($0.key) \($0.value)" }.joined(separator: "  ")
+                    summary.append("      root: layouts \(pass["rootLayoutsPerS"] ?? 0)/s"
+                        + "  chat fitting sizes \(pass["chatFittingSizes"] ?? 0)  publishes/s: \(perSource)")
+                }
+            }
+
+            // ADMIRAL_SCROLL_ONLY=assert: the asserting phase alone (about a minute), on the scenario
+            // it asserts on — no measured passes, no realistic or seam scenarios.
+            // ADMIRAL_SCROLL_ONLY=wheel: the realistic scenarios alone (24 tabs, two streaming), driven by
+            // synthetic trackpad events (`ADMIRAL_SCROLL_DRIVE=wheel` drives any run that way), no asserts.
+            let assertOnly = env["ADMIRAL_SCROLL_ONLY"] == "assert"
+            let wheelOnly = env["ADMIRAL_SCROLL_ONLY"] == "wheel"
+            Self.wheelDriven = wheelOnly || env["ADMIRAL_SCROLL_DRIVE"] == "wheel"
+            notes.append("driven by " + (Self.wheelDriven ? "synthetic scroll-wheel events (phases + momentum)"
+                                                          : "per-frame clip view moves"))
+            let assertedRun = runs.lastIndex { $0.0 == "busy" }
+            for (n, (base, show)) in runs.enumerated() where !wheelOnly && (!assertOnly || n == assertedRun) {
+                let busy = base == "busy"
+                let scenario = "\(base)/\(show ? "shown" : "folded")"
+                showToolCallsInChat = show
                 // Fresh tabs per scenario (the Chat view is per tab): the selected one reads the
                 // fixture, the peer is a second row in the sidebar.
                 for old in sessions.sessions { sessions.delete(old.id) }
@@ -127,44 +254,132 @@ extension AppModel {
                 guard let scroll = Self.chatScrollView(in: window) else {
                     give(up: "no chat NSScrollView found in the window (\(scenario))")
                 }
-                if busy { busyTab = main; busyScroll = scroll }
+                if busy { busyTab = main; busyScroll = scroll; assertedOn = scenario }
                 notes.append("\(scenario): scroll view \(type(of: scroll)), document "
                     + "\(type(of: scroll.documentView as Any)), flipped \(scroll.documentView?.isFlipped ?? false)")
 
-                var passes: [[String: Any]] = []
-                var all = PassResult()
-                for direction in ["up", "down"] {
-                    let result = await Self.scrollPass(scroll, up: direction == "up", seconds: 10, speed: 1500)
-                    passes.append(result.json(name: direction))
-                    all.merge(result)
-                    try? await Task.sleep(for: .milliseconds(500))
+                if !assertOnly { await measure(scenario, scroll: scroll, key: key) }
+            }
+
+            /// The realistic scenarios (`ChatScrollProbe+Realistic.swift`): 24 tabs, two others
+            /// working, the tick running — then the scrolled tab working too. Folded, as the users
+            /// who reported the stutter have it. They replace every tab, and the second appends to
+            /// the fixture's copy.
+            @MainActor func runRealistic(suffix: String) async {
+                showToolCallsInChat = false
+                for selfStreaming in [false, true] {
+                    let scenario = (selfStreaming ? "real/self" : "real/others") + suffix
+                    let seeded = seedRealisticTabs(mainSid: sid, selfStreaming: selfStreaming)
+                    let streams = startProbeStreams(seeded.streamers)
+                    try? await Task.sleep(for: .seconds(3))   // the live window reads; the streams warm up
+                    if !(NSApp.isActive && window.isKeyWindow) {
+                        NSApp.activate()
+                        window.makeKeyAndOrderFront(nil)
+                        try? await Task.sleep(for: .seconds(1))
+                    }
+                    let key = NSApp.isActive && window.isKeyWindow && window.occlusionState.contains(.visible)
+                    everKey = everKey && key
+                    if let scroll = Self.chatScrollView(in: window) {
+                        notes.append("\(scenario): \(sessions.sessions.count) tabs, "
+                            + "\(seeded.streamers.count) streaming, tick running")
+                        await measure(scenario, scroll: scroll, key: key)
+                    } else {
+                        notes.append("\(scenario): no chat NSScrollView found — not measured")
+                    }
+                    streams.stop()
                 }
-                let stillKey = NSApp.isActive && window.isKeyWindow
-                everKey = everKey && stillKey
-                var entry = all.json(name: scenario)
-                entry["intervalsMs"] = nil   // each pass carries its own
-                entry["passes"] = passes
-                entry["windowKey"] = key && stillKey
-                scenarios.append(entry)
-                summary.append(all.line(scenario) + (key && stillKey ? "" : "   [window not key]"))
-                for pass in passes {
-                    summary.append("    \(pass["name"] ?? "")  frames \(pass["frames"] ?? 0)  "
-                        + "scrolled \(pass["scrolledPt"] ?? 0) pt  doc \(pass["docHeightStart"] ?? 0)"
-                        + "→\(pass["docHeightEnd"] ?? 0) pt  reachedEnd \(pass["reachedEnd"] ?? false)")
+            }
+
+            /// The page seam (`seam/…`), as the user who reported the lag scrolls: in the realistic
+            /// window, up until an older page loads, then back and forth across that seam a screen
+            /// and a half each way, down to the bottom and a stay there long enough for the history
+            /// to be dropped, then up past the seam again. Each phase measured on its own.
+            @MainActor func runSeam(suffix: String) async {
+                showToolCallsInChat = false
+                let seeded = seedRealisticTabs(mainSid: sid, selfStreaming: false)
+                let streams = startProbeStreams(seeded.streamers)
+                defer { streams.stop() }
+                try? await Task.sleep(for: .seconds(3))
+                if !(NSApp.isActive && window.isKeyWindow) {
+                    NSApp.activate()
+                    window.makeKeyAndOrderFront(nil)
+                    try? await Task.sleep(for: .seconds(1))
                 }
+                let key = NSApp.isActive && window.isKeyWindow && window.occlusionState.contains(.visible)
+                everKey = everKey && key
+                guard let scroll = Self.chatScrollView(in: window) else {
+                    notes.append("seam\(suffix): no chat NSScrollView found — not measured")
+                    return
+                }
+                func phase(_ name: String, _ steps: [(up: Bool, seconds: Double)],
+                           until: (() -> Bool)? = nil) async {
+                    var all = PassResult()
+                    var passes: [[String: Any]] = []
+                    for (n, step) in steps.enumerated() {
+                        let result = await Self.scrollPass(scroll, up: step.up, seconds: step.seconds, speed: 1500,
+                                                           until: until)
+                        passes.append(result.json(name: "\(step.up ? "up" : "down")\(n + 1)"))
+                        all.merge(result)
+                    }
+                    record("seam/\(name)\(suffix)", all: all, passes: passes, key: key)
+                }
+                let loads = PerfCounters.pageLoads
+                await phase("to-seam", [(true, 30)], until: { PerfCounters.pageLoads > loads })
+                try? await Task.sleep(for: .milliseconds(500))
+                await phase("oscillate", Array(repeating: [(false, 1.0), (true, 1.0)], count: 4).flatMap { $0 })
+                await phase("down", [(false, 30)])
+                // At the bottom long enough for the paged-in history to go (15 s), then back up.
+                let drops = PerfCounters.historyDrops
+                try? await Task.sleep(for: .seconds(17))
+                notes.append("seam\(suffix): history dropped at the bottom: \(PerfCounters.historyDrops > drops)")
+                await phase("return", [(true, 6)])
+            }
+
+            // Realistic, before anything has walked the accessibility tree (the asserting phase
+            // does). Then the busy scenario is set up again for the assertions.
+            let realistic = env["ADMIRAL_SCROLL_REALISTIC"] != "off" && !assertOnly && !wheelOnly
+            if wheelOnly { await runRealistic(suffix: "") }
+            if realistic, let asserted = runs.last(where: { $0.0 == "busy" }) {
+                await runRealistic(suffix: "")
+                if env["ADMIRAL_SCROLL_SEAM"] != "off" { await runSeam(suffix: "") }
+                showToolCallsInChat = asserted.1
+                for old in sessions.sessions { sessions.delete(old.id) }
+                let peer = tab("busy-peer", sid: peerSid, status: .busy, color: "#3FB68B")
+                let main = tab("scroll-me", sid: sid, status: .busy, color: "#4C8DFF")
+                sessions.register(peer, handle: nil)
+                sessions.register(main, handle: nil)
+                sessions.refreshChat(main.id)
+                selectTerminal(main.id)
+                try? await Task.sleep(for: .seconds(2.5))
+                busyTab = main
+                busyScroll = Self.chatScrollView(in: window)
             }
 
             // Asserted, still in the busy scenario: the reader's place holds through ticks and a new
             // item, paging keeps it, and Jump to latest lands at the bottom (twice).
             var checks: [String] = []
-            if let tab = busyTab, let scroll = busyScroll {
-                checks = await assertScrolling(tab: tab, scroll: scroll, window: window, mirror: mirror, sid: sid,
-                                               dir: dir)
+            if wheelOnly {
+                checks = ["info  asserting phase skipped (ADMIRAL_SCROLL_ONLY=wheel)"]
+            } else if let tab = busyTab, let scroll = busyScroll {
+                checks = ["info  asserted on \(assertedOn)"]
+                    + (await assertScrolling(tab: tab, scroll: scroll, window: window, mirror: mirror, sid: sid,
+                                           dir: dir))
                 everKey = everKey && NSApp.isActive && window.isKeyWindow
             } else {
                 checks = ["FAIL  asserting phase — no busy tab / scroll view"]
             }
             let failed = checks.contains { $0.hasPrefix("FAIL") }
+
+            // The same, once the accessibility tree is live: the asserting phase walked it (Jump to
+            // latest is pressed through it), and SwiftUI then keeps every text's accessible form
+            // current on each update — as it does for any user with an accessibility client running
+            // (a window manager, a launcher, Voice Control). Scenarios suffixed "+ax".
+            if realistic { await runRealistic(suffix: "+ax") }   // never in a fast mode
+            if realistic, env["ADMIRAL_SCROLL_SEAM"] != "off" {
+                await runSeam(suffix: "+ax")
+            }
+            showToolCallsInChat = savedShowToolCalls
+            publishCounters.forEach { $0.cancel() }
 
             // The busy ring and the Working capsule, offscreen, dark and light; then a busy row with
             // the unseen-work badge in the collapsed rail, at three moments of the comet's loop, to
@@ -207,8 +422,8 @@ extension AppModel {
                 try? data.write(to: URL(fileURLWithPath: dir + "/scroll.json"))
             }
             let header = "chat-scroll: \(verdict)  window \(Int(window.frame.width))×\(Int(window.frame.height))\n"
-                + "scenario  frames  >16.7ms  >33ms   p50    p95    p99    max   mainCPU  chatBody  barPlans"
-                + "  dropped"
+                + "scenario       frames  >16.7ms  >33ms   p50    p95    p99    max   mainCPU  chatBody  barPlans"
+                + "  rowBodies  dropped"
             let text = ([header] + summary + [""] + checks + [""] + notes).joined(separator: "\n") + "\n"
             try? text.write(toFile: dir + "/scroll.txt", atomically: true, encoding: .utf8)
             exit(!everKey ? 2 : failed ? 1 : 0)
@@ -352,6 +567,7 @@ extension AppModel {
         check("the reader stays put when a new item lands", abs(y - held) <= 2,
               "y \(f(held)) → \(f(y)), bottom \(f(bottomY))")
 
+        PerfCounters.lastRestore = nil
         // Paging: from just outside the threshold, one step to just inside it (top < 60), so the
         // offset paging records is where the reader stopped; then wait for the older page.
         await move(to: 200)
@@ -359,6 +575,13 @@ extension AppModel {
         clip.scroll(to: clip.constrainBoundsRect(NSRect(origin: NSPoint(x: 0, y: 40), size: clip.bounds.size)).origin)
         scroll.reflectScrolledClipView(clip)
         let stopY = y, stopHeight = docHeight
+        // What the reader is looking at: the drawn text nearest the viewport's middle, and where it is
+        // on screen. A load must leave that text where it was (compared, never printed: the fixture
+        // is real content).
+        let watched = Self.watchedText(in: scroll)
+        // And the table's row nearest the viewport's middle, by id, with its top's distance from the
+        // viewport's top (`ChatListController.probeRows`): the unambiguous form of the same check.
+        let watchedRow = ChatListController.probeCurrent?.probeRowNearMiddle()
         // A page is far taller than any row a load shows or hides (a spinner row is 34 pt), so wait
         // for a growth over 100 pt that then holds for half a second: the restore has landed.
         var waited = 0, steady = 0, lastHeight = docHeight
@@ -369,10 +592,48 @@ extension AppModel {
             lastHeight = docHeight
         }
         let grown = docHeight - stopHeight
+        // What the app's restore measured, against what the probe saw once things settled: growth
+        // after the restore (rows of the new page changing height late) moves the reader by
+        // exactly that much, and says where to look.
+        if let restore = PerfCounters.lastRestore {
+            lines.append("info  restore measured \(f(restore.before)) → \(f(restore.after)) pt "
+                + "(page \(f(restore.after - restore.before))); the document then changed "
+                + "\(f(docHeight - restore.after)) pt more after it; probe saw \(f(stopHeight)) → \(f(docHeight))")
+        }
         check("an older page loads near the top", grown > 100, "document \(f(stopHeight)) → \(f(docHeight)) pt")
         if grown > 100 {
-            check("the reader stays in place as it loads", abs(y - (stopY + grown)) <= 2,
-                  "y \(f(stopY)) + \(f(grown)) = \(f(stopY + grown)), now \(f(y))")
+            // The table measures rows a few at a time after a load, the ones below the reader too, and
+            // those change the document's height without moving the reader: there the old position
+            // plus the growth is not where they should be. What must hold is that what they were
+            // reading stays put on screen; the arithmetic is kept as the contract of the SwiftUI
+            // column (ADMIRAL_CHAT_TABLE=off), which measures every row before the restore.
+            let table = scroll.documentView is NSTableView
+            let arithmetic = abs(y - (stopY + grown)) <= 2
+            let detail = "y \(f(stopY)) + \(f(grown)) = \(f(stopY + grown)), now \(f(y))"
+            if table {
+                let off = arithmetic ? "holds" : "off by \(f(y - stopY - grown)) pt"
+                lines.append("info  position arithmetic \(off) — " + detail
+                    + "; restored on \(PerfCounters.lastAnchor)")
+                if let watchedRow, let now = ChatListController.probeCurrent?.probeScreenTop(of: watchedRow.id) {
+                    check("the reader stays in place as it loads", abs(now - watchedRow.screenTop) <= 2,
+                          "\(watchedRow.id) (nearest the middle before the load) top at "
+                              + "\(f(watchedRow.screenTop)) → \(f(now)) pt from the viewport's top")
+                } else {
+                    check("the reader stays in place as it loads", false,
+                          watchedRow == nil ? "no table row in view before the load"
+                              : "\(watchedRow?.id ?? "") is no longer in the table (\(detail))")
+                }
+                if let watched, let now = Self.watchedText(in: scroll, matching: watched.text, near: watched.screenY) {
+                    let below = (docHeight - now.docY) - (stopHeight - watched.docY)
+                    lines.append("info  the text nearest the middle (\(watched.text.count) chars) at window y "
+                        + "\(f(watched.screenY)) → \(f(now.screenY)); the document below it changed \(f(below)) pt")
+                } else {
+                    lines.append("info  the text nearest the middle: "
+                        + (watched == nil ? "none found before the load" : "not found in view after it"))
+                }
+            } else {
+                check("the reader stays in place as it loads", arithmetic, detail)
+            }
         }
 
         // Jump to latest, twice: the second after scrolling up by hand.
@@ -438,8 +699,26 @@ extension AppModel {
             while let view = stack.popLast() { out.append(view); stack.append(contentsOf: view.subviews) }
             return out
         }
-        let nested = (scroll.documentView.map(descendants) ?? []).compactMap { $0 as? NSScrollView }
-            .filter { inner in descendants(inner).contains { $0 is OverlayScrollerView } }
+        func nestedScrollViews() -> [NSScrollView] {
+            (scroll.documentView.map(descendants) ?? []).compactMap { $0 as? NSScrollView }
+                .filter { inner in descendants(inner).contains { $0 is OverlayScrollerView } }
+        }
+        var nested = nestedScrollViews()
+        // The table has views only for the rows on screen: with no table or code block in view, page
+        // up through the chat (a screen at a time) until one is.
+        if nested.isEmpty {
+            let step = clip.bounds.height * 0.9
+            var target = y
+            while nested.isEmpty, target > 0 {
+                target = max(0, target - step)
+                clip.scroll(to: clip.constrainBoundsRect(NSRect(origin: NSPoint(x: 0, y: target),
+                                                                size: clip.bounds.size)).origin)
+                scroll.reflectScrolledClipView(clip)
+                try? await Task.sleep(for: .milliseconds(150))
+                nested = nestedScrollViews()
+            }
+            lines.append("info  looked for a table or code block up to y \(f(y))")
+        }
         let legacyOnes = nested.filter { $0.scrollerStyle != .overlay || !$0.hasHorizontalScroller }
         check("tables and code blocks have an overlay horizontal scroller", !nested.isEmpty && legacyOnes.isEmpty,
               "\(nested.count) found, \(legacyOnes.count) not overlay; system style "
@@ -463,6 +742,37 @@ extension AppModel {
             }
         }
         return lines
+    }
+
+    /// A drawn text in the chat (`accessibilityRole` static text) nearest the viewport's middle, or the
+    /// one equal to `text` nearest `near`: its text, its middle's y in the window (screen position,
+    /// whatever the scroll offset) and in the document.
+    private static func watchedText(in scroll: NSScrollView, matching text: String? = nil, near: CGFloat? = nil)
+        -> (text: String, screenY: CGFloat, docY: CGFloat)? {
+        guard let window = scroll.window, let doc = scroll.documentView else { return nil }
+        let viewport = scroll.contentView.convert(scroll.contentView.bounds, to: nil)
+        var found: [(String, CGFloat)] = []
+        var stack: [Any] = [doc]
+        var seen: Set<ObjectIdentifier> = []
+        while let element = stack.popLast() {
+            if let object = element as? AnyObject, !seen.insert(ObjectIdentifier(object)).inserted { continue }
+            guard let node = element as? NSAccessibilityProtocol else { continue }
+            let value = [node.accessibilityValue() as? String, node.accessibilityLabel()]
+                .compactMap { $0 }.joined(separator: " ")
+            if node.accessibilityRole() == .staticText, value.count >= 12 {
+                let frame = window.convertFromScreen(node.accessibilityFrame())
+                if frame.height > 0, frame.minY >= viewport.minY, frame.maxY <= viewport.maxY {
+                    found.append((value, frame.midY))
+                }
+            }
+            stack.append(contentsOf: node.accessibilityChildren() ?? [])
+            if let view = element as? NSView { stack.append(contentsOf: view.subviews) }
+        }
+        let candidates = text.map { t in found.filter { $0.0 == t } } ?? found
+        let target = near ?? viewport.midY
+        guard let best = candidates.min(by: { abs($0.1 - target) < abs($1.1 - target) }) else { return nil }
+        let docY = doc.convert(NSPoint(x: 0, y: best.1), from: nil).y
+        return (best.0, best.1, docY)
     }
 
     /// The sidebar's busy avatar at both sizes and the Working capsule, as the app draws them.
@@ -497,16 +807,95 @@ extension AppModel {
         return best
     }
 
+    /// Every layout of the window's root hosting view counted (`PerfCounters.rootLayouts`): its class's
+    /// `layout` is replaced, for this probe process only, by one that counts and calls the original.
+    private static func countRootLayouts(of root: NSView) {
+        guard !rootLayoutsCounted, let cls = object_getClass(root),
+              let method = class_getInstanceMethod(cls, #selector(NSView.layout)) else { return }
+        rootLayoutsCounted = true
+        typealias Layout = @convention(c) (AnyObject, Selector) -> Void
+        let original = unsafeBitCast(method_getImplementation(method), to: Layout.self)
+        weak var counted = root
+        let counting: @convention(block) (AnyObject) -> Void = { view in
+            if view === counted { PerfCounters.rootLayouts += 1 }
+            original(view, #selector(NSView.layout))
+        }
+        class_replaceMethod(cls, #selector(NSView.layout), imp_implementationWithBlock(counting),
+                            method_getTypeEncoding(method))
+    }
+    nonisolated(unsafe) private static var rootLayoutsCounted = false
+
+    /// The publishers a scroll's fan-out is attributed to: each of the session manager's published
+    /// fields, and the model's forwarding throttle's sends.
+    private func publishSources() -> [(String, AnyPublisher<Void, Never>)] {
+        let m = sessions
+        return [
+            ("manager.sessions", m.$sessions.map { _ in () }.eraseToAnyPublisher()),
+            ("manager.selectedID", m.$selectedID.map { _ in () }.eraseToAnyPublisher()),
+            ("manager.conversations", m.$conversations.map { _ in () }.eraseToAnyPublisher()),
+            ("manager.chats", m.$chats.map { _ in () }.eraseToAnyPublisher()),
+            ("manager.agentUsage", m.$agentUsage.map { _ in () }.eraseToAnyPublisher()),
+            ("manager.activity", m.$activity.map { _ in () }.eraseToAnyPublisher()),
+            ("goals", goalsStore.objectWillChange.map { _ in () }.eraseToAnyPublisher()),
+            ("usage", usage.objectWillChange.map { _ in () }.eraseToAnyPublisher()),
+        ]
+    }
+
+    /// Wheel-driven passes (`ADMIRAL_SCROLL_DRIVE=wheel`, `ADMIRAL_SCROLL_ONLY=wheel`).
+    nonisolated(unsafe) static var wheelDriven = false
+
+    /// One synthetic trackpad scroll event over the chat, queued as the event thread would queue it:
+    /// `phase` 1 began, 2 changed, 4 ended (0 none); `momentum` 1 begin, 2 continue, 3 end. Positive
+    /// `delta` scrolls toward the top.
+    private static func postWheel(_ scroll: NSScrollView, delta: Double, phase: Int64, momentum: Int64 = 0) {
+        guard let window = scroll.window,
+              let event = CGEvent(scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 1,
+                                  wheel1: Int32(delta.rounded()), wheel2: 0, wheel3: 0) else { return }
+        let middle = window.convertPoint(toScreen: scroll.convert(NSPoint(x: scroll.bounds.midX,
+                                                                          y: scroll.bounds.midY), to: nil))
+        let primaryHeight = NSScreen.screens.first?.frame.height ?? 0
+        event.location = CGPoint(x: middle.x, y: primaryHeight - middle.y)   // CG: top-left origin
+        event.setIntegerValueField(.scrollWheelEventIsContinuous, value: 1)
+        event.setIntegerValueField(.scrollWheelEventScrollPhase, value: phase)
+        event.setIntegerValueField(.scrollWheelEventMomentumPhase, value: momentum)
+        event.setDoubleValueField(.scrollWheelEventFixedPtDeltaAxis1, value: delta)
+        event.setIntegerValueField(.scrollWheelEventPointDeltaAxis1, value: Int64(delta.rounded()))
+        event.setIntegerValueField(.mouseEventWindowUnderMousePointer, value: Int64(window.windowNumber))
+        event.setIntegerValueField(.mouseEventWindowUnderMousePointerThatCanHandleThisEvent,
+                                   value: Int64(window.windowNumber))
+        // Straight to the chat's scroll view: queued with `NSApp.postEvent`, AppKit dropped them
+        // (0 pt scrolled, no live scroll).
+        guard let ns = NSEvent(cgEvent: event) else { return }
+        scroll.scrollWheel(with: ns)
+    }
+
     /// One steady scroll, per display frame, toward the top (`up`) or the bottom, for `seconds`
     /// or until that end stays reached for a second (paging found nothing older).
     private static func scrollPass(
-        _ scroll: NSScrollView, up: Bool, seconds: Double, speed: Double
+        _ scroll: NSScrollView, up: Bool, seconds: Double, speed: Double, until: (() -> Bool)? = nil
     ) async -> PassResult {
         let clip = scroll.contentView
         let flipped = scroll.documentView?.isFlipped ?? true
         var result = PassResult()
         result.docHeightStart = Double(scroll.documentView?.frame.height ?? 0)
         let bodyStart = PerfCounters.chatBody, plansStart = PerfCounters.statusBarPlans
+        let rowsStart = PerfCounters.rowBodies
+        let overlayStart = PerfCounters.overlayConfigures, flagsStart = PerfCounters.hoverFlags
+        let managerStart = PerfCounters.managerPublishes, modelStart = PerfCounters.modelPublishes
+        let itemsStart = PerfCounters.chatItemBodies, sidebarStart = PerfCounters.sidebarRowBodies
+        let loadsStart = PerfCounters.pageLoads, dropsStart = PerfCounters.historyDrops
+        let measuresStart = PerfCounters.firstMeasures, movesStart = PerfCounters.windowMoves
+        let createdStart = PerfCounters.tableRowsCreated, reusedStart = PerfCounters.tableRowsReused
+        let measuredStart = PerfCounters.tableRowsMeasured, notesStart = PerfCounters.tableHeightNotes
+        let layoutsStart = PerfCounters.tableCellLayouts, liveStart = PerfCounters.liveScrolls
+        let chipsStart = PerfCounters.optionChips
+        let wheel = wheelDriven
+        let rootStart = PerfCounters.rootLayouts, fittingStart = PerfCounters.chatFittingSizes
+        PerfCounters.publishes["forward.sent"] = PerfCounters.forwardSent()
+        PerfCounters.publishes["forward.folded"] = PerfCounters.forwardFolded()
+        let publishesStart = PerfCounters.publishes
+        var frames = 0
+        var lastY = clip.bounds.origin.y
         let cpuStart = clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID)
         var start: CFTimeInterval?
         var last: CFTimeInterval?
@@ -522,23 +911,41 @@ extension AppModel {
                 }
                 let dt = min(last.map { now - $0 } ?? (1.0 / 60), 0.1)
                 last = now
-                // Toward the top is a smaller y in a flipped document, a larger one otherwise.
-                let towardTop = up == flipped ? -1.0 : 1.0
-                let before = clip.bounds.origin
-                var target = before
-                target.y += towardTop * speed * dt
-                let constrained = clip.constrainBoundsRect(NSRect(origin: target, size: clip.bounds.size)).origin
-                clip.scroll(to: constrained)
-                scroll.reflectScrolledClipView(clip)
-                result.scrolled += abs(constrained.y - before.y)
-                if abs(constrained.y - before.y) < 0.5 {
+                frames += 1
+                if wheel {
+                    // A trackpad gesture: began, changed each frame for 80% of the pass, then momentum
+                    // decaying to the end (the clip view moves as AppKit handles each event).
+                    let elapsed = now - (start ?? now)
+                    let delta = (up ? 1.0 : -1.0) * speed * dt
+                    if elapsed < seconds * 0.8 {
+                        postWheel(scroll, delta: delta, phase: frames == 1 ? 1 : 2)
+                    } else {
+                        if !result.momentum { postWheel(scroll, delta: 0, phase: 4) }
+                        let left = max(0, 1 - (elapsed - seconds * 0.8) / (seconds * 0.2))
+                        postWheel(scroll, delta: delta * left, phase: 0, momentum: result.momentum ? 2 : 1)
+                        result.momentum = true
+                    }
+                } else {
+                    // Toward the top is a smaller y in a flipped document, a larger one otherwise.
+                    let towardTop = up == flipped ? -1.0 : 1.0
+                    var target = clip.bounds.origin
+                    target.y += towardTop * speed * dt
+                    let constrained = clip.constrainBoundsRect(NSRect(origin: target, size: clip.bounds.size)).origin
+                    clip.scroll(to: constrained)
+                    scroll.reflectScrolledClipView(clip)
+                }
+                let y = clip.bounds.origin.y
+                result.scrolled += abs(y - lastY)
+                if abs(y - lastY) < 0.5, !wheel || frames > 10 {
                     if atEndSince == nil { atEndSince = now }
                 } else {
                     atEndSince = nil
                 }
+                lastY = y
                 let reachedEnd = atEndSince.map { now - $0 > 1 } ?? false
                 if reachedEnd { result.reachedEnd = true }
-                if now - (start ?? now) >= seconds || reachedEnd {
+                if now - (start ?? now) >= seconds || reachedEnd || until?() == true {
+                    if wheel { postWheel(scroll, delta: 0, phase: 0, momentum: 3) }
                     link.invalidate()
                     done.resume()
                 }
@@ -551,6 +958,32 @@ extension AppModel {
         result.wall = ((last ?? 0) - (start ?? 0)) * 1000
         result.chatBody = PerfCounters.chatBody - bodyStart
         result.statusBarPlans = PerfCounters.statusBarPlans - plansStart
+        result.rowBodies = PerfCounters.rowBodies - rowsStart
+        result.overlayConfigures = PerfCounters.overlayConfigures - overlayStart
+        result.hoverFlags = PerfCounters.hoverFlags - flagsStart
+        result.managerPublishes = PerfCounters.managerPublishes - managerStart
+        result.modelPublishes = PerfCounters.modelPublishes - modelStart
+        result.chatItemBodies = PerfCounters.chatItemBodies - itemsStart
+        result.sidebarRowBodies = PerfCounters.sidebarRowBodies - sidebarStart
+        result.pageLoads = PerfCounters.pageLoads - loadsStart
+        result.historyDrops = PerfCounters.historyDrops - dropsStart
+        result.firstMeasures = PerfCounters.firstMeasures - measuresStart
+        result.windowMoves = PerfCounters.windowMoves - movesStart
+        result.tableRowsCreated = PerfCounters.tableRowsCreated - createdStart
+        result.tableRowsReused = PerfCounters.tableRowsReused - reusedStart
+        result.tableRowsMeasured = PerfCounters.tableRowsMeasured - measuredStart
+        result.tableHeightNotes = PerfCounters.tableHeightNotes - notesStart
+        result.tableCellLayouts = PerfCounters.tableCellLayouts - layoutsStart
+        result.liveScrolls = PerfCounters.liveScrolls - liveStart
+        result.optionChips = PerfCounters.optionChips - chipsStart
+        result.rootLayouts = PerfCounters.rootLayouts - rootStart
+        PerfCounters.publishes["forward.sent"] = PerfCounters.forwardSent()
+        PerfCounters.publishes["forward.folded"] = PerfCounters.forwardFolded()
+        result.chatFittingSizes = PerfCounters.chatFittingSizes - fittingStart
+        result.publishes = PerfCounters.publishes.mapValues { $0 }.reduce(into: [:]) { out, entry in
+            let n = entry.value - (publishesStart[entry.key] ?? 0)
+            if n > 0 { out[entry.key] = n }
+        }
         result.docHeightEnd = Double(scroll.documentView?.frame.height ?? 0)
         return result
     }
@@ -570,6 +1003,29 @@ private struct PassResult {
     var wall: Double = 0
     var chatBody = 0
     var statusBarPlans = 0
+    var rowBodies = 0
+    var overlayConfigures = 0
+    var hoverFlags = 0
+    var managerPublishes = 0
+    var modelPublishes = 0
+    var chatItemBodies = 0
+    var sidebarRowBodies = 0
+    var pageLoads = 0
+    var historyDrops = 0
+    var firstMeasures = 0
+    var windowMoves = 0
+    var tableRowsCreated = 0
+    var tableRowsReused = 0
+    var tableRowsMeasured = 0
+    var tableHeightNotes = 0
+    var tableCellLayouts = 0
+    var liveScrolls = 0
+    var optionChips = 0
+    var rootLayouts = 0
+    var chatFittingSizes = 0
+    var publishes: [String: Int] = [:]
+    /// A wheel-driven pass reached its momentum tail.
+    var momentum = false
     var scrolled: Double = 0
     var docHeightStart: Double = 0
     var docHeightEnd: Double = 0
@@ -582,6 +1038,27 @@ private struct PassResult {
         wall += other.wall
         chatBody += other.chatBody
         statusBarPlans += other.statusBarPlans
+        rowBodies += other.rowBodies
+        overlayConfigures += other.overlayConfigures
+        hoverFlags += other.hoverFlags
+        managerPublishes += other.managerPublishes
+        modelPublishes += other.modelPublishes
+        chatItemBodies += other.chatItemBodies
+        sidebarRowBodies += other.sidebarRowBodies
+        pageLoads += other.pageLoads
+        historyDrops += other.historyDrops
+        firstMeasures += other.firstMeasures
+        windowMoves += other.windowMoves
+        tableRowsCreated += other.tableRowsCreated
+        tableRowsReused += other.tableRowsReused
+        tableRowsMeasured += other.tableRowsMeasured
+        tableHeightNotes += other.tableHeightNotes
+        tableCellLayouts += other.tableCellLayouts
+        liveScrolls += other.liveScrolls
+        optionChips += other.optionChips
+        rootLayouts += other.rootLayouts
+        chatFittingSizes += other.chatFittingSizes
+        publishes.merge(other.publishes, uniquingKeysWith: +)
         scrolled += other.scrolled
     }
 
@@ -597,6 +1074,9 @@ private struct PassResult {
 
     private static func round(_ x: Double) -> Double { (x * 10).rounded() / 10 }
 
+    /// A count over the pass's wall time.
+    private func perSecond(_ count: Int) -> Double { wall > 0 ? Self.round(Double(count) * 1000 / wall) : 0 }
+
     func json(name: String) -> [String: Any] {
         [
             "name": name, "frames": intervals.count, "over16_7Pct": Self.round(share(over: 16.7)),
@@ -605,7 +1085,21 @@ private struct PassResult {
             "maxMs": Self.round(intervals.max() ?? 0), "vsyncMs": Self.round(vsync * 1000),
             "mainCPUMs": Self.round(mainCPU), "wallMs": Self.round(wall),
             "mainCPUPct": wall > 0 ? Self.round(mainCPU * 100 / wall) : 0,
-            "chatBodyEvaluations": chatBody, "statusBarPlans": statusBarPlans,
+            "chatBodyEvaluations": chatBody, "statusBarPlans": statusBarPlans, "rowBodies": rowBodies,
+            "overlayConfigures": overlayConfigures, "hoverFlags": hoverFlags,
+            "managerPublishes": managerPublishes, "modelPublishes": modelPublishes,
+            "chatItemBodies": chatItemBodies, "sidebarRowBodies": sidebarRowBodies,
+            "pageLoads": pageLoads, "historyDrops": historyDrops, "firstMeasures": firstMeasures,
+            "windowMoves": windowMoves, "tableRowsCreated": tableRowsCreated, "tableRowsReused": tableRowsReused,
+            "tableRowsMeasured": tableRowsMeasured, "tableHeightNotes": tableHeightNotes,
+            "tableCellLayouts": tableCellLayouts, "tableCellLayoutsPerS": perSecond(tableCellLayouts),
+            "liveScrolls": liveScrolls, "optionChips": optionChips, "optionChipsPerS": perSecond(optionChips),
+            "rootLayouts": rootLayouts, "rootLayoutsPerS": perSecond(rootLayouts),
+            "chatFittingSizes": chatFittingSizes,
+            "publishesPerS": publishes.mapValues(perSecond),
+            "managerPublishesPerS": perSecond(managerPublishes), "modelPublishesPerS": perSecond(modelPublishes),
+            "chatBodyPerS": perSecond(chatBody), "chatItemBodiesPerS": perSecond(chatItemBodies),
+            "sidebarRowBodiesPerS": perSecond(sidebarRowBodies), "statusBarPlansPerS": perSecond(statusBarPlans),
             "scrolledPt": Int(scrolled), "docHeightStart": Int(docHeightStart), "docHeightEnd": Int(docHeightEnd),
             "reachedEnd": reachedEnd, "droppedPct": Self.round(share(over: vsync * 1000 * 1.5)),
             "intervalsMs": intervals.map(Self.round),
@@ -614,11 +1108,11 @@ private struct PassResult {
 
     func line(_ name: String) -> String {
         func f(_ x: Double) -> String { String(format: "%6.1f", x) }
-        return name.padding(toLength: 8, withPad: " ", startingAt: 0)
+        return name.padding(toLength: 13, withPad: " ", startingAt: 0)
             + String(format: "%7d", intervals.count) + "  " + f(share(over: 16.7)) + "%  " + f(share(over: 33.4)) + "% "
             + f(percentile(0.5)) + " " + f(percentile(0.95)) + " " + f(percentile(0.99)) + " "
             + f(intervals.max() ?? 0) + "  " + String(format: "%5.0f%%", wall > 0 ? mainCPU * 100 / wall : 0)
-            + String(format: "%9d %9d", chatBody, statusBarPlans)
+            + String(format: "%9d %9d %10d", chatBody, statusBarPlans, rowBodies)
             + "  " + f(share(over: vsync * 1000 * 1.5)) + "%"
             + "   (vsync \(String(format: "%.1f", vsync * 1000)) ms)"
     }
